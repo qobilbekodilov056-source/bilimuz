@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { questionSchema } from "../../packages/shared/schema";
+import { approvedQuestionBank as bank } from "./approved-question-bank";
 import type { AppEnv, Ctx, Row } from "./types";
 import { authenticate, csrf } from "./auth";
 import { body, digest, fail, first, id, json, now, rate, rows, settings, stmt, token } from "./core";
@@ -111,7 +112,6 @@ async function access(c:Ctx,hostOnly=false) {
   return {r,host,player};
 }
 // Only rights-verified, immutable, approved public snapshots. Private teacher banks are not exposed to external games.
-import { approvedQuestionBank as bank } from "./approved-question-bank";
 const filtered = `SELECT * FROM (${bank}) AS eligible WHERE (?='' OR json_extract(content_json,'$.category')=?) AND (?='' OR topic=?) AND (?='mixed' OR json_extract(content_json,'$.level')=?)`;
 const args=(d:z.infer<typeof filter>)=>[d.subject,d.subject,d.topic,d.topic,d.difficulty,d.difficulty];
 gameSdk.get("/:gameId/rooms/:room/catalog",async c=>{

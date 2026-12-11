@@ -11,6 +11,7 @@ const base="/api/v2/student-duels";
 const active=(d:Duel)=>["invited","ready","running"].includes(d.status);
 const label=(s:Duel["status"])=>({invited:"Taklif",ready:"Tayyorlanish",running:"Bellashuv",completed:"Yakunlandi",cancelled:"Bekor qilindi"})[s];
 const elapsed=(ms:number)=>{const seconds=Math.max(0,Math.ceil(ms/1000));return String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");};
+const resultTime=(ms:number)=>elapsed(Math.floor(ms/1000)*1000)+"."+String(ms%1000).padStart(3,"0");
 const emptyAnswers=()=>Array.from({length:10},()=>[] as string[]);
 
 export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankChange}:{studentId:string;initialOpponent:string;initialDuel:string;onRankChange:()=>void}){
@@ -129,7 +130,7 @@ export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankCh
           <button type="button" className="btn primary duel-submit" disabled={busy||remaining===0||answered===0} onClick={()=>void action("/"+selected+"/submit",{answers})}>Yakunlash ({answered}/10)</button>
         </>}
       </>}
-      {duel.result&&<div className="duel-result"><Trophy size={30}/><h2>{duel.result.outcome==="win"?"G‘alaba!":duel.result.outcome==="loss"?"Bu safar raqib ustun":"Durang"}</h2><div className="duel-scores"><div><small>Siz</small><strong>{duel.result.my_correct}/10</strong><span>{elapsed(duel.result.my_elapsed_ms)}</span></div><div><small>{duel.opponent_name}</small><strong>{duel.result.opponent_correct}/10</strong><span>{elapsed(duel.result.opponent_elapsed_ms)}</span></div></div><p>Avval to‘g‘ri javoblar, keyin serverda o‘lchangan vaqt solishtiriladi. XP o‘zgarmaydi; reyting rasmiy duel bosqichi asosida yangilanadi.</p></div>}
+      {duel.result&&<div className="duel-result"><Trophy size={30}/><h2>{duel.result.outcome==="win"?"G‘alaba!":duel.result.outcome==="loss"?"Bu safar raqib ustun":"Durang"}</h2><div className="duel-scores"><div><small>Siz</small><strong>{duel.result.my_correct}/10</strong><span>{resultTime(duel.result.my_elapsed_ms)}</span></div><div><small>{duel.opponent_name}</small><strong>{duel.result.opponent_correct}/10</strong><span>{resultTime(duel.result.opponent_elapsed_ms)}</span></div></div><p>Avval to‘g‘ri javoblar, keyin serverda o‘lchangan vaqt solishtiriladi. XP o‘zgarmaydi; reyting rasmiy duel bosqichi asosida yangilanadi.</p></div>}
       {duel.status==="cancelled"&&<div className="duel-state">Duel bekor qilindi yoki muddati tugadi. O‘rin yoki XP o‘zgarmadi.</div>}
     </>}
   </section>;

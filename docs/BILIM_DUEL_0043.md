@@ -1,4 +1,4 @@
-# BilimUZ 0043 — Bilim Duel (foundation, not deployable feature)
+# BilimUZ 0043 — Bilim Duel (implementation candidate; not released)
 
 ## Approved direction
 Preserve existing XP, coins, grades and student codes. Use XP as the primary ranking criterion. Do not break equal results by alphabetical order. Reserve actual rank positions (1–2, 3, etc.) until a fair duel resolves a tie. Award the unique Oliy daraja only to an undisputed positive-XP first-place student.
@@ -12,7 +12,14 @@ Preserve existing XP, coins, grades and student codes. Use XP as the primary ran
 - Never compare raw speed across different question sets. Keep the actual rank slot range visible while pending.
 
 ## Implemented in this branch
-Pure scoring/ranking module and 11 unit regression cases. Standalone strict TypeScript compilation and equivalent 11 assertions passed in local isolated tooling. Existing application routes are unchanged.
+- Additive migration 0043_student_duels.sql; scoped composite foreign keys, invitation lifecycle, fixed official pair per stage, server-measured results.
+- Same approved CC-BY-4.0 public bank as game SDK; topic eligibility requires 10 distinct questions; image questions are excluded for equivalent loading conditions.
+- Invitation acceptance and both-ready countdown, 5-minute common deadline, atomic duplicate protection, no answer keys in client responses, no XP/coin grants.
+- XP cohort rank ranges, official round robin and successive tied-subgroup playoff stages; unique champion only after first-place tie is resolved and XP > 0.
+- Embedded student duel panel, incoming notifications, challenge buttons, history and answer draft in sessionStorage.
+- Included in encrypted backup/export; older V2 backup formats remain accepted.
+- Group-less students cannot duel; their ranking covers group-less students in the same tenant only.
+- Unsubmitted/expired matches cancel without a win. Exact ties advance to a playoff once the stage is complete. Limit playoff depth to 32 to bound computation. Repeated identical cohort/activity snapshots can reuse a prior official result. The approved public bank is not a proctored secure exam; lookups/collusion cannot be eliminated by server timing alone.
 
-## Required before merging/deploying
-Server-side authorized question pool, persisted invitations/consent/ready state, immutable question snapshots, D1 concurrency and idempotent answer/finalization transactions, server timestamps, group membership and cabinet session validation, XP plus cohort/stage version binding (not XP alone), expiry/disconnect policy, notification polling, accessible student UI, verified replay/round-robin playoff support, backup classification and restore compatibility, end-to-end and multi-client tests. Integrate leaderboard only after these gates are verified. Do not deploy the foundation alone.
+## Release gates still pending
+Full typecheck, lint, automated integration/unit tests, browser and concurrent two-client verification; verify backup/restore on actual cloned D1 and adequate approved question topics. Do not apply migration or deploy until all required tests pass. No changes to live 0042.1. 

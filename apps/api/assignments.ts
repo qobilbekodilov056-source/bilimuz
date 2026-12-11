@@ -507,7 +507,7 @@ assignmentsPublic.get("/leaderboard/:code", async (c) => {
   const st = await findStudentByCode(c, rawCode);
   if (!st) fail("O‘quvchi kodi topilmadi", 404);
 
-  const ranked = await groupLadder(c,st);
+  const ranked = await groupLadder(c,{id:String(st.id),tenant_id:String(st.tenant_id),group_id:st.group_id==null?null:String(st.group_id)});
 
   const me = ranked.find((r: any) => r.is_me) || null;
   const custom_items = await loadCustomShopItems(c.env.DB);
