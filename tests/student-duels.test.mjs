@@ -1,0 +1,100 @@
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { harness, sample, createQuestion, tick } from "./harness.mjs";
+let h,a,b,owner,alice,bob,outsider;
+const root="/api/v2/student-duels";
+const base="/api/v2/student-cabinet";
+const codeA="ABCDEF0123456789ABCDEF0123456789";
+const codeB="ABCDEF0123456789ABCDEF012345678A";
+const codeC="ABCDEF0123456789ABCDEF012345678B";
+const req=(who,path="",method="GET",data)=>h.request(root+path,{...who,method,data});
+async function login(code){
+  const r=await h.request(base+"/login",{method:"POST",data:{code}});
+  expect(r.status,r.text).toBe(200);
+  return {cookie:/bilimuz_student_cabinet=[^;]+/.exec(r.headers.get("set-cookie"))[0]};
+}
+beforeEach(async()=>{
+  h=await harness();
+  a=await h.seedTeacher("Duel A");b=await h.seedTeacher("Duel B");owner=await h.seedTeacher("Duel Owner","platform_owner");
+  for(const [tid,gid] of [[a.tid,"duel-group"],[b.tid,"other-group"]]) {
+    await h.db.prepare("INSERT INTO groups(id,tenant_id,name,normalized_name,created_at) VALUES(?,?,?,?,?)").bind(gid,tid,gid,gid,tick()).run();
+  }
+  for(const [id,tid,group,code] of [["duel-alice",a.tid,"duel-group",codeA],["duel-bob",a.tid,"duel-group",codeB],["duel-outsider",b.tid,"other-group",codeC]]) {
+    await h.db.prepare("INSERT INTO students(id,tenant_id,group_id,student_code,name,created_at) VALUES(?,?,?,?,?,?)").bind(id,tid,group,code,id,tick()).run();
+  }
+  // Give both students identical positive XP without writing new XP/coin columns.
+  for(const student of ["duel-alice","duel-bob"]){
+    const asg="fixture-"+student;
+    await h.db.prepare("INSERT INTO assignments(id,tenant_id,title,created_at,updated_at) VALUES(?,?,?,?,?)").bind(asg,a.tid,asg,tick(),tick()).run();
+    await h.db.prepare("INSERT INTO assignment_submissions(id,tenant_id,assignment_id,student_id,status,score,submitted_at,graded_at) VALUES(?,?,?,?,'graded',100,?,?)").bind("sub-"+student,a.tid,asg,student,tick(),tick()).run();
+  }
+  for(let n=1;n<=10;n++){
+    const r=await h.request("/api/v2/owner/store-items",{...owner,method:"POST",data:{question:sample(n),publication_rights:true,license:"CC-BY-4.0"}});
+    expect(r.status,r.text).toBe(201);
+  }
+  await createQuestion(h,b,100,{category:"Private bank",topic:"Not available"});
+  alice=await login(codeA);bob=await login(codeB);outsider=await login(codeC);
+},60000);
+afterEach(async()=>{if(h)await h.close();},30000);
+
+it("authorizes same-stage invitations, protects answers, and finalizes exactly once",async()=>{
+  expect((await req({},"/topics")).status).toBe(401);
+  const catalog=await req(alice,"/topics");expect(catalog.status,catalog.text).toBe(200);
+  expect(catalog.data.items).toEqual([{subject:"Python",topic:"Asoslar",count:10}]);
+  expect(catalog.text).not.toContain("Private bank");
+  const peers=await req(alice,"/peers");expect(peers.data.items.map(p=>p.id)).toEqual(["duel-bob"]);
+  const before=await h.request("/api/v2/public/assignments/leaderboard/"+codeA);
+  expect(before.data.my_rank).toBe(1);expect(before.data.my_rank_end).toBe(2);expect(before.data.champion_id).toBeNull();
+  const proposal={opponent_id:"duel-bob",subject:"Python",topic:"Asoslar"};
+  expect((await req(alice,"/invite","POST",{...proposal,opponent_id:"duel-outsider"})).status).toBe(409);
+  const invites=await Promise.all([req(alice,"/invite","POST",proposal),req(bob,"/invite","POST",{...proposal,opponent_id:"duel-alice"})]);
+  expect(invites.map(r=>r.status).sort()).toEqual([201,409]);
+  const created=invites.find(r=>r.status===201).data;
+  const challenger=invites[0].status===201?alice:bob,receiver=challenger===alice?bob:alice;
+  const path="/"+created.id;
+  expect((await req(outsider,path)).status).toBe(404);
+  expect((await req(challenger,path+"/accept","POST",{})).status).toBe(409);
+  expect((await h.request(base+"/notifications",receiver)).data.items.some(n=>n.id==="duel:"+created.id+":invited")).toBe(true);
+  expect((await req(receiver,path+"/accept","POST",{})).status).toBe(200);
+  expect((await req(alice,path)).data.questions).toEqual([]);
+  const ready=await Promise.all([req(alice,path+"/ready","POST",{}),req(bob,path+"/ready","POST",{})]);
+  expect(ready.map(r=>r.status)).toEqual([200,200]);
+  const started=await req(alice,path);expect(started.data.status).toBe("running");
+  expect((await req(alice,path+"/submit","POST",{answers:Array.from({length:10},()=>["A"])})).status).toBe(409);
+  // Shift the server start in this isolated fixture instead of sleeping through countdown.
+  const ts=Date.now()-1000;
+  await h.db.prepare("UPDATE student_duels SET started_ms=?,expires_ms=? WHERE id=?").bind(ts,ts+300000,created.id).run();
+  const qa=await req(alice,path),qb=await req(bob,path);
+  expect(qa.data.questions).toHaveLength(10);expect(qa.data.questions).toEqual(qb.data.questions);
+  expect(qa.data.questions.every(q=>!Object.hasOwn(q,"correct")&&!Object.hasOwn(q,"explanation"))).toBe(true);
+  const correct=Array.from({length:10},()=>["A"]),incorrect=Array.from({length:10},()=>["B"]);
+  expect((await req(alice,path+"/submit","POST",{answers:correct,elapsed_ms:1})).status).toBe(422);
+  const invalid=correct.map((x,i)=>i===0?["A","A"]:x);
+  expect((await req(alice,path+"/submit","POST",{answers:invalid})).status).toBe(422);
+  const sent=await Promise.all([req(alice,path+"/submit","POST",{answers:correct}),req(alice,path+"/submit","POST",{answers:correct}),req(bob,path+"/submit","POST",{answers:incorrect})]);
+  expect(sent.every(r=>r.status===200)).toBe(true);
+  const result=await req(alice,path);
+  expect(result.data.result).toMatchObject({my_correct:10,opponent_correct:0,outcome:"win"});
+  expect(result.data.result.my_elapsed_ms).toBeGreaterThanOrEqual(1000);
+  expect(result.data.questions).toEqual([]);
+  const after=await h.request("/api/v2/public/assignments/leaderboard/"+codeA);
+  expect(after.data.my_rank).toBe(1);expect(after.data.my_rank_end).toBe(1);expect(after.data.champion_id).toBe("duel-alice");
+  expect(after.data.me.xp).toBe(before.data.me.xp);
+  expect(after.data.top10.find(r=>r.id==="duel-bob").rank).toBe(2);
+  expect((await req(alice,"/invite","POST",proposal)).status).toBe(409);
+  expect((await req(alice,"/peers")).data.items).toEqual([]);
+  expect((await h.db.prepare("SELECT student_code FROM students WHERE id='duel-alice'").first()).student_code).toBe(codeA);
+},60000);
+
+it("declines and expires without awarding a title; changing the cohort invalidates a match",async()=>{
+  const p={opponent_id:"duel-bob",subject:"Python",topic:"Asoslar"};
+  const a1=await req(alice,"/invite","POST",p);expect(a1.status,a1.text).toBe(201);
+  expect((await req(bob,"/"+a1.data.id+"/decline","POST",{})).status).toBe(200);
+  const a2=await req(alice,"/invite","POST",p);expect(a2.status,a2.text).toBe(201);
+  await h.db.prepare("UPDATE student_duels SET expires_ms=1 WHERE id=?").bind(a2.data.id).run();
+  expect((await req(bob,"/"+a2.data.id)).data.status).toBe("cancelled");
+  const a3=await req(alice,"/invite","POST",p);expect(a3.status,a3.text).toBe(201);
+  await h.db.prepare("UPDATE assignment_submissions SET score=80 WHERE student_id='duel-bob'").run();
+  expect((await req(bob,"/"+a3.data.id)).data.status).toBe("cancelled");
+  const r=await h.db.prepare("SELECT COUNT(*) n FROM student_duels WHERE status='completed'").first();
+  expect(r.n).toBe(0);
+},60000);

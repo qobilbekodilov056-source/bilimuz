@@ -1920,6 +1920,7 @@ teacher.get("/account/export", async (c) => {
     "teacher_textbooks",
     "teacher_textbook_groups",
     "student_practice_results",
+    "student_duels",
   ] as const;
   const out: Record<string, Row[]> = {};
   for (const table of tables) {
