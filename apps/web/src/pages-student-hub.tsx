@@ -27,12 +27,15 @@ import {
   Play,
   Search,
   Bell,
+  Volume2,
+  VolumeX,
   UserRound,
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { Challenge } from "./pages-auth";
 import { ChatPage } from "./pages-chat";
 import { StudentDuelPanel } from "./student-duel-panel";
+import { useStudentNoticeSound } from "./student-notice-sound";
 import "./student-workspace.css";
 import { Busy, Empty, ErrorBox, Field, Modal, Pill, useData, useToast } from "./ui";
 import { openCertificatePrint } from "./cert-pdf";
@@ -213,6 +216,7 @@ export function StudentCabinetPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const [session,setSession] = useState<CabinetSession|null>(null);
+  const sound=useStudentNoticeSound(session?.student_id??null);
   const [checkingSession,setCheckingSession] = useState(true);
   const [loginBusy,setLoginBusy] = useState(false);
   const [inputCode,setInputCode] = useState(code);
@@ -250,7 +254,7 @@ export function StudentCabinetPage() {
       const controller=new AbortController();request=controller;
       try{
         const d=await api<{items:StudentNotice[];chat_available:boolean}>("/api/v2/student-cabinet/notifications",{signal:controller.signal});
-        if(!stopped){setNotices(d.items);setChatAvailable(d.chat_available);setNoticeError(false);}
+        if(!stopped){sound.onNotices(session!.student_id,d.items);setNotices(d.items);setChatAvailable(d.chat_available);setNoticeError(false);}
       }catch(e){if(!stopped){if(e instanceof ApiError&&e.status===401){stopped=true;expire();}else setNoticeError(true);}}
       finally{request=null;}
     }
@@ -260,7 +264,7 @@ export function StudentCabinetPage() {
     const visible=()=>{if(document.visibilityState==="visible"){tick();void poll();}};
     document.addEventListener("visibilitychange",visible);
     return ()=>{stopped=true;request?.abort();clearInterval(timer);clearInterval(polling);document.removeEventListener("visibilitychange",visible);};
-  },[session,navigate,toast]);
+  },[session,navigate,toast,sound.onNotices]);
   function markNotices(ids:string[]){
     const next=Array.from(new Set([...ids,...readIds])).slice(0,200);
     setReadIds(next);
@@ -586,6 +590,7 @@ export function StudentCabinetPage() {
 
             <div className="mg-topbar-right">
               <span className="student-session-clock" title="Sessiya tugashiga qolgan vaqt"><Clock size={14}/> {sessionClock}</span>
+              <button type="button" className="student-sound-button" aria-label={sound.enabled?"Bildirishnoma ovozini o‘chirish":"Bildirishnoma ovozini yoqish"} aria-pressed={sound.enabled} title={sound.enabled?(sound.ready?"Ovoz yoqilgan":"Ovoz uchun sahifada bir marta bosing"):"Ovoz o‘chirilgan"} onClick={()=>void sound.toggle()}>{sound.enabled?<Volume2 size={18}/>:<VolumeX size={18}/>}</button>
               <button type="button" className="student-notice-button" aria-label={unread ? `${unread} ta o‘qilmagan bildirishnoma` : "Bildirishnomalar"} aria-expanded={noticeOpen} onClick={()=>setNoticeOpen(true)}><Bell size={19}/>{unread>0&&<span>{unread>99?"99+":unread}</span>}</button>
               {lb?.top10?.length > 0 && (
                 <button
@@ -1185,6 +1190,7 @@ export function StudentCabinetPage() {
 
       {noticeOpen && <Modal title="Bildirishnomalar" close={()=>setNoticeOpen(false)} className="student-notice-modal">
         <div className="student-notice-tools"><span className="muted">{unread} ta o‘qilmagan · 7 kunlik tarix</span><button type="button" className="btn secondary tiny" onClick={()=>markNotices(notices.map(n=>n.id))}>Barchasini o‘qilgan qilish</button></div>
+        <div className="student-sound-settings"><span>{sound.enabled?(sound.ready?"Ovoz yoqilgan":"Ovoz yoqilgan · brauzer ruxsati uchun sinov tugmasini bosing."):"Ovoz o‘chirilgan"}</span><button type="button" className="btn secondary tiny" disabled={!sound.enabled} onClick={()=>void sound.preview()}><Volume2 size={14}/> Ovozni sinash</button></div>
         {noticeError && <p className="muted" role="status">Yangilashda xatolik. Aloqa tiklanganda qayta uriniladi.</p>}
         {!chatAvailable && <p className="muted">Guruh chati bildirishnomalari hozir mavjud emas.</p>}
         {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")setTab("chat");else if(n.kind==="duel"){setDuelOpponent("");setDuelId(n.id.split(":")[1]||"");setTab("duel");}else setTab("hw");}}>

@@ -102,7 +102,7 @@ export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankCh
   return <section className="mg-card duel-panel" aria-label="Bilim Duel">
     <header className="duel-head"><div><h2><Swords size={22}/> Bilim Duel</h2><p>10 ta savol · 5 daqiqa · teng XP uchun hal qiluvchi bellashuv</p></div>
       <button type="button" className="btn secondary" disabled={busy} onClick={()=>setRevision(v=>v+1)}><RefreshCw size={15}/> Yangilash</button></header>
-    {error && <ErrorBox error={error} retry={()=>setRevision(v=>v+1)}/>}
+    {error != null && <ErrorBox error={error} retry={()=>setRevision(v=>v+1)}/>}
     {loading&&!duel&&<Busy/>}
     {!selected&&!loading&&<>
       <div className="duel-invite">
