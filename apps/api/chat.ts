@@ -11,6 +11,7 @@ import { guardStudentLookup, invalidStudentLookup } from "./student-security";
 import { cabinetSession } from "./student-cabinet";
 import {teacherParentRooms} from "./parent-room-policy";
 import type {ParentChannel} from "./parent-policy";
+import {queueChatNotice} from "./parent-notifications";
 
 export const chatRoutes = new Hono<AppEnv>();
 export type ChatRoomMeta = { id: string; title: string; subtitle: string; type: "public" | "group"; canModerate: boolean; channel?: ParentChannel };
@@ -169,6 +170,7 @@ chatRoutes.post("/rooms/:room/messages",async c=>{
   const ts=Date.now(), mid=String(ts).padStart(13,"0")+"_"+id();
   const m: Message={senderId:me.id,senderName:me.name.slice(0,160),senderRole:me.role,senderBadge:me.badge.slice(0,160),text:d.text,ts,replyTo,...(me.role==="teacher"&&(room.channel==="announcements"||d.announcement)?{announcement:true}:{})};
   await firebase(c.env,[...path,"messages",mid],"PUT",{...m,proof:await proof(c,room.id,mid,m)});
+  if(me.role==="teacher"&&room.type==="group"&&c.get("principal")?.tenantId){const tenant=c.get("principal").tenantId!;c.executionCtx.waitUntil(queueChatNotice(c.env,tenant,room.id,mid,m.announcement===true).catch(()=>console.warn("PARENT_CHAT_NOTICE_FAILED")));}
   return c.json({ok:true,id:mid},201);
 });
 chatRoutes.delete("/rooms/:room/messages/:message",async c=>{

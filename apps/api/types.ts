@@ -24,6 +24,7 @@ export interface Bindings extends Omit<
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_BOT_WEBHOOK_SECRET?: string;
   PARENT_APP_ENABLED?: string;
+  PARENT_PUSH_ENABLED?: string;
   PARENT_APK_PUBLISHED?: string;
   PARENT_SESSION_HMAC_KEY?: string;
   GAME_ROOMS?: DurableObjectNamespace;

@@ -102,6 +102,7 @@ def test_parent_identity_additive_migration_and_restore(tmp_path):
     db.executescript((ROOT/'migrations/0045_student_profile_photos.sql').read_text())
     db.executescript((ROOT/'migrations/0046_parent_tuition.sql').read_text())
     db.executescript((ROOT/'migrations/0047_parent_contact_info.sql').read_text())
+    db.executescript((ROOT/'migrations/0048_parent_notifications.sql').read_text())
     assert before==snapshot(before['included_tables'],before['excluded_tables'])
     phone='a'*64
     db.execute("INSERT INTO parent_contacts(id,tenant_id,student_id,phone_hash,phone_last4,created_at) VALUES('c','a','as',?,'4567',1)",(phone,))

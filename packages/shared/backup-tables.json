@@ -58,7 +58,8 @@
     "parent_group_chat_permissions",
     "parent_student_chat_permissions",
     "student_profile_photos",
-    "parent_tuition"
+    "parent_tuition",
+    "parent_notice_events"
   ],
   "excluded": [
     "sessions",
@@ -72,6 +73,8 @@
     "game_answers",
     "student_game_grants",
     "parent_devices",
-    "parent_registration_challenges"
+    "parent_registration_challenges",
+    "parent_push_tokens",
+    "parent_notice_deliveries"
   ]
 }

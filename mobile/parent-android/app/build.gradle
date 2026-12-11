@@ -1,12 +1,34 @@
 plugins { id 'com.android.application' }
+def firebaseFields = { String packageName ->
+ def raw=System.getenv('PARENT_FIREBASE_CONFIG_B64')
+ if(!raw)return [appId:'',projectId:'',senderId:'',apiKey:'']
+ def data=new groovy.json.JsonSlurper().parseText(new String(raw.decodeBase64(),'UTF-8'))
+ def client=data.client.find { it.client_info.android_client_info.package_name==packageName }
+ if(!client) return [appId:'',projectId:'',senderId:'',apiKey:'']
+ def fields=[appId:client.client_info.mobilesdk_app_id,projectId:data.project_info.project_id,senderId:data.project_info.project_number,apiKey:client.api_key[0].current_key]
+ if(fields.values().any { !(it instanceof String)||!it.matches('[A-Za-z0-9:_-]+') })throw new GradleException('Invalid Firebase app config')
+ return fields
+}
+def previewFirebase=firebaseFields('org.bilimuz.parent.preview')
+def releaseFirebase=firebaseFields('org.bilimuz.parent')
+def addFirebaseFields={ config, values ->
+ values.each { k,v -> config.buildConfigField('String','FCM_'+k.toUpperCase(java.util.Locale.ROOT),groovy.json.JsonOutput.toJson(v)) }
+}
+
 android {
  namespace 'org.bilimuz.parent'
  compileSdk 34
- defaultConfig { applicationId 'org.bilimuz.parent'; minSdk 24; targetSdk 34; versionCode 1; versionName '0.1.0' }
+ defaultConfig { applicationId 'org.bilimuz.parent'; minSdk 24; targetSdk 34; versionCode 2; versionName '0.2.0' }
  signingConfigs { release { if (System.getenv('PARENT_KEYSTORE_FILE')) { storeFile file(System.getenv('PARENT_KEYSTORE_FILE')); storePassword System.getenv('PARENT_KEYSTORE_PASSWORD'); keyAlias System.getenv('PARENT_KEY_ALIAS'); keyPassword System.getenv('PARENT_KEY_PASSWORD') } } }
+ buildFeatures { buildConfig true }
  buildTypes {
   debug { applicationIdSuffix '.preview'; versionNameSuffix '-preview' }
   release { minifyEnabled false; if (System.getenv('PARENT_KEYSTORE_FILE')) signingConfig signingConfigs.release }
  }
+ addFirebaseFields(buildTypes.debug,previewFirebase)
+ addFirebaseFields(buildTypes.release,releaseFirebase)
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }
+
+dependencies { implementation 'com.google.firebase:firebase-messaging:24.1.2' }
+if (System.getenv('PARENT_KEYSTORE_FILE') && !releaseFirebase.appId) throw new GradleException('Production Firebase Android configuration is required')

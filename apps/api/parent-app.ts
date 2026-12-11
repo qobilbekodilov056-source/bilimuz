@@ -12,6 +12,7 @@ import {chatReady,firebase} from "./chat-firebase";
 import {proof,readMessage,type Message} from "./chat";
 import {channels,channelInput,modeInput,parentRooms} from "./parent-room-policy";
 import {settings} from "./core";
+import {parentInbox,queueChatNotice} from "./parent-notifications";
 
 export const parentApp=new Hono<AppEnv>();
 export const parentTeacher=new Hono<AppEnv>();
@@ -248,5 +249,22 @@ parentApp.post("/children/:id/chat/:room",async c=>{
  const ts=Date.now(),mid=String(ts).padStart(13,"0")+"_"+id();
  const m:Message={senderId,senderName:d.display_name,senderRole:"parent",senderBadge:"Ota-ona",text:input.text,ts,replyTo:null};
  await firebase(c.env,["rooms",room.id,"messages",mid],"PUT",{...m,proof:await proof(c,room.id,mid,m)});
+ c.executionCtx.waitUntil(queueChatNotice(c.env,d.tenant_id,room.id,mid,false,d.parent_id).catch(()=>console.warn("PARENT_CHAT_NOTICE_FAILED")));
  return c.json({ok:true,id:mid},201);
+});
+
+parentApp.post("/devices/push",async c=>{
+ const d=await parentSession(c);
+ const input=await body(c,z.object({token:z.string().min(20).max(4096).regex(/^[A-Za-z0-9_:-]+$/).nullable()}).strict());
+ if(input.token===null){await stmt(c.env.DB,"DELETE FROM parent_push_tokens WHERE device_id=?",d.id).run();return c.json({ok:true});}
+ if(c.env.PARENT_PUSH_ENABLED!=="true")return c.json({ok:false,enabled:false});
+ await c.env.DB.batch([
+  stmt(c.env.DB,"DELETE FROM parent_push_tokens WHERE fcm_token=? AND device_id<>?",input.token,d.id),
+  stmt(c.env.DB,"INSERT INTO parent_push_tokens(device_id,fcm_token,updated_at) VALUES(?,?,?) ON CONFLICT(device_id) DO UPDATE SET fcm_token=excluded.fcm_token,updated_at=excluded.updated_at",d.id,input.token,now())
+ ]);
+ return c.json({ok:true,enabled:true});
+});
+parentApp.get("/children/:id/notifications",async c=>{
+ const s=await linkedChild(c),d=await parentSession(c);
+ return c.json({items:await parentInbox(c.env,s.tenant_id,s.id,d.parent_id)});
 });

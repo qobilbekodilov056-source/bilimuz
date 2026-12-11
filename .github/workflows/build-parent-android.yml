@@ -27,6 +27,8 @@ jobs:
       - name: Android SDK
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
       - name: Compile and lint native APK
+        env:
+          PARENT_FIREBASE_CONFIG_B64: ${{ secrets.PARENT_FIREBASE_CONFIG_B64 }}
         working-directory: mobile/parent-android
         run: gradle assembleDebug lintDebug --no-daemon
       - name: Verify preview APK signature and checksum
@@ -64,6 +66,7 @@ jobs:
       - name: Build signed release
         working-directory: mobile/parent-android
         env:
+          PARENT_FIREBASE_CONFIG_B64: ${{ secrets.PARENT_FIREBASE_CONFIG_B64 }}
           PARENT_KEYSTORE_B64: ${{ secrets.PARENT_KEYSTORE_B64 }}
           PARENT_KEYSTORE_PASSWORD: ${{ secrets.PARENT_KEYSTORE_PASSWORD }}
           PARENT_KEY_ALIAS: ${{ secrets.PARENT_KEY_ALIAS }}
@@ -71,6 +74,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          test -n "$PARENT_FIREBASE_CONFIG_B64"
           test -n "$PARENT_KEYSTORE_B64"
           test -n "$PARENT_KEYSTORE_PASSWORD"
           test -n "$PARENT_KEY_ALIAS"

@@ -24,6 +24,8 @@ db.executescript((root/'migrations/0043_student_duels.sql').read_text())
 db.executescript((root/'migrations/0044_parent_identity.sql').read_text())
 db.executescript((root/'migrations/0045_student_profile_photos.sql').read_text())
 db.executescript((root/'migrations/0046_parent_tuition.sql').read_text())
+db.executescript((root/'migrations/0047_parent_contact_info.sql').read_text())
+db.executescript((root/'migrations/0048_parent_notifications.sql').read_text())
 assert payload(previous)==old
 for bid,status,audience in [('private','published','groups'),('draft','draft','all'),('all','published','all')]:
     db.execute('INSERT INTO teacher_textbooks(id,tenant_id,title,subject,lesson_date,audience,status,pdf_key,pdf_name,pdf_size,created_at,updated_at) VALUES(?,\'a\',\'Book\',\'IT\',\'2026-12-02\',?,?,?,\'book.pdf\',10,1,1)',(bid,audience,status,f'textbooks/a/{bid}.pdf'))

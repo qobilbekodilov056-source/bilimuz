@@ -1,6 +1,12 @@
 package org.bilimuz.parent;
 
 import android.app.Activity;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.FirebaseOptions;
+import com.google.firebase.messaging.FirebaseMessaging;
 import android.app.AlertDialog;
 import android.os.Bundle;
 import android.graphics.Color;
@@ -35,8 +41,27 @@ public final class MainActivity extends Activity {
  private JSONObject profile,overview;
  private String childId="",tab="home";
  private boolean busy=false;
+ private boolean pushInitialized=false,pushAsked=false;
  private interface Job<T>{T run()throws Exception;}
- @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(green);getWindow().setNavigationBarColor(bg);api=new ParentApi(new SecureSession(this));shell("BilimUZ Parent");run(()->api.restore(),ok->{if(ok)loadProfile();else login();});}
+ @Override public void onCreate(Bundle state){super.onCreate(state);getWindow().setStatusBarColor(green);getWindow().setNavigationBarColor(bg);api=new ParentApi(new SecureSession(this));initPush();shell("BilimUZ Parent");run(()->api.restore(),ok->{if(ok)loadProfile();else login();});}
+ private void initPush(){
+  ParentMessagingService.channel(this);
+  if(BuildConfig.FCM_APPID.isEmpty())return;
+  try{
+   if(FirebaseApp.getApps(this).isEmpty())FirebaseApp.initializeApp(this,new FirebaseOptions.Builder().setApplicationId(BuildConfig.FCM_APPID).setProjectId(BuildConfig.FCM_PROJECTID).setGcmSenderId(BuildConfig.FCM_SENDERID).setApiKey(BuildConfig.FCM_APIKEY).build());
+   pushInitialized=true;
+  }catch(Exception ignored){}
+ }
+ private void syncPush(){
+  if(!pushInitialized||profile==null)return;
+  if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+   if(!pushAsked){pushAsked=true;requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},77);}return;
+  }
+  FirebaseMessaging.getInstance().setAutoInitEnabled(true);
+  FirebaseMessaging.getInstance().getToken().addOnSuccessListener(token->worker.execute(()->{try{api.post("/devices/push",ParentApi.obj("token",token));}catch(Exception ignored){}}));
+ }
+ @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==77&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)syncPush();}
+ @Override protected void onResume(){super.onResume();if(profile!=null)syncPush();}
  @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
  private int dp(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
  private GradientDrawable shape(int fill,int radius,boolean border){GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(radius));if(border)d.setStroke(dp(1),line);return d;}
@@ -99,7 +124,7 @@ public final class MainActivity extends Activity {
  }
  private JSONArray array(JSONObject o,String key){JSONArray a=o==null?null:o.optJSONArray(key);return a==null?new JSONArray():a;}
  private String display(JSONObject o,String key){return o==null||o.isNull(key)?"—":o.optString(key,"—");}
- private void loadProfile(){run(()->{try{return api.get("/profile");}catch(ParentApi.ApiError e){if(e.status==401){api.forget();return null;}throw e;}},p->{if(p==null){profile=null;overview=null;childId="";login();return;}profile=p;JSONArray children=array(p,"children");boolean found=false;for(int i=0;i<children.length();i++)if(childId.equals(children.optJSONObject(i).optString("id")))found=true;if(!found)childId=children.length()>0?children.optJSONObject(0).optString("id"):"";tab="home";navigate(tab);});}
+ private void loadProfile(){run(()->{try{return api.get("/profile");}catch(ParentApi.ApiError e){if(e.status==401){api.forget();return null;}throw e;}},p->{if(p==null){profile=null;overview=null;childId="";login();return;}profile=p;syncPush();JSONArray children=array(p,"children");boolean found=false;for(int i=0;i<children.length();i++)if(childId.equals(children.optJSONObject(i).optString("id")))found=true;if(!found)childId=children.length()>0?children.optJSONObject(0).optString("id"):"";tab="home";navigate(tab);});}
  private String path(String part){return "/children/"+Uri.encode(childId)+"/"+part;}
  private void navigation(){
   LinearLayout row=horizontal();String[] labels={"Bosh","Vazifalar","Natijalar","To‘lov","Chat","Profil"},ids={"home","tasks","results","tuition","chat","profile"};
@@ -123,7 +148,14 @@ public final class MainActivity extends Activity {
   add(content,button("Yangilash",false,()->navigate(where)),10);
   run(()->api.get(path(endpoint)),r->{if(!target.equals(childId)||!where.equals(tab))return;switch(where){case "home":overview=r;renderHome(r);break;case "tasks":renderTasks(r);break;case "results":renderResults(r);break;case "tuition":renderTuition(r);break;default:break;}});
  }
+ private void openNotices(){
+  shell("Bildirishnomalar");navigation();add(content,button("Chatlar",false,()->navigate("chat")),8);
+  run(()->api.get(path("notifications")),r->{JSONArray list=array(r,"items");if(list.length()==0)caption("Hozircha yangi bildirishnoma yo‘q.");
+   for(int i=0;i<list.length();i++){JSONObject n=list.optJSONObject(i);LinearLayout c=card(display(n,"title"));detail(c,display(n,"body"));detail(c,date(n.optLong("created_at")));}
+  });
+ }
  private void renderChatRooms(){
+  add(content,button("Bildirishnomalar",false,this::openNotices),8);
   add(content,button("Yangilash",false,()->navigate("chat")),8);
   final String target=childId;
   run(()->api.get(path("chat")),r->{if(!target.equals(childId)||!tab.equals("chat"))return;JSONArray list=array(r,"rooms");
@@ -158,5 +190,5 @@ public final class MainActivity extends Activity {
  private void renderTasks(JSONObject r){JSONArray a=array(r,"items");if(a.length()==0)caption("Hozircha uy vazifalari yo‘q.");for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);LinearLayout c=card(display(x,"title"));detail(c,display(x,"description"));detail(c,"Muddat: "+date(x.optLong("due_at")));String state=x.optString("submission_status");detail(c,"graded".equals(state)?"Baholangan":"submitted".equals(state)?"Topshirilgan":"returned".equals(state)?"Qaytarilgan":"Topshirish holati: "+(x.isNull("submission_status")?"Topshirilmagan":state));if(!x.isNull("score"))detail(c,"Baho: "+display(x,"score")+"/"+display(x,"max_score"));if(!x.isNull("feedback"))detail(c,display(x,"feedback"));}}
  private void renderResults(JSONObject r){JSONArray a=array(r,"items");if(a.length()==0)caption("E’lon qilingan test natijalari yo‘q.");for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);LinearLayout c=card(display(x,"title"));add(c,text(display(x,"percentage")+"%",26,green,true),4);detail(c,"To‘g‘ri: "+display(x,"correct_count")+"  ·  Xato: "+display(x,"incorrect_count")+"  ·  Javobsiz: "+display(x,"unanswered_count"));detail(c,"Ball: "+display(x,"score")+"/"+display(x,"max_score")+"  ·  "+x.optLong("duration_seconds")+" soniya");detail(c,date(x.optLong("submitted_at")));}}
  private void renderTuition(JSONObject r){JSONArray a=array(r,"items");if(a.length()==0)caption("Oylik to‘lov hali belgilanmagan.");for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);LinearLayout c=card(display(x,"billing_month"));String state=x.optString("status");String label=x.optBoolean("exempt")?"To‘lovdan ozod":"paid".equals(state)?"To‘langan":"partial".equals(state)?"Qisman to‘langan":"overdue".equals(state)?"Muddati o‘tgan":"To‘lanmagan";add(c,text(label,15,x.optLong("balance_uzs")==0?green:0xffa25e15,true),8);add(c,text(money(x.optLong("balance_uzs")),28,ink,true),3);detail(c,"Qolgan to‘lov");detail(c,"Oylik narx: "+money(x.optLong("amount_uzs")));if(x.optLong("discount_uzs")>0)detail(c,"Yutuq chegirmasi: −"+money(x.optLong("discount_uzs"))+" · "+display(x,"discount_reason"));detail(c,"Yakuniy summa: "+money(x.optLong("total_uzs")));detail(c,"To‘langan: "+money(x.optLong("paid_uzs")));if(x.optBoolean("exempt"))detail(c,display(x,"exemption_reason"));else detail(c,"Muddat: "+display(x,"due_date"));}}
- private void renderProfile(){JSONObject p=profile.optJSONObject("parent");LinearLayout c=card(display(p,"name"));detail(c,"Telefon: "+(p.isNull("phone_number")?"+998 ••••• "+display(p,"phone_last4"):display(p,"phone_number")));JSONArray children=array(profile,"children");for(int i=0;i<children.length();i++)detail(c,display(children.optJSONObject(i),"name"));caption("Sessiya Android Keystore yordamida himoyalangan holda saqlanadi.");add(content,button("Farzand qo‘shish",false,this::login),9);add(content,button("Chiqish",false,()->new AlertDialog.Builder(this).setMessage("Ushbu qurilma sessiyasini bekor qilasizmi?").setPositiveButton("Chiqish",(d,w)->run(()->{api.logout();return true;},ok->{profile=null;overview=null;childId="";login();})).setNegativeButton("Bekor qilish",null).show()),0);}
+ private void renderProfile(){JSONObject p=profile.optJSONObject("parent");LinearLayout c=card(display(p,"name"));detail(c,"Telefon: "+(p.isNull("phone_number")?"+998 ••••• "+display(p,"phone_last4"):display(p,"phone_number")));JSONArray children=array(profile,"children");for(int i=0;i<children.length();i++)detail(c,display(children.optJSONObject(i),"name"));caption("Sessiya Android Keystore yordamida himoyalangan holda saqlanadi.");add(content,button("Farzand qo‘shish",false,this::login),9);add(content,button("Chiqish",false,()->new AlertDialog.Builder(this).setMessage("Ushbu qurilma sessiyasini bekor qilasizmi?").setPositiveButton("Chiqish",(d,w)->run(()->{api.logout();getSystemService(android.app.NotificationManager.class).cancelAll();return true;},ok->{profile=null;overview=null;childId="";login();})).setNegativeButton("Bekor qilish",null).show()),0);}
 }

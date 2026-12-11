@@ -31,6 +31,7 @@ import {
   settings,
 } from "./core";
 import { runDailyMaintenance } from "./backup";
+import {runParentNotifications} from "./parent-notifications";
 const app = new Hono<AppEnv>();
 app.use("*", async (c, next) => {
   const reqUrl = new URL(c.req.url);
@@ -554,6 +555,7 @@ export default {
     ctx.waitUntil(
       (async () => {
         await finalizeExpired(env);
+        await runParentNotifications(env).catch(()=>console.warn("PARENT_NOTIFICATION_CYCLE_FAILED"));
         if (event.cron === "17 2 * * *") {
           await runDailyMaintenance(env);
         }
