@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [development/0044-parent-android, development/0044-parent-connect, main]
+    tags: ['parent-release-0044-*']
     paths:
       - 'mobile/parent-android/**'
       - '.github/workflows/build-parent-android.yml'
@@ -46,10 +47,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   build-signed-release:
-    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/development/0044-parent-connect')
+    if: (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/development/0044-parent-connect')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/parent-release-0044-'))
     runs-on: ubuntu-latest
     # Repository Actions secrets support private repositories on GitHub Free.
-    # Release remains restricted to manual dispatch on the approved branches.
+    # Release requires manual dispatch or an explicit 0044 release tag.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
