@@ -51,7 +51,12 @@
     "teacher_textbooks",
     "teacher_textbook_groups",
     "student_practice_results",
-    "student_duels"
+    "student_duels",
+    "parent_contacts",
+    "parent_accounts",
+    "parent_student_links",
+    "parent_group_chat_permissions",
+    "parent_student_chat_permissions"
   ],
   "excluded": [
     "sessions",
@@ -63,6 +68,8 @@
     "game_session_questions",
     "game_players",
     "game_answers",
-    "student_game_grants"
+    "student_game_grants",
+    "parent_devices",
+    "parent_registration_challenges"
   ]
 }
