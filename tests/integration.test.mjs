@@ -1145,6 +1145,25 @@ describe("Store consent, Owner moderation and operations", () => {
     expect(g.status,g.text).toBe(201);
     const group=await h.db.prepare("SELECT id FROM groups WHERE tenant_id=?").bind(a.tid).first();
     await h.db.prepare("INSERT INTO students(id,tenant_id,group_id,student_code,name,created_at) VALUES(?,?,?,?,?,?)").bind("chat-student",a.tid,group.id,"CHAT12345","Chat Student",tick()).run();
+    // Cabinet-only mode must never fall back to guest or a raw-code login.
+    expect((await request({},"chat/public-access",{method:"POST",data:{cabinet_only:true}})).status).toBe(401);
+    expect((await request({},"chat/public-access",{method:"POST",data:{cabinet_only:true,guest:true}})).status).toBe(400);
+    expect((await request({},"chat/public-access",{method:"POST",data:{cabinet_only:true,code:"CHAT12345"}})).status).toBe(400);
+    const cabinCode="AC4829";
+    await h.db.prepare("UPDATE students SET student_code=? WHERE id='chat-student'").bind(cabinCode).run();
+    const cabin=await request({},"student-cabinet/login",{method:"POST",data:{code:cabinCode,turnstile_token:"test:student-cabinet"}});
+    expect(cabin.status,cabin.text).toBe(200);
+    const cabinCookie=/bilimuz_student_cabinet=[^;]+/.exec(cabin.headers.get("set-cookie"))[0];
+    const embedded=await request({cookie:cabinCookie},"chat/public-access",{method:"POST",data:{cabinet_only:true}});
+    expect(embedded.status,embedded.text).toBe(200);
+    expect(embedded.data.cabinet).toBe(true);
+    expect(embedded.data.me.id).toBe("stu_chat-student");
+    const embeddedCookie=/bilimuz_chat=([^;, ]+)/.exec(embedded.headers.get("set-cookie"))[0];
+    const embeddedPath="chat/rooms/"+embedded.data.rooms.find(r=>r.type==="group").id;
+    const embeddedUser={cookie:cabinCookie+"; "+embeddedCookie,headers:{"X-Chat-Identity":"stu_chat-student"}};
+    expect((await request(embeddedUser,embeddedPath)).status).toBe(200);
+    expect((await request({...embeddedUser,cookie:embeddedCookie},embeddedPath)).status).toBe(401);
+    await h.db.prepare("UPDATE students SET student_code=? WHERE id='chat-student'").bind("CHAT12345").run();
     const access=await request({},"chat/public-access",{method:"POST",data:{code:"CHAT12345"}});
     expect(access.status,access.text).toBe(200);
     expect(access.data.me.id).toBe("stu_chat-student");

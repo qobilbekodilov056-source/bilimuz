@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { Challenge } from "./pages-auth";
+import { ChatPage } from "./pages-chat";
 import "./student-workspace.css";
 import { Busy, Empty, ErrorBox, Field, Modal, Pill, useData, useToast } from "./ui";
 import { openCertificatePrint } from "./cert-pdf";
@@ -184,7 +185,7 @@ function ActivitySparkline({ tests, avg }: { tests: any[]; avg: number | null })
   );
 }
 
-type NavTab = "textbooks" | "dashboard" | "hw" | "tests" | "attendance" | "rating" | "shop" | "games";
+type NavTab = "textbooks" | "dashboard" | "hw" | "tests" | "attendance" | "rating" | "shop" | "games" | "chat";
 
 const SESSION_KEY = "bilimuz_student_session";
 type CabinetSession = { student_id: string; code: string; expires_at: number };
@@ -496,6 +497,7 @@ export function StudentCabinetPage() {
     { id: "attendance", label: "Davomatim", Icon: CalendarDays },
     { id: "rating", label: "Reyting", Icon: Trophy },
     { id: "shop", label: "Do‘kon", Icon: ShoppingBag },
+    { id: "chat", label: "Guruh chati", Icon: MessageCircle, badge: notices.filter(n=>n.kind==="chat"&&!readIds.includes(n.id)).length },
   ];
 
   return (
@@ -530,12 +532,6 @@ export function StudentCabinetPage() {
                 </button>
               );
             })}
-            <Link to="/chat" className="mg-nav-item">
-              <span className="mg-nav-orb">
-                <MessageCircle size={17} />
-              </span>
-              <span className="mg-nav-label">Guruh chati</span>
-            </Link>
           </nav>
 
           <div className="mg-sidebar-foot">
@@ -625,7 +621,11 @@ export function StudentCabinetPage() {
             </div>
           </header>
 
-          {loadingAny ? (
+          {tab === "chat" ? (
+            <main className="student-chat-workspace" aria-label="Kabinetdagi guruh chati">
+              <ChatPage key={session?.student_id} cabinetMode />
+            </main>
+          ) : loadingAny ? (
             <div style={{ padding: 40 }}><Busy /></div>
           ) : lookupError && !st ? (
             <div style={{ padding: 24 }}>
@@ -743,7 +743,7 @@ export function StudentCabinetPage() {
                               <small className="mg-muted">Maks: {a.max_score} ball</small>
                             </div>
                             <h3 style={{ margin: "10px 0 6px", color: "var(--ink)" }}>{a.title}</h3>
-                            {a.description && <p className="mg-card-desc">{a.description}</p>}
+                            {a.description && <div className="mg-card-desc hw-instructions">{a.description}</div>}
                             <div className="mg-card-foot-row">
                               <small className="mg-muted"><Clock size={13} /> {fmtDateTime(a.due_at)}</small>
                               <div style={{ display: "flex", gap: 8 }}>
@@ -1175,7 +1175,7 @@ export function StudentCabinetPage() {
         <div className="student-notice-tools"><span className="muted">{unread} ta o‘qilmagan · 7 kunlik tarix</span><button type="button" className="btn secondary tiny" onClick={()=>markNotices(notices.map(n=>n.id))}>Barchasini o‘qilgan qilish</button></div>
         {noticeError && <p className="muted" role="status">Yangilashda xatolik. Aloqa tiklanganda qayta uriniladi.</p>}
         {!chatAvailable && <p className="muted">Guruh chati bildirishnomalari hozir mavjud emas.</p>}
-        {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")navigate("/chat");else setTab("hw");}}>
+        {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")setTab("chat");else setTab("hw");}}>
           {n.kind==="chat"?<MessageCircle size={19}/>:n.kind==="grade"?<CheckCircle2 size={19}/>:<ClipboardList size={19}/>}<span><strong>{n.title}</strong><small>{n.detail}</small><small>{fmtDateTime(n.ts)}</small></span>{!readIds.includes(n.id)&&<span className="student-notice-dot" aria-label="O‘qilmagan"/>}</button>)}</div>}
       </Modal>}
       {/* Code Switcher Modal */}
@@ -1268,7 +1268,7 @@ function HubSubmitModal({
 
   return (
     <Modal title={assignment.title} close={close}>
-      {assignment.description && <p className="muted" style={{ marginTop: 0 }}>{assignment.description}</p>}
+      {assignment.description && <div className="hw-instructions hw-instructions-panel">{assignment.description}</div>}
       {!!error && <ErrorBox error={error} />}
       <form onSubmit={onSubmit}>
         {(assignment.kind === "text" || assignment.kind === "test") && (

@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
+  ArrowLeft,
   ArrowRight,
+  ChevronRight,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -244,7 +246,7 @@ export function TeacherAssignmentsPage() {
                 </div>
 
                 <h3 className="hw-title">{a.title}</h3>
-                {a.description && <p className="hw-desc">{a.description}</p>}
+                {a.description && <p className="hw-desc hw-instructions">{a.description}</p>}
 
                 <div className="hw-meta">
                   <span className={overdue ? "hw-overdue" : "muted"}>
@@ -352,7 +354,8 @@ export function TeacherAssignmentsPage() {
 function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close: () => void }) {
   const data = useData(`/api/v2/teacher/assignments/${assignmentId}/submissions`);
   const toast = useToast();
-  const [filter, setFilter] = useState<"all" | "submitted" | "pending" | "graded" | "missing">("all");
+  const [filter, setFilter] = useState<"all" | "submitted" | "pending" | "graded" | "missing">("submitted");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { score: string; feedback: string }>>({});
@@ -368,6 +371,15 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
     if (filter === "missing") return !hasSub;
     return true;
   });
+
+  const selected = items.find(it => it.student.id === selectedId);
+  function statusPill(sub: any, attempt: any) {
+    return sub ? (
+      <Pill tone={sub.status === "graded" ? "green" : "amber"}>
+        {sub.status === "graded" ? `Baholandi: ${sub.score}/${a.max_score}` : sub.status === "returned" ? "Qaytarildi" : "Tekshirilmagan"}
+      </Pill>
+    ) : attempt ? <Pill tone="green">Test: {attempt.best_pct}%</Pill> : <Pill tone="neutral">Topshirmagan</Pill>;
+  }
 
   async function saveGrade(subId: string, curScore: any, curFeedback: string, status: "graded" | "returned" = "graded") {
     const d = drafts[subId] || { score: curScore ?? "", feedback: curFeedback || "" };
@@ -397,66 +409,20 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
     }
   }
 
-  return (
-    <Modal title={a ? `Topshiriqlar: ${a.title}` : "Topshiriqlarni tekshirish"} close={close} className="hw-review-modal">
-      {data.loading ? (
-        <Busy />
-      ) : data.error ? (
-        <ErrorBox error={data.error} retry={data.reload} />
-      ) : (
-        <div className="hw-subs-wrap">
-          <div className="hw-review-summary">
-            <div><small>O‘quvchilar</small><strong>{items.length}</strong></div>
-            <div><small>Topshirgan</small><strong>{items.filter((x) => x.submission || x.test_attempt).length}</strong></div>
-            <div><small>Tekshirilmagan</small><strong>{items.filter((x) => x.submission?.status === "submitted").length}</strong></div>
-            <div><small>Baholangan</small><strong>{items.filter((x) => x.submission?.status === "graded" || x.test_attempt).length}</strong></div>
-          </div>
-          <div className="hw-review-toolbar">
-          <div className="tabs-bar" aria-label="Topshiriq filtrlari">
-            <button type="button" className={filter === "all" ? "btn primary tiny" : "btn secondary tiny"} onClick={() => setFilter("all")}>
-              Hammasi ({items.length})
-            </button>
-            <button type="button" className={filter === "submitted" ? "btn primary tiny" : "btn secondary tiny"} onClick={() => setFilter("submitted")}>
-              Topshirgan ({items.filter((x) => x.submission || x.test_attempt).length})
-            </button>
-            <button type="button" className={filter === "pending" ? "btn primary" : "btn secondary"} onClick={() => setFilter("pending")}>Tekshirilmagan</button>
-            <button type="button" className={filter === "graded" ? "btn primary" : "btn secondary"} onClick={() => setFilter("graded")}>Baholangan</button>
-            <button type="button" className={filter === "missing" ? "btn primary tiny" : "btn secondary tiny"} onClick={() => setFilter("missing")}>
-              Topshirmagan ({items.filter((x) => !x.submission && !x.test_attempt).length})
-            </button>
-          </div>
-          <input type="search" aria-label="O‘quvchini qidirish" placeholder="O‘quvchini qidiring…" value={search} onChange={(e) => setSearch(e.target.value)} />
-          </div>
-
-          {!filtered.length ? (
-            <p className="muted">Ushbu filtr bo‘yicha o‘quvchilar topilmadi.</p>
-          ) : (
-            <div className="hw-subs-list">
-              {filtered.map(({ student, submission, test_attempt }) => {
-                const sub = submission;
-                const d = sub ? drafts[sub.id] || { score: sub.score ?? "", feedback: sub.feedback || "" } : null;
-                const isImg = sub?.file_key && /\.(jpg|jpeg|png|webp)$/i.test(sub.file_key);
-                return (
-                  <div className="hw-sub-item" key={student.id}>
-                    <div className="hw-sub-head">
-                      <div>
-                        <div className="student-name-cell">
-                          <strong>{student.name}</strong>
-                          {student.note && <span className="student-note-tag">{student.note}</span>}
-                        </div>
-
-                      </div>
-                      {sub ? (
-                        <Pill tone={sub.status === "graded" ? "green" : "amber"}>
-                          {sub.status === "graded" ? `Baholandi: ${sub.score}/${a.max_score}` : sub.status === "returned" ? "Qaytarildi" : "Tekshirilmagan"}
-                        </Pill>
-                      ) : test_attempt ? (
-                        <Pill tone="green">Test: {test_attempt.best_pct}%</Pill>
-                      ) : (
-                        <Pill tone="neutral">Topshirmagan</Pill>
-                      )}
-                    </div>
-
+  // Render one dialog at a time; filters and drafts stay in this parent.
+  if (selected && a) {
+    const {student, submission:sub, test_attempt}=selected;
+    const d=sub ? drafts[sub.id] || {score:sub.score ?? "",feedback:sub.feedback || ""} : null;
+    const isImg=sub?.file_key && /\.(jpg|jpeg|png|webp)$/i.test(sub.file_key);
+    return (
+      <Modal key="detail" title={student.name} close={()=>{if (!savingId) setSelectedId(null);}} className="hw-review-modal hw-review-detail">
+        <div className="hw-detail-top">
+          <button type="button" className="btn secondary" disabled={savingId!==null} onClick={()=>setSelectedId(null)}><ArrowLeft size={16}/> Ro‘yxatga qaytish</button>
+          {statusPill(sub,test_attempt)}
+        </div>
+        <p className="hw-detail-caption">{a.title}{student.note ? " · " + student.note : ""}</p>
+        {data.error ? <ErrorBox error={data.error} retry={data.reload}/> : data.loading ? <Busy/> : (
+          <>
                     {sub && (
                       <div className="hw-sub-body">
                         <section className="hw-review-answer" aria-label="O‘quvchining javobi">
@@ -500,9 +466,58 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
                         </section>
                       </div>
                     )}
-                  </div>
-                );
-              })}
+            {!sub && (test_attempt ? <section className="hw-detail-test"><h3>Test natijasi</h3><strong>{test_attempt.best_pct}%</strong><small className="muted">Oxirgi topshirish: {fmtDateTime(test_attempt.last_at)}</small></section> : <Empty title="Topshiriq topshirilmagan" text="O‘quvchi vazifani bajarganida javobi shu yerda ko‘rinadi."/>)}
+          </>
+        )}
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal key="roster" title={a ? `Topshiriqlar: ${a.title}` : "Topshiriqlarni tekshirish"} close={close} className="hw-review-modal hw-review-roster">
+      {data.loading ? (
+        <Busy />
+      ) : data.error ? (
+        <ErrorBox error={data.error} retry={data.reload} />
+      ) : (
+        <div className="hw-subs-wrap">
+          <div className="hw-review-summary">
+            <div><small>O‘quvchilar</small><strong>{items.length}</strong></div>
+            <div><small>Topshirgan</small><strong>{items.filter((x) => x.submission || x.test_attempt).length}</strong></div>
+            <div><small>Tekshirilmagan</small><strong>{items.filter((x) => x.submission?.status === "submitted").length}</strong></div>
+            <div><small>Baholangan</small><strong>{items.filter((x) => x.submission?.status === "graded" || x.test_attempt).length}</strong></div>
+          </div>
+          <div className="hw-review-toolbar">
+          <div className="tabs-bar" aria-label="Topshiriq filtrlari">
+            <button type="button" className={filter === "all" ? "btn primary tiny" : "btn secondary tiny"} onClick={() => setFilter("all")}>
+              Hammasi ({items.length})
+            </button>
+            <button type="button" className={filter === "submitted" ? "btn primary tiny" : "btn secondary tiny"} onClick={() => setFilter("submitted")}>
+              Topshirgan ({items.filter((x) => x.submission || x.test_attempt).length})
+            </button>
+            <button type="button" className={filter === "pending" ? "btn primary" : "btn secondary"} onClick={() => setFilter("pending")}>Tekshirilmagan</button>
+            <button type="button" className={filter === "graded" ? "btn primary" : "btn secondary"} onClick={() => setFilter("graded")}>Baholangan</button>
+            <button type="button" className={filter === "missing" ? "btn primary tiny" : "btn secondary tiny"} onClick={() => setFilter("missing")}>
+              Topshirmagan ({items.filter((x) => !x.submission && !x.test_attempt).length})
+            </button>
+          </div>
+          <input type="search" aria-label="O‘quvchini qidirish" placeholder="O‘quvchini qidiring…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          {!filtered.length ? (
+            <p className="muted">Ushbu filtr bo‘yicha o‘quvchilar topilmadi.</p>
+          ) : (
+            <div className="hw-subs-list" aria-label="O‘quvchilar ro‘yxati">
+              {filtered.map(({student, submission, test_attempt})=>(
+                <button type="button" className="hw-roster-row" key={student.id} onClick={()=>setSelectedId(student.id)}>
+                  <span className="hw-roster-identity">
+                    <strong>{student.name}</strong>
+                    {student.note && <small className="muted">{student.note}</small>}
+                    {submission && <small className="muted">Topshirildi: {fmtDateTime(submission.submitted_at)}</small>}
+                    {!submission && test_attempt && <small className="muted">Topshirildi: {fmtDateTime(test_attempt.last_at)}</small>}
+                  </span>
+                  <span className="hw-roster-status">{statusPill(submission,test_attempt)}<ChevronRight size={18} aria-hidden="true"/></span>
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -657,7 +672,7 @@ export function StudentAssignmentsPage() {
                       </div>
 
                       <h3 className="hw-title">{a.title}</h3>
-                      {a.description && <p className="hw-desc">{a.description}</p>}
+                      {a.description && <p className="hw-desc hw-instructions">{a.description}</p>}
 
                       <div className="hw-meta">
                         <span className={overdue ? "hw-overdue" : "muted"}>
@@ -789,7 +804,7 @@ function SubmitAssignmentModal({
   return (
     <Modal title={assignment.title} close={close}>
       {assignment.description && (
-        <div className="lib-ch-summary" style={{ marginBottom: 14 }}>
+        <div className="lib-ch-summary hw-instructions" style={{ marginBottom: 14 }}>
           {assignment.description}
         </div>
       )}

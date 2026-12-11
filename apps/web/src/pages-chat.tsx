@@ -103,7 +103,7 @@ function fmtDay(ts: number): string {
   }).format(d);
 }
 
-export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
+export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMode?: boolean; cabinetMode?: boolean }) {
   const { code: paramCode } = useParams();
   const toast = useToast();
 
@@ -117,6 +117,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
 
   // Student code & guest nickname states
   const [codeInput, setCodeInput] = useState(() => {
+    if (cabinetMode) return "";
     if (paramCode) return decodeURIComponent(paramCode).toUpperCase();
     try {
       return localStorage.getItem("bilimuz_chat_code") || "";
@@ -189,9 +190,10 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
         }
       }
 
-      const d = await api("/api/v2/chat/public-access", {method:"POST",signal:request.signal,data:{code:studentCode?.trim() || "",guest}});
+      const d = await api("/api/v2/chat/public-access", {method:"POST",signal:request.signal,data:cabinetMode?{code:"",guest:false,cabinet_only:true}:{code:studentCode?.trim() || "",guest}});
       if (accessRequest.current !== request) return;
       if (request.signal.aborted) throw new Error("Ulanish vaqti tugadi");
+      if(cabinetMode && d.enabled && (!d.cabinet || d.me?.role!=="student")) throw new Error("Kabinet sessiyasi tasdiqlanmadi. Qayta kiring.");
       setGuestId(d.guest_id || "");
       setDbUrl(d.gateway_url === "/api/v2/chat" ? d.gateway_url : "");
       setRooms(d.rooms || []);
@@ -223,9 +225,9 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
   }
 
   useEffect(() => {
-    void loadAccess(paramCode ? decodeURIComponent(paramCode) : codeInput || undefined);
+    void loadAccess(cabinetMode ? undefined : paramCode ? decodeURIComponent(paramCode) : codeInput || undefined);
     return () => { accessRequest.current?.abort(); accessRequest.current = null; };
-  }, [paramCode, studioMode]);
+  }, [paramCode, studioMode, cabinetMode]);
 
   // Cooldown ticker
   useEffect(() => {
@@ -390,7 +392,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
 
   if (loading) {
     return (
-      <div className={studioMode ? "" : "public-page-wrap"}>
+      <div className={studioMode || cabinetMode ? "" : "public-page-wrap"}>
         <Busy />
       </div>
     );
@@ -398,7 +400,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
 
   if (error) {
     return (
-      <div className={studioMode ? "" : "public-page-wrap"}>
+      <div className={studioMode || cabinetMode ? "" : "public-page-wrap"}>
         <ErrorBox error={error} retry={() => { void loadAccess(codeInput || undefined); }} />
       </div>
     );
@@ -406,13 +408,13 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
 
   if (!dbUrl) {
     return (
-      <div className={studioMode ? "panel" : "policy-page"} style={{ textAlign: "center", padding: "48px 20px" }}>
+      <div className={studioMode || cabinetMode ? "panel" : "policy-page"} style={{ textAlign: "center", padding: "48px 20px" }}>
         <MessageCircle size={42} style={{ color: "#162d3d", marginBottom: 12 }} />
         <h2>Jonli Chat hali ulanmagan</h2>
         <p className="muted" style={{ maxWidth: 480, margin: "8px auto 18px" }}>
           Jonli chat xavfsiz server ulanishi va Firebase ruxsatlari tasdiqlangandan keyin ishga tushadi.
         </p>
-        {!studioMode && (
+        {!studioMode && !cabinetMode && (
           <Link to="/" className="btn primary">
             Bosh sahifaga qaytish
           </Link>
@@ -422,8 +424,8 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
   }
 
   return (
-    <div className={studioMode ? "chat-page-studio" : "chat-page-public"}>
-      {!studioMode && (
+    <div className={cabinetMode ? "chat-page-cabinet" : studioMode ? "chat-page-studio" : "chat-page-public"}>
+      {!studioMode && !cabinetMode && (
         <header className="chat-topbar">
           <SmartBackLink className="btn secondary tiny" />
           <div className="chat-topbar-title">
@@ -450,7 +452,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
             <span className="pill neutral">{rooms.length} ta</span>
           </div>
 
-          {!studioMode && (!me || me.role === "student") && (
+          {!studioMode && !cabinetMode && (!me || me.role === "student") && (
             <div className="chat-code-box">
               {me?.role === "student" ? (
                 <div className="chat-code-active">
@@ -494,6 +496,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
             </div>
           )}
 
+          {cabinetMode && me && <div className="chat-cabinet-identity"><strong>{me.name}</strong><small>{me.badge} · Kabinet sessiyasi</small></div>}
           <div className="chat-room-list">
             {rooms.map((r) => {
               const active = activeRoom?.id === r.id;

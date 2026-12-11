@@ -70,7 +70,8 @@ chatRoutes.get("/public-access", c => c.json(disabled));
 chatRoutes.post("/public-access", async c => {
   await rate(c,"chat-access",30,60);
   if (!chatReady(c.env,await settings(c.env))) return c.json(disabled);
-  const {code,guest} = await body(c,z.object({code:z.string().max(64).default(""),guest:z.boolean().default(false)}).strict());
+  const {code,guest,cabinet_only} = await body(c,z.object({code:z.string().max(64).default(""),guest:z.boolean().default(false),cabinet_only:z.boolean().default(false)}).strict());
+  if (cabinet_only && (guest || code.trim())) fail("Kabinet rejimida faqat faol sessiya ishlatiladi",400);
   if (!guest) {
     const session=await cabinetSession(c);
     if (session && (!code.trim() || normalize(code)===normalize(session.student.student_code))) {
@@ -82,6 +83,7 @@ chatRoutes.post("/public-access", async c => {
       }
     }
   }
+  if (cabinet_only) fail("O‘quvchi sessiyasi tugagan",401);
   let code_error = "";
   if (code.trim()) {
     await guardStudentLookup(c);

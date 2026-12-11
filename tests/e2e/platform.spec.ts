@@ -358,3 +358,38 @@ test("RC07 mobile drawer focus, Escape and dialog accessible name", async ({ pag
   await expect(dock).toBeVisible();
   await expect(dock).not.toHaveAttribute("inert", "");
 });
+
+
+test("homework review shows a compact roster and opens only the selected answer",async({page})=>{
+  await login(page);
+  const ts=Math.floor(Date.now()/1000);
+  const assignment={id:"ui-roster",title:"UI roster regression",description:"1. First task\n\n2. Second task",kind:"text",status:"active",max_score:100,student_count:3,submitted_count:2,graded_count:1};
+  const items=[
+    {student:{id:"one",name:"First Student"},submission:{id:"sub-one",status:"graded",score:70,feedback:"Old grade",answer_text:"FIRST ANSWER",submitted_at:ts},test_attempt:null},
+    {student:{id:"two",name:"Second Student"},submission:{id:"sub-two",status:"submitted",score:null,feedback:"",answer_text:"SECOND ANSWER",submitted_at:ts},test_attempt:null},
+    {student:{id:"three",name:"Missing Student"},submission:null,test_attempt:null},
+  ];
+  await page.route("**/api/v2/teacher/assignments",route=>route.fulfill({json:{items:[assignment],groups:[],cards:[]}}));
+  await page.route("**/api/v2/teacher/assignments/ui-roster/submissions",route=>route.fulfill({json:{assignment,items}}));
+  await page.goto("/studio/assignments");
+  await page.getByRole("button",{name:"Tekshirish",exact:true}).click();
+  const dialog=page.getByRole("dialog");
+  await expect(dialog.getByRole("button",{name:/First Student/})).toBeVisible();
+  await expect(dialog.getByRole("button",{name:/Second Student/})).toBeVisible();
+  await expect(dialog.getByRole("button",{name:/Missing Student/})).toHaveCount(0);
+  await expect(dialog.locator(".hw-answer-text")).toHaveCount(0);
+  await dialog.getByRole("button",{name:/Second Student/}).click();
+  await expect(dialog.getByRole("heading",{name:"Second Student",exact:true})).toBeVisible();
+  await expect(dialog.locator(".hw-answer-text")).toHaveText("SECOND ANSWER");
+  await expect(dialog.getByText("FIRST ANSWER",{exact:true})).toHaveCount(0);
+  await dialog.getByLabel("Ball (maksimal 100)").fill("95");
+  await dialog.getByRole("button",{name:"Ro‘yxatga qaytish"}).click();
+  await expect(dialog.locator(".hw-answer-text")).toHaveCount(0);
+  await dialog.getByRole("button",{name:/Second Student/}).click();
+  await expect(dialog.getByLabel("Ball (maksimal 100)")).toHaveValue("95");
+  await dialog.getByRole("button",{name:"Ro‘yxatga qaytish"}).click();
+  await dialog.getByRole("button",{name:/Topshirmagan/}).click();
+  await expect(dialog.getByRole("button",{name:/Missing Student/})).toBeVisible();
+  await dialog.getByRole("button",{name:/Missing Student/}).click();
+  await expect(dialog.getByText("Topshiriq topshirilmagan",{exact:true})).toBeVisible();
+});

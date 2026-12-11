@@ -8259,3 +8259,38 @@ dialog::-webkit-scrollbar,
   .hw-review-modal .hw-review-actions > button { flex: 1 1 140px; }
   .hw-review-modal input, .hw-review-modal textarea { font-size: 16px; }
 }
+
+/* 0042.1: compact homework roster, single-student review, readable instructions. */
+.modal.hw-review-roster { width:min(940px,calc(100vw - 32px)); }
+.hw-review-roster .hw-review-summary { gap:8px; margin-bottom:12px; }
+.hw-review-roster .hw-review-summary > div { padding:10px 12px; }
+.hw-review-roster .hw-review-summary strong { font-size:22px; }
+.hw-review-roster .hw-subs-list { max-height:min(49dvh,480px); overflow-y:auto; gap:7px; padding:3px 5px 3px 3px; }
+.hw-roster-row { display:flex; width:100%; align-items:center; justify-content:space-between; gap:12px; padding:10px 13px; text-align:left; background:#fff; color:#172c3b; border:1px solid #c9d5df; border-radius:9px; cursor:pointer; }
+.hw-roster-row:hover { background:#f1f6fa; border-color:#8ea8bb; }
+.hw-roster-identity { display:grid; min-width:0; gap:3px; overflow-wrap:anywhere; }
+.hw-roster-status { display:flex; align-items:center; flex:none; gap:8px; }
+.hw-roster-status svg { color:#536779; }
+.hw-detail-top { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.hw-detail-caption { margin:12px 0 0; color:#42566a; font-size:14px; overflow-wrap:anywhere; }
+.hw-review-detail .hw-sub-body { align-items:start; }
+.hw-review-detail .hw-review-answer { max-height:min(62dvh,650px); overflow:auto; padding:2px; overscroll-behavior:contain; }
+.hw-review-detail .hw-review-grade { align-self:start; }
+.hw-detail-test { padding:24px; display:grid; gap:10px; text-align:center; background:#f1f6fa; border-radius:12px; margin-top:16px; }
+.hw-detail-test strong { font-size:32px; }
+.hw-instructions, .student-workspace .mg-card-desc.hw-instructions { white-space:pre-wrap; overflow-wrap:anywhere; tab-size:4; line-height:1.75; font-size:14px; color:#263d4d; }
+.hw-instructions-panel { background:#f6f8fb; border:1px solid #d8e2ea; border-radius:10px; padding:14px 16px; margin-bottom:16px; }
+.student-chat-workspace,.chat-page-cabinet { min-width:0; width:100%; }
+.chat-page-cabinet .chat-shell { grid-template-columns:minmax(190px,260px) minmax(0,1fr); height:min(74dvh,760px); min-height:360px; box-shadow:none; }
+.chat-page-cabinet .chat-main { min-width:0; }
+.chat-cabinet-identity { padding:10px 14px; border-bottom:1px solid var(--line); display:grid; gap:4px; overflow-wrap:anywhere; }
+.chat-cabinet-identity small { color:var(--muted); font-size:12px; }
+@media(max-width:800px) {
+  .modal.hw-review-roster { width:calc(100vw - 16px); }
+  .hw-review-roster .hw-subs-list { max-height:46dvh; }
+  .hw-roster-row { padding:10px; flex-wrap:wrap; gap:6px; }
+  .hw-roster-status { margin-left:auto; }
+  .hw-review-detail .hw-review-answer { max-height:none; overflow:visible; }
+  .chat-page-cabinet .chat-shell { height:68dvh; min-height:320px; }
+}
+@media(max-width:780px) { .chat-page-cabinet .chat-shell { grid-template-columns:minmax(0,1fr); } }
