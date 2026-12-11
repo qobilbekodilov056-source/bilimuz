@@ -55,7 +55,7 @@ async function sendOtp(c:Ctx,phone:string,otp:string,cid:string){
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),10000);
   try{
-    const request=new Request(url,{method:"POST",redirect:"error",signal:controller.signal,
+    const request=new Request(url,{method:"POST",redirect:"manual",signal:controller.signal,
       headers:{"Content-Type":"application/json",Authorization:"Bearer "+apiKey},
       body:JSON.stringify({to:phone,message:"BilimUZ tasdiqlash kodi: "+otp+". 5 daqiqa amal qiladi. Kodni boshqalarga bermang.",idempotency_key:cid})});
     const r=c.env.PARENT_SMS_GATEWAY ? await c.env.PARENT_SMS_GATEWAY.fetch(request) : await fetch(request);
