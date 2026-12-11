@@ -8,6 +8,7 @@ import { authenticate, csrf } from "./auth";
 import { chatReady, firebase } from "./chat-firebase";
 import { hasTeacherFeature } from "./plan-engine";
 import { guardStudentLookup, invalidStudentLookup } from "./student-security";
+import { cabinetSession } from "./student-cabinet";
 
 export const chatRoutes = new Hono<AppEnv>();
 export type ChatRoomMeta = { id: string; title: string; subtitle: string; type: "public" | "group"; canModerate: boolean };
@@ -46,15 +47,18 @@ async function claims(c: Ctx) {
   try { return (await jwtVerify(getCookie(c,COOKIE) || "",secret(c),{ algorithms:["HS256"],issuer:"bilimuz-chat",audience:"bilimuz-chat",requiredClaims:["exp","sub"] })).payload; }
   catch { return null; }
 }
-async function issue(c: Ctx, sub: string, role: "guest"|"student", codeHash?: string) {
-  const jwt = await new SignJWT({role,...(codeHash ? {codeHash} : {})}).setProtectedHeader({alg:"HS256"}).setIssuer("bilimuz-chat").setAudience("bilimuz-chat").setSubject(sub).setIssuedAt().setExpirationTime("8h").sign(secret(c));
-  setCookie(c,COOKIE,jwt,{httpOnly:true,secure:c.env.ENVIRONMENT!=="development",sameSite:"Strict",path:"/api/v2/chat",maxAge:28800});
+async function issue(c: Ctx, sub: string, role: "guest"|"student", codeHash?: string, cabinetExpires?: number) {
+  const now = Math.floor(Date.now()/1000);
+  const exp = cabinetExpires ?? (now + (role === "student" ? 7200 : 28800));
+  const jwt = await new SignJWT({role,...(codeHash ? {codeHash} : {}),...(cabinetExpires ? {cabinet:true} : {})}).setProtectedHeader({alg:"HS256"}).setIssuer("bilimuz-chat").setAudience("bilimuz-chat").setSubject(sub).setIssuedAt(now).setExpirationTime(exp).sign(secret(c));
+  setCookie(c,COOKIE,jwt,{httpOnly:true,secure:c.env.ENVIRONMENT!=="development",sameSite:"Strict",path:"/api/v2/chat",maxAge:Math.max(0,exp-now)});
 }
 async function publicAccess(c: Ctx): Promise<Access> {
   const p = await claims(c);
   if (!p || typeof p.sub !== "string") fail("Chatga qayta kiring",401);
   if (p.role === "guest" && /^gst_[a-f0-9-]{36}$/.test(p.sub)) return {me:{id:p.sub,name:"Mehmon",role:"guest",badge:"Mehmon"},rooms:[{...PUBLIC}]};
   if (p.role !== "student") fail("Chat sessiyasi yaroqsiz",401);
+  if (p.cabinet === true) { const session=await cabinetSession(c); if (!session || session.student.id !== p.sub) fail("O‘quvchi sessiyasi tugagan",401); }
   const st = await first(c.env.DB,"SELECT student_code FROM students WHERE id=? AND status='active'",p.sub);
   if (!st || await digest(normalize(st.student_code)) !== p.codeHash) fail("Chatga qayta kiring",401);
   const match = await student(c,st.student_code);
@@ -66,7 +70,18 @@ chatRoutes.get("/public-access", c => c.json(disabled));
 chatRoutes.post("/public-access", async c => {
   await rate(c,"chat-access",30,60);
   if (!chatReady(c.env,await settings(c.env))) return c.json(disabled);
-  const {code} = await body(c,z.object({code:z.string().max(64).default("")}).strict());
+  const {code,guest} = await body(c,z.object({code:z.string().max(64).default(""),guest:z.boolean().default(false)}).strict());
+  if (!guest) {
+    const session=await cabinetSession(c);
+    if (session && (!code.trim() || normalize(code)===normalize(session.student.student_code))) {
+      const st=await student(c,session.student.student_code);
+      if (st) {
+        await issue(c,st.id,"student",await digest(normalize(st.student_code)),session.expires_at);
+        const access=await studentAccess(c,st);
+        return c.json({enabled:true,gateway_url:"/api/v2/chat",...access,code_error:"",guest_id:"",cabinet:true});
+      }
+    }
+  }
   let code_error = "";
   if (code.trim()) {
     await guardStudentLookup(c);

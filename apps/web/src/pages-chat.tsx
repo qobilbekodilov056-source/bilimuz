@@ -153,7 +153,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
   const [guestId, setGuestId] = useState("");
   const identity = me?.id || guestId;
   const chatHeaders = { "X-Chat-Mode": studioMode ? "studio" : "public", "X-Chat-Identity": identity };
-  async function loadAccess(studentCode?: string) {
+  async function loadAccess(studentCode?: string, guest = false) {
     accessRequest.current?.abort();
     const request = new AbortController();
     accessRequest.current = request;
@@ -189,7 +189,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
         }
       }
 
-      const d = await api("/api/v2/chat/public-access", {method:"POST",signal:request.signal,data:{code:studentCode?.trim() || ""}});
+      const d = await api("/api/v2/chat/public-access", {method:"POST",signal:request.signal,data:{code:studentCode?.trim() || "",guest}});
       if (accessRequest.current !== request) return;
       if (request.signal.aborted) throw new Error("Ulanish vaqti tugadi");
       setGuestId(d.guest_id || "");
@@ -199,7 +199,8 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
       if (d.me) {
         setMe(d.me);
         try {
-          if (studentCode) localStorage.setItem("bilimuz_chat_code", studentCode.trim().toUpperCase());
+          if (d.cabinet) localStorage.removeItem("bilimuz_chat_code");
+          else if (studentCode) localStorage.setItem("bilimuz_chat_code", studentCode.trim().toUpperCase());
         } catch { /* The current chat session works even if browser storage is unavailable. */ }
       } else {
         setMe(null);
@@ -209,7 +210,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
         setActiveRoomId((prev) =>
           d.rooms.some((x: ChatRoomMeta) => x.id === prev) ? prev : d.rooms[0].id
         );
-        if (studentCode && d.rooms[0]?.type === "group") {
+        if ((studentCode || d.cabinet) && d.rooms[0]?.type === "group") {
           setMobileView("room");
         }
       }
@@ -384,7 +385,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
     try {
       localStorage.removeItem("bilimuz_chat_code");
     } catch { /* Continue with the server-side guest access request. */ }
-    loadAccess("");
+    void loadAccess("",true);
   }
 
   if (loading) {
@@ -430,7 +431,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
             <strong>Bilim UZ Jonli Chat</strong>
           </div>
           {me?.code ? (
-            <Link to={"/student/" + encodeURIComponent(me.code)} className="btn secondary tiny">
+            <Link to="/student" className="btn secondary tiny">
               Kabinetim
             </Link>
           ) : (

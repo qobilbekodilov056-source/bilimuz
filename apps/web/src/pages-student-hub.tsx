@@ -19,15 +19,17 @@ import {
   LogOut,
   MessageCircle,
   ShoppingBag,
-  Sparkles,
   Trophy,
   Upload,
   ExternalLink,
   Maximize2,
   Play,
   Search,
+  Bell,
+  UserRound,
 } from "lucide-react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
+import "./student-workspace.css";
 import { Busy, Empty, ErrorBox, Field, Modal, Pill, useData, useToast } from "./ui";
 import { openCertificatePrint } from "./cert-pdf";
 import {
@@ -184,54 +186,79 @@ function ActivitySparkline({ tests, avg }: { tests: any[]; avg: number | null })
 type NavTab = "textbooks" | "dashboard" | "hw" | "tests" | "attendance" | "rating" | "shop" | "games";
 
 const SESSION_KEY = "bilimuz_student_session";
-const SESSION_TTL_MS = 60 * 60 * 1000; // 1 soat
-
-function readStudentSession(): string {
+type CabinetSession = { student_id: string; code: string; expires_at: number };
+type StudentNotice = { id: string; kind: string; title: string; detail: string; ts: number };
+function storeStudentSession(session: CabinetSession) {
   try {
-    const raw = localStorage.getItem(SESSION_KEY);
-    if (!raw) return "";
-    const parsed = JSON.parse(raw);
-    if (parsed?.code && Number(parsed.exp) > Date.now()) {
-      return String(parsed.code);
-    }
-    localStorage.removeItem(SESSION_KEY);
-    localStorage.removeItem("bilimuz_student_code");
-  } catch { /* Invalid or inaccessible stored session is treated as absent. */ }
-  return "";
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ code: session.code, exp: session.expires_at * 1000 }));
+    localStorage.setItem("bilimuz_student_code", session.code);
+  } catch { /* Legacy test and textbook integration is best-effort. */ }
 }
-
-function saveStudentSession(code: string) {
-  try {
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ code, exp: Date.now() + SESSION_TTL_MS }));
-    localStorage.setItem("bilimuz_student_code", code);
-  } catch { /* Browser storage is optional for the current in-memory session. */ }
-}
-
 function clearStudentSession() {
   try {
-    localStorage.removeItem(SESSION_KEY);
-    localStorage.removeItem("bilimuz_student_code");
-  } catch { console.warn("QA09_STUDENT_LOCAL_SESSION_CLEAR"); }
+    for (const key of [SESSION_KEY,"bilimuz_student_code","bilimuz_chat_code"]) localStorage.removeItem(key);
+  } catch { /* Browser storage may be unavailable. */ }
+}
+function readNoticeIds(studentId: string): string[] {
+  try { const values = JSON.parse(localStorage.getItem("bilimuz_notice_read:" + studentId) || "[]"); return Array.isArray(values) ? values.filter((v:unknown):v is string=>typeof v==="string").slice(0,200) : []; }
+  catch { return []; }
 }
 
 export function StudentCabinetPage() {
   const { code = "" } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const sessionCode = typeof localStorage !== "undefined" ? readStudentSession() : "";
-  const [inputCode, setInputCode] = useState(code || sessionCode);
-
-  useEffect(() => {
-    const c = code.trim().toUpperCase().replace(/[\s-]+/g, "");
-    if (c) {
-      saveStudentSession(c);
-    } else {
-      const activeSess = readStudentSession();
-      if (activeSess) {
-        navigate("/student/" + encodeURIComponent(activeSess), { replace: true });
-      }
+  const [session,setSession] = useState<CabinetSession|null>(null);
+  const [checkingSession,setCheckingSession] = useState(true);
+  const [loginBusy,setLoginBusy] = useState(false);
+  const [inputCode,setInputCode] = useState(code);
+  const [notices,setNotices] = useState<StudentNotice[]>([]);
+  const [readIds,setReadIds] = useState<string[]>([]);
+  const [noticeOpen,setNoticeOpen] = useState(false);
+  const [noticeError,setNoticeError] = useState(false);
+  const [chatAvailable,setChatAvailable] = useState(false);
+  const [clock,setClock] = useState(Date.now());
+  const unread = notices.filter(n=>!readIds.includes(n.id)).length;
+  useEffect(()=>{
+    const controller = new AbortController();
+    api<CabinetSession>("/api/v2/student-cabinet/session",{signal:controller.signal}).then(value=>{
+      if (controller.signal.aborted) return;
+      if (value.expires_at*1000<=Date.now()) { clearStudentSession(); return; }
+      storeStudentSession(value);setSession(value);setReadIds(readNoticeIds(value.student_id));setInputCode("");
+      if (code) navigate("/student",{replace:true});
+    }).catch(e=>{if (!controller.signal.aborted) {clearStudentSession();if (!(e instanceof ApiError && e.status===401)) toast("Sessiyani tekshirib bo‘lmadi. Qayta kiring.");}})
+      .finally(()=>{if(!controller.signal.aborted)setCheckingSession(false);});
+    return ()=>controller.abort();
+  }, [navigate]); // A URL code is only a prefill, never an automatic new session.
+  useEffect(()=>{
+    if (!session) return;
+    let stopped=false;
+    let request: AbortController|null=null;
+    const expire=()=>{clearStudentSession();setSession(null);setNotices([]);setNoticeOpen(false);setInputCode("");setActiveHw(null);setShowCodeModal(false);toast("2 soatlik sessiya tugadi. Qayta kiring.");navigate("/student",{replace:true});};
+    const tick=()=>{const time=Date.now();setClock(time);if(time>=session.expires_at*1000){stopped=true;request?.abort();expire();}};
+    async function poll(){
+      if(stopped||request)return;
+      const controller=new AbortController();request=controller;
+      try{
+        const d=await api<{items:StudentNotice[];chat_available:boolean}>("/api/v2/student-cabinet/notifications",{signal:controller.signal});
+        if(!stopped){setNotices(d.items);setChatAvailable(d.chat_available);setNoticeError(false);}
+      }catch(e){if(!stopped){if(e instanceof ApiError&&e.status===401){stopped=true;expire();}else setNoticeError(true);}}
+      finally{request=null;}
     }
-  }, [code, navigate]);
+    tick();void poll();
+    const timer=window.setInterval(tick,1000);
+    const polling=window.setInterval(()=>void poll(),30000);
+    const visible=()=>{if(document.visibilityState==="visible"){tick();void poll();}};
+    document.addEventListener("visibilitychange",visible);
+    return ()=>{stopped=true;request?.abort();clearInterval(timer);clearInterval(polling);document.removeEventListener("visibilitychange",visible);};
+  },[session,navigate,toast]);
+  function markNotices(ids:string[]){
+    const next=Array.from(new Set([...ids,...readIds])).slice(0,200);
+    setReadIds(next);
+    if(session)try{localStorage.setItem("bilimuz_notice_read:"+session.student_id,JSON.stringify(next));}catch{/* local preference */}
+  }
+  const secondsLeft=session?Math.max(0,Math.ceil((session.expires_at*1000-clock)/1000)):0;
+  const sessionClock=String(Math.floor(secondsLeft/3600)).padStart(2,"0")+":"+String(Math.floor(secondsLeft%3600/60)).padStart(2,"0")+":"+String(secondsLeft%60).padStart(2,"0");
   const [tab, setTab] = useState<NavTab>("dashboard");
   const [activeGame, setActiveGame] = useState<any>(null);
   useEffect(() => {
@@ -249,7 +276,7 @@ export function StudentCabinetPage() {
   const [toDate, setToDate] = useState("");
   const [activeHw, setActiveHw] = useState<any>(null);
 
-  const activeCode = code.trim();
+  const activeCode = session?.code || "";
   const hwData = useData(
     activeCode
       ? `/api/v2/public/assignments/student/${encodeURIComponent(activeCode)}`
@@ -271,13 +298,31 @@ export function StudentCabinetPage() {
       : "/api/v2/public/assignments/shop/__empty__",
   );
 
-  function onLookup(e: FormEvent) {
+  const noticeSignature=notices.filter(n=>n.kind!=="chat").map(n=>n.id).join("|");
+  const previousNoticeSignature=useRef("");
+  useEffect(()=>{
+    if(!session || !noticeSignature || noticeSignature===previousNoticeSignature.current)return;
+    previousNoticeSignature.current=noticeSignature;
+    hwData.reload();parentData.reload();lbData.reload();shopData.reload();
+  },[noticeSignature,session]);
+  async function onLookup(e: FormEvent) {
     e.preventDefault();
-    const cleaned = inputCode.trim().toUpperCase().replace(/[\s-]+/g, "");
-    if (!cleaned) return;
-    saveStudentSession(cleaned);
-    setShowCodeModal(false);
-    navigate("/student/" + encodeURIComponent(cleaned));
+    if(loginBusy)return;
+    const cleaned=inputCode.trim().toUpperCase().replace(/[\s-]+/g,"");
+    if(!cleaned)return;
+    setLoginBusy(true);
+    try{
+      const result=await api<CabinetSession>("/api/v2/student-cabinet/login",{method:"POST",data:{code:cleaned}});
+      clearStudentSession();storeStudentSession(result);
+      // Remount all data hooks when changing identity; no stale prior student data.
+      window.location.replace("/student");
+    }catch(e){toast(e instanceof Error?e.message:"Kirishda xatolik");setLoginBusy(false);}
+  }
+  async function logout(){
+    if(loginBusy)return;
+    setLoginBusy(true);
+    try{await api("/api/v2/student-cabinet/logout",{method:"POST",data:{}});clearStudentSession();window.location.replace("/student");}
+    catch(e){toast(e instanceof Error?e.message:"Chiqishda xatolik");setLoginBusy(false);}
   }
 
   function setThisMonth() {
@@ -321,10 +366,6 @@ export function StudentCabinetPage() {
       desc: ci.description || "Maxsus Bilim UZ packi",
     })),
   ];
-  const equippedBannerCustom = customMap[equipped.banner];
-  const equippedAvatarCustom = customMap[equipped.avatar];
-  const equippedFrameCustom = customMap[equipped.frame];
-  const equippedTitleText = customMap[equipped.title]?.title_text || titleDisplay(equipped.title);
   const coinBalance = Number(shop?.balance ?? 0);
   const myXp = Number(lb?.me?.xp ?? shop?.xp ?? 0);
   const myLevel = Math.floor(myXp / 100) + 1;
@@ -404,9 +445,10 @@ export function StudentCabinetPage() {
   const lookupError = activeCode && (hwData.error || parentData.error);
 
   // Entry screen when no student code is active yet
+  if (checkingSession) return <div className="student-workspace mg-backdrop"><Busy /></div>;
   if (!activeCode) {
     return (
-      <div className="mg-backdrop">
+      <div className="student-workspace mg-backdrop">
         <div className="mg-login-card">
           <Link to="/" className="mg-back-pill">
             <ArrowLeft size={15} /> Bosh sahifa
@@ -414,23 +456,23 @@ export function StudentCabinetPage() {
           <div className="mg-brand-hero">
             <span className="mg-logo-orb">B</span>
             <div>
-              <small>BILIM UZ · GAMER PROFIL</small>
+              <small>BILIM UZ · TA’LIM PLATFORMASI</small>
               <h1>O‘quvchi kabineti</h1>
             </div>
           </div>
           <p className="mg-muted">
-            O‘qituvchingiz bergan shaxsiy kodni (masalan: <code>K48291</code>) kiriting — kunlik questlar, Bilim Coin do‘koni, vazifalar va reyting sizni kutmoqda.
+            O‘qituvchingiz bergan shaxsiy xavfsiz kod bilan kiring. Kabinetingiz 2 soat davomida faol bo‘ladi.
           </p>
           <form onSubmit={onLookup} className="mg-login-form">
             <input
               value={inputCode}
               onChange={(e) => setInputCode(e.target.value)}
-              placeholder="O‘quvchi kodi (masalan: K48291)"
+              placeholder="O‘quvchi kodi"
               required
               maxLength={40}
             />
-            <button className="mg-glow-btn">
-              Kabinetga kirish <ArrowRight size={16} />
+            <button className="mg-glow-btn" disabled={loginBusy}>
+              {loginBusy ? "Kirilmoqda…" : "Kabinetga kirish"} <ArrowRight size={16} />
             </button>
           </form>
         </div>
@@ -439,7 +481,7 @@ export function StudentCabinetPage() {
   }
 
   const navItems: Array<{ id: NavTab; label: string; Icon: any; badge?: number }> = [
-    { id: "dashboard", label: "Boshqaruv", Icon: Home },
+    { id: "dashboard", label: "Umumiy ko‘rinish", Icon: Home },
     { id: "textbooks", label: "Darsliklarim", Icon: BookOpen },
     { id: "hw", label: "Vazifalarim", Icon: ClipboardList, badge: hwItems.length },
     { id: "tests", label: "Natijalarim", Icon: Award, badge: pData?.tests?.items?.length || 0 },
@@ -449,13 +491,13 @@ export function StudentCabinetPage() {
   ];
 
   return (
-    <div className="mg-backdrop">
+    <div className="student-workspace mg-backdrop">
       <div className="mg-shell">
         {/* LEFT ORB SIDEBAR (exact G.Take style) */}
         <aside className="mg-sidebar">
           <Link to="/" className="mg-brand">
             <span className="mg-brand-icon">
-              <Sparkles size={17} />
+              <BookOpen size={17} />
             </span>
             <strong>BILIM.UZ</strong>
           </Link>
@@ -480,7 +522,7 @@ export function StudentCabinetPage() {
                 </button>
               );
             })}
-            <Link to={"/chat/" + encodeURIComponent(activeCode)} className="mg-nav-item">
+            <Link to="/chat" className="mg-nav-item">
               <span className="mg-nav-orb">
                 <MessageCircle size={17} />
               </span>
@@ -534,6 +576,8 @@ export function StudentCabinetPage() {
             </div>
 
             <div className="mg-topbar-right">
+              <span className="student-session-clock" title="Sessiya tugashiga qolgan vaqt"><Clock size={14}/> {sessionClock}</span>
+              <button type="button" className="student-notice-button" aria-label={unread ? `${unread} ta o‘qilmagan bildirishnoma` : "Bildirishnomalar"} aria-expanded={noticeOpen} onClick={()=>setNoticeOpen(true)}><Bell size={19}/>{unread>0&&<span>{unread>99?"99+":unread}</span>}</button>
               {lb?.top10?.length > 0 && (
                 <button
                   type="button"
@@ -565,13 +609,9 @@ export function StudentCabinetPage() {
                   type="button"
                   className="mg-user-top"
                   onClick={() => setTab("shop")}
-                  title="Profilni bezash"
+                  title="Do‘kon va profil sozlamalari"
                 >
-                  <span className={`mini-avatar-ring frame-${equipped.frame || "none"}`}>
-                    <span className="mini-avatar-core">
-                      {avatarDisplay(equipped.avatar || "initials", st.name)}
-                    </span>
-                  </span>
+                  <span className="student-avatar"><UserRound size={18}/></span>
                 </button>
               )}
             </div>
@@ -592,8 +632,7 @@ export function StudentCabinetPage() {
                   <div>
                     <h1 className="mg-gradient-title">Salom, {st.name.split(" ")[0]}!</h1>
                     <p className="mg-hero-sub">
-                      {st.group_name || "Umumiy"} · Kod: <strong>{st.student_code}</strong>
-                      {equipped.title ? ` · ${titleDisplay(equipped.title)}` : ""}
+                      {st.group_name || "Umumiy"} · O‘quvchi
                       {pData?.student?.center_name ? ` · ${pData.student.center_name}` : ""}
                     </p>
                   </div>
@@ -603,72 +642,28 @@ export function StudentCabinetPage() {
                 {tab === "dashboard" && (
                   <div className="mg-stack">
                     {/* Equipped Banner & Gamer Identity Featured Glow Card */}
-                    <div className={`mg-card mg-card-featured ${equippedBannerCustom?.image_url ? "" : "banner-" + (equipped.banner || "default_navy")}`} style={equippedBannerCustom?.image_url ? { backgroundImage: `url(${equippedBannerCustom.image_url})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}>
-                      <div className="mg-featured-overlay">
-                        <div className="mg-card-top-row">
-                          <span className="mg-tag-dot">● LVL {myLevel} · Faol o‘quvchi</span>
-                          <div style={{ display: "flex", gap: 6 }}>
-                            <span className="mg-mini-badge"><Coins size={12} /> {coinBalance} Coin</span>
-                            {lb?.my_rank && <span className="mg-mini-badge"><Trophy size={12} /> #{lb.my_rank}</span>}
-                          </div>
-                        </div>
-
-                        <div className="mg-featured-mid">
-                          <div className={`gamer-avatar-ring ${equippedFrameCustom?.image_url ? "" : "frame-" + (equipped.frame || "none")}`} style={{ width: 72, height: 72, position: "relative" }}>
-                            <div className="gamer-avatar-core" style={{ fontSize: 26, overflow: "hidden" }}>
-                              {equippedAvatarCustom?.image_url ? (
-                                <img src={equippedAvatarCustom.image_url} alt={st.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                              ) : (
-                                avatarDisplay(equipped.avatar || "initials", st.name)
-                              )}
-                            </div>
-                            {equippedFrameCustom?.image_url && (
-                              <img src={equippedFrameCustom.image_url} alt="" className="custom-frame-overlay" />
-                            )}
-                          </div>
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                              <h2 style={{ margin: 0, fontSize: 19, color: "#fff" }}>{st.name}</h2>
-                              {equippedTitleText && (
-                                <span className="gamer-title-badge">{equippedTitleText}</span>
-                              )}
-                            </div>
-                            <p className="mg-card-desc" style={{ margin: "4px 0 0" }}>
-                              Vazifalar: <strong>{hwSum ? `${hwSum.submitted}/${hwSum.total}` : "0/0"}</strong> ·
-                              O‘rtacha test: <strong>{pData?.tests?.avg_percent ?? "—"}%</strong> ·
-                              Davomat: <strong>{pData?.attendance?.percent ?? "—"}%</strong>
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Striped Blue Progress Bar (exact match to Design System card) */}
-                        <div className="mg-progress-row">
-                          <div className="mg-tags-wrap">
-                            <span className="mg-soft-tag">{st.group_name || "Umumiy"}</span>
-                            <span className="mg-soft-tag">{myXp} XP</span>
-                            <span className="mg-soft-tag">{unlockedCount}/{badges.length} Nishon</span>
-                          </div>
-                          <div className="mg-striped-wrap">
-                            <small>LVL {myLevel + 1}:</small>
-                            <div className="mg-striped-bar">
-                              <div className="mg-striped-fill" style={{ width: `${Math.max(8, levelPct)}%` }} />
-                            </div>
-                            <span className="mg-pct-pill">%{levelPct}</span>
-                          </div>
-                        </div>
+                    <section className="mg-card student-overview">
+                      <div className="student-overview-head"><span className="student-avatar student-avatar-lg"><UserRound size={24}/></span><div><h2>{st.name}</h2><p className="muted">{st.group_name || "Umumiy"} · {pData?.student?.center_name || "Bilim UZ"}</p></div></div>
+                      <div className="student-stats">
+                        <div><small>Test natijasi</small><strong>{pData?.tests?.avg_percent ?? "—"}%</strong></div>
+                        <div><small>Vazifalar</small><strong>{hwSum ? hwSum.submitted+"/"+hwSum.total : "0/0"}</strong></div>
+                        <div><small>Davomat</small><strong>{pData?.attendance?.percent ?? "—"}%</strong></div>
+                        <div><small>Guruhdagi o‘rin</small><strong>{lb?.my_rank ? "#"+lb.my_rank : "—"}</strong></div>
                       </div>
-                    </div>
+                      <div className="student-progress-meta"><span>{myXp} XP · {myLevel}-daraja</span><span>{coinBalance} Bilim Coin</span></div>
+                      <div className="student-progress-track" role="progressbar" aria-label="Keyingi darajaga progress" aria-valuenow={levelPct} aria-valuemin={0} aria-valuemax={100}><span style={{width:levelPct+"%"}}/></div>
+                    </section>
 
                     {/* Badges Glass Card */}
                     <div className="mg-card">
                       <div className="mg-card-top-row" style={{ marginBottom: 12 }}>
-                        <strong style={{ color: "#fff", fontSize: 15 }}>Yutuq nishonlari (Badges)</strong>
+                        <strong style={{ color: "var(--ink)", fontSize: 15 }}>Yutuqlar</strong>
                         <span className="mg-mini-badge">{unlockedCount} / {badges.length} ochilgan</span>
                       </div>
                       <div className="mg-badges-grid">
                         {badges.map((b) => (
                           <div key={b.id} className={"mg-badge-item" + (b.unlocked ? " is-unlocked" : "")} title={b.desc}>
-                            <span className="mg-badge-ico">{b.icon}</span>
+                            <span className="mg-badge-ico">{b.unlocked ? <CheckCircle2 size={18}/> : <Lock size={16}/>}</span>
                             <div>
                               <strong>{b.title}</strong>
                               <small>{b.desc}</small>
@@ -681,7 +676,7 @@ export function StudentCabinetPage() {
                     {/* Recent Homework Preview Card */}
                     <div className="mg-card">
                       <div className="mg-card-top-row" style={{ marginBottom: 10 }}>
-                        <strong style={{ color: "#fff", fontSize: 15 }}>Faol vazifalar</strong>
+                        <strong style={{ color: "var(--ink)", fontSize: 15 }}>Faol vazifalar</strong>
                         <button type="button" className="mg-link-btn" onClick={() => setTab("hw")}>
                           Barchasi ({hwItems.length}) →
                         </button>
@@ -739,7 +734,7 @@ export function StudentCabinetPage() {
                               </div>
                               <small className="mg-muted">Maks: {a.max_score} ball</small>
                             </div>
-                            <h3 style={{ margin: "10px 0 6px", color: "#fff" }}>{a.title}</h3>
+                            <h3 style={{ margin: "10px 0 6px", color: "var(--ink)" }}>{a.title}</h3>
                             {a.description && <p className="mg-card-desc">{a.description}</p>}
                             <div className="mg-card-foot-row">
                               <small className="mg-muted"><Clock size={13} /> {fmtDateTime(a.due_at)}</small>
@@ -773,7 +768,7 @@ export function StudentCabinetPage() {
                   parentData.loading ? <Busy /> : (
                     <div className="mg-card">
                       <div className="mg-card-top-row" style={{ marginBottom: 14, flexWrap: "wrap", gap: 8 }}>
-                        <strong style={{ color: "#fff", fontSize: 16 }}>Test natijalarim</strong>
+                        <strong style={{ color: "var(--ink)", fontSize: 16 }}>Test natijalarim</strong>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                           <input type="date" className="mg-date-input" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
                           <input type="date" className="mg-date-input" value={toDate} onChange={(e) => setToDate(e.target.value)} />
@@ -847,7 +842,7 @@ export function StudentCabinetPage() {
                   parentData.loading ? <Busy /> : (
                     <div className="mg-card">
                       <div className="mg-card-top-row" style={{ marginBottom: 14 }}>
-                        <strong style={{ color: "#fff", fontSize: 16 }}>Davomat tarixi</strong>
+                        <strong style={{ color: "var(--ink)", fontSize: 16 }}>Davomat tarixi</strong>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                           <span className="mg-mini-badge is-green">Keldi: {pData?.attendance?.present || 0}</span>
                           <span className="mg-mini-badge">Kechikdi: {pData?.attendance?.late || 0}</span>
@@ -881,7 +876,7 @@ export function StudentCabinetPage() {
                     <div className="mg-card">
                       <div className="mg-card-top-row" style={{ marginBottom: 14 }}>
                         <div>
-                          <strong style={{ color: "#fff", fontSize: 16 }}>{lb.group_name} — Top-10 reyting</strong>
+                          <strong style={{ color: "var(--ink)", fontSize: 16 }}>{lb.group_name} — Top-10 reyting</strong>
                           <small className="mg-muted" style={{ display: "block" }}>Test, davomat va vazifalar asosida jonli reyting</small>
                         </div>
                       </div>
@@ -938,7 +933,7 @@ export function StudentCabinetPage() {
                   <div className="mg-card">
                     <div className="shop-header">
                       <div>
-                        <h2 style={{ margin: 0, color: "#fff", fontSize: 18 }}>Bilim Do‘koni</h2>
+                        <h2 style={{ margin: 0, color: "var(--ink)", fontSize: 18 }}>Bilim Do‘koni</h2>
                         <p className="mg-muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
                           Bilim Coinlaringizga banner, ramka, avatar va unvonlar sotib oling!
                         </p>
@@ -1062,7 +1057,7 @@ export function StudentCabinetPage() {
                       <span className="mg-luminous-pill">{shop.streak_days || 0} kun</span>
                     </div>
                     <p className="mg-luminous-desc">
-                      Har kuni profilga kiring va 7-kuni <strong>+30 Coin</strong> jackpot oling!
+                      Har kuni faol bo‘ling. 7-kuni <strong>+30 Coin</strong> mukofot oling.
                     </p>
                     <div className="mg-days-mini">
                       {WEEKLY_REWARDS.map((amt, i) => {
@@ -1099,7 +1094,7 @@ export function StudentCabinetPage() {
                 {shop?.daily_quests?.length > 0 && (
                   <div id="daily-quests" className="mg-widget">
                     <div className="mg-widget-head">
-                      <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Target size={15} /> Kunlik questlar</strong>
+                      <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Target size={15} /> Kunlik maqsadlar</strong>
                       <small className="mg-muted">{shop.subject_label || "Umumiy"}</small>
                     </div>
                     <div className="mg-quest-stack">
@@ -1168,6 +1163,13 @@ export function StudentCabinetPage() {
         </div>
       </div>
 
+      {noticeOpen && <Modal title="Bildirishnomalar" close={()=>setNoticeOpen(false)} className="student-notice-modal">
+        <div className="student-notice-tools"><span className="muted">{unread} ta o‘qilmagan · 7 kunlik tarix</span><button type="button" className="btn secondary tiny" onClick={()=>markNotices(notices.map(n=>n.id))}>Barchasini o‘qilgan qilish</button></div>
+        {noticeError && <p className="muted" role="status">Yangilashda xatolik. Aloqa tiklanganda qayta uriniladi.</p>}
+        {!chatAvailable && <p className="muted">Guruh chati bildirishnomalari hozir mavjud emas.</p>}
+        {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")navigate("/chat");else setTab("hw");}}>
+          {n.kind==="chat"?<MessageCircle size={19}/>:n.kind==="grade"?<CheckCircle2 size={19}/>:<ClipboardList size={19}/>}<span><strong>{n.title}</strong><small>{n.detail}</small><small>{fmtDateTime(n.ts)}</small></span>{!readIds.includes(n.id)&&<span className="student-notice-dot" aria-label="O‘qilmagan"/>}</button>)}</div>}
+      </Modal>}
       {/* Code Switcher Modal */}
       {showCodeModal && (
         <Modal title="O‘quvchi kodini almashtirish" close={() => setShowCodeModal(false)}>
@@ -1176,23 +1178,18 @@ export function StudentCabinetPage() {
               <input
                 value={inputCode}
                 onChange={(e) => setInputCode(e.target.value)}
-                placeholder="Masalan: K48291"
+                placeholder="Yangi xavfsiz o‘quvchi kodi"
                 required
                 maxLength={40}
               />
             </Field>
             <div style={{ display: "flex", gap: 8 }}>
-              <button className="btn primary" style={{ flex: 1 }}>Kabinetga kirish</button>
+              <button className="btn primary" style={{ flex: 1 }} disabled={loginBusy}>Kabinetga kirish</button>
               <button
                 type="button"
                 className="btn secondary"
-                onClick={() => {
-                  clearStudentSession();
-                  setInputCode("");
-                  setShowCodeModal(false);
-                  navigate("/student", { replace: true });
-                  toast("Profildan chiqildi");
-                }}
+                disabled={loginBusy}
+                onClick={()=>void logout()}
               >
                 Profildan chiqish
               </button>
