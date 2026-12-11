@@ -1,15 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
-  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   ClipboardCheck,
   Clock,
   ExternalLink,
   FileText,
-  Image as ImageIcon,
-  Link2,
   Pencil,
   Plus,
   Trash2,
@@ -218,7 +215,7 @@ export function TeacherAssignmentsPage() {
                 <div className="hw-card-top">
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                     <Pill tone={km.tone}>{km.label}</Pill>
-                    <Pill tone="neutral">{a.group_name || "Barcha guruhlar"}</Pill>
+                    <Pill tone="neutral">{a.target_student_id ? ("Individual: " + (a.target_student_name || "Arxivdagi o‘quvchi")) : (a.group_name || "Barcha guruhlar")}</Pill>
                     {a.status === "closed" && <Pill tone="red">Yopilgan</Pill>}
                   </div>
                   <div className="row-actions">
@@ -283,8 +280,8 @@ export function TeacherAssignmentsPage() {
               <input name="title" defaultValue={edit.title || ""} required minLength={2} maxLength={160} placeholder="Masalan: Excelda oylik jadval tuzish" />
             </Field>
             <Field label="Guruh">
-              <select name="group_id" defaultValue={edit.group_id || ""}>
-                <option value="">Barcha o‘quvchilar</option>
+              <select name="group_id" defaultValue={edit.group_id || ""} disabled={Boolean(edit.target_student_id)}>
+                <option value="">{edit.target_student_id ? "Individual vazifa" : "Barcha o‘quvchilar"}</option>
                 {groups.map((g: any) => (
                   <option key={g.id} value={g.id}>{g.name}</option>
                 ))}
@@ -300,7 +297,7 @@ export function TeacherAssignmentsPage() {
                 <option value="link">Havola (Google Docs, GitHub, Figma…)</option>
                 <option value="image">Rasm / Skrinshot yuklash (avto-siqiladi)</option>
                 <option value="file">Hujjat / Fayl (PDF, DOCX, XLSX, ZIP — max 5 MB)</option>
-                <option value="test">Test vazifasi (mavjud test kartasi)</option>
+                {!edit.target_student_id && <option value="test">Test vazifasi (mavjud test kartasi)</option>}
               </select>
             </Field>
             {kindDraft === "test" && (
@@ -368,19 +365,19 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
     return true;
   });
 
-  async function saveGrade(subId: string, curScore: any, curFeedback: string) {
+  async function saveGrade(subId: string, curScore: any, curFeedback: string, status: "graded" | "returned" = "graded") {
     const d = drafts[subId] || { score: curScore ?? "", feedback: curFeedback || "" };
     setSavingId(subId);
     try {
       await api(`/api/v2/teacher/assignments/${assignmentId}/submissions/${subId}/grade`, {
         method: "PUT",
         data: {
-          score: d.score === "" ? null : Number(d.score),
+          score: status === "returned" || d.score === "" ? null : Number(d.score),
           feedback: d.feedback,
-          status: "graded",
+          status,
         },
       });
-      toast("Baho saqlandi");
+      toast(status === "returned" ? "Qayta ishlashga yuborildi" : "Baho saqlandi");
       data.reload();
     } catch (e: any) {
       toast(e?.message || "Xatolik yuz berdi");
@@ -429,7 +426,7 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
                       </div>
                       {sub ? (
                         <Pill tone={sub.status === "graded" ? "green" : "amber"}>
-                          {sub.status === "graded" ? `Baholandi: ${sub.score}/${a.max_score}` : "Tekshirilmagan"}
+                          {sub.status === "graded" ? `Baholandi: ${sub.score}/${a.max_score}` : sub.status === "returned" ? "Qaytarildi" : "Tekshirilmagan"}
                         </Pill>
                       ) : test_attempt ? (
                         <Pill tone="green">Test: {test_attempt.best_pct}%</Pill>
@@ -484,6 +481,10 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
                           >
                             {savingId === sub.id ? "…" : "Baholash"}
                           </button>
+                          <button type="button" className="btn secondary tiny" disabled={savingId === sub.id}
+                            onClick={() => void saveGrade(sub.id, sub.score, sub.feedback, "returned")}>
+                            Qaytarish
+                          </button>
                         </div>
                       </div>
                     )}
@@ -521,7 +522,7 @@ export function StudentAssignmentsPage() {
     e.preventDefault();
     const cleaned = inputCode.trim().toUpperCase().replace(/[\s-]+/g, "");
     if (!cleaned) return;
-    try { localStorage.setItem("bilimuz_student_code", cleaned); } catch {}
+    try { localStorage.setItem("bilimuz_student_code", cleaned); } catch { /* Storage may be unavailable; the current submission flow still uses the entered code. */ }
     navigate("/vazifalar/" + encodeURIComponent(cleaned));
   }
 
@@ -633,7 +634,7 @@ export function StudentAssignmentsPage() {
                         {sub?.status === "graded" ? (
                           <Pill tone="green">Baho: {sub.score}/{a.max_score}</Pill>
                         ) : sub ? (
-                          <Pill tone="amber">Topshirilgan</Pill>
+                          <Pill tone="amber">{sub.status === "returned" ? "Qaytarildi" : "Topshirilgan"}</Pill>
                         ) : tAtt ? (
                           <Pill tone="green">Test: {tAtt.best_pct}%</Pill>
                         ) : overdue ? (
@@ -664,7 +665,7 @@ export function StudentAssignmentsPage() {
                           <Link to={"/t/" + encodeURIComponent(a.linked_card_slug)} className="btn primary tiny">
                             Testni yechish <ArrowRight size={14} />
                           </Link>
-                        ) : a.status === "active" ? (
+                        ) : a.status === "active" && sub?.status !== "graded" && (!a.due_at || a.due_at > Date.now() / 1000) ? (
                           <button
                             type="button"
                             className={sub ? "btn secondary tiny" : "btn primary tiny"}

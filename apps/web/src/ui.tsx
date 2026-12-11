@@ -98,26 +98,34 @@ export function Modal({
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
-    ref.current?.showModal();
     const el = ref.current;
-    return () => el?.close();
+    const previous = document.activeElement as HTMLElement | null;
+    if (el && !el.open) el.showModal();
+    return () => {
+      if (el?.open) el.close();
+      if (previous?.isConnected) previous.focus();
+    };
   }, []);
   return (
     <dialog
       ref={ref}
       className="modal"
+      aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         close();
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) close();
+        if (e.target !== e.currentTarget) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) close();
       }}
     >
       <div className="modal-head">
-        <h2>{title}</h2>
-        <button className="icon-btn" onClick={close} aria-label="Oynani yopish">
+        <h2 id={titleId}>{title}</h2>
+        <button type="button" className="icon-btn" onClick={close} aria-label="Oynani yopish">
           <X />
         </button>
       </div>
@@ -235,7 +243,7 @@ export function SmartBackLink({
     try {
       const code = localStorage.getItem("bilimuz_student_code");
       if (code) return "/student/" + encodeURIComponent(code);
-    } catch {}
+    } catch { /* Use the cached or fallback navigation path when storage is unavailable. */ }
     if (_cachedHomePath && Date.now() - _cachedHomeAt < 30_000) return _cachedHomePath;
     return fallback;
   });
@@ -247,7 +255,7 @@ export function SmartBackLink({
         setTarget("/student/" + encodeURIComponent(code));
         return;
       }
-    } catch {}
+    } catch { /* Use the cached or fallback navigation path when storage is unavailable. */ }
     if (_cachedHomePath && Date.now() - _cachedHomeAt < 30_000) {
       setTarget(_cachedHomePath);
       return;

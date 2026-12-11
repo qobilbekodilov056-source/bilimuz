@@ -385,7 +385,7 @@ export function AuthPage({
                 type="password"
                 required
                 minLength={mode === "register" ? 8 : 1}
-                maxLength={mode === "register" ? 16 : 128}
+                maxLength={128}
                 autoComplete={
                   mode === "register" ? "new-password" : "current-password"
                 }
@@ -393,13 +393,14 @@ export function AuthPage({
             </Field>
           )}
           {mode === "owner" && (
-            <Field label="MFA kodi (ixtiyoriy)">
+            <Field label="MFA kodi (majburiy)">
               <input
                 name="otp"
                 inputMode="numeric"
-                pattern="([0-9]{6})?"
+                pattern="[0-9]{6}"
+                required
                 maxLength={6}
-                placeholder="Bo‘sh qoldirish mumkin"
+                placeholder="6 xonali kod"
                 autoComplete="one-time-code"
               />
             </Field>
@@ -572,7 +573,7 @@ export function TokenPage({ mode }: { mode: "verify" | "reset" }) {
                 name="password"
                 type="password"
                 minLength={8}
-                maxLength={16}
+                maxLength={128}
                 required
                 autoComplete="new-password"
               />

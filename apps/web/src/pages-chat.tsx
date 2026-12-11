@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { Busy, ErrorBox, useToast, SmartBackLink } from "./ui";
+import { api } from "./api";
+import { createChatPolling } from "./chat-polling";
 
 type ChatRoomMeta = {
   id: string;
@@ -40,6 +42,7 @@ type ChatMessage = {
   senderName: string;
   senderRole: string;
   senderBadge?: string;
+  verified?: boolean;
   text: string;
   ts: number;
   replyTo?: {
@@ -56,7 +59,6 @@ type RoomState = {
 };
 
 const EMPTY_ROOM: RoomState = { messages: {}, pin: null, mutes: {} };
-const MAX_ROOM_MESSAGES = 200;
 const QUICK_EMOJIS = ["👍", "🔥", "🎉", "👏", "😂", "❤️", "🤔", "💡", "✅", "📚", "🎯", "🏆"];
 const NAME_COLORS = [
   "#0c8066",
@@ -101,78 +103,6 @@ function fmtDay(ts: number): string {
   }).format(d);
 }
 
-function applyFirebaseEvent(
-  prev: RoomState,
-  eventType: "put" | "patch",
-  path: string,
-  data: any,
-): RoomState {
-  if (path === "/" || path === "") {
-    if (eventType === "put") {
-      if (!data || typeof data !== "object") return EMPTY_ROOM;
-      return {
-        messages: data.messages && typeof data.messages === "object" ? { ...data.messages } : {},
-        pin: data.pin && typeof data.pin === "object" ? data.pin : null,
-        mutes: data.mutes && typeof data.mutes === "object" ? { ...data.mutes } : {},
-      };
-    }
-    if (eventType === "patch" && data && typeof data === "object") {
-      return {
-        messages: data.messages ? { ...prev.messages, ...data.messages } : prev.messages,
-        pin: "pin" in data ? data.pin : prev.pin,
-        mutes: data.mutes ? { ...prev.mutes, ...data.mutes } : prev.mutes,
-      };
-    }
-    return prev;
-  }
-
-  const segs = path.replace(/^\/+/, "").split("/");
-  const top = segs[0];
-
-  if (top === "messages") {
-    const nextMsgs = { ...prev.messages };
-    if (segs.length === 1) {
-      if (eventType === "put") {
-        return { ...prev, messages: data && typeof data === "object" ? { ...data } : {} };
-      }
-      if (data && typeof data === "object") {
-        for (const [k, v] of Object.entries(data)) {
-          if (v === null) delete nextMsgs[k];
-          else nextMsgs[k] = v as any;
-        }
-      }
-      return { ...prev, messages: nextMsgs };
-    }
-    const msgId = segs[1];
-    if (segs.length === 2) {
-      if (data === null) delete nextMsgs[msgId];
-      else if (eventType === "patch" && nextMsgs[msgId]) {
-        nextMsgs[msgId] = { ...nextMsgs[msgId], ...data };
-      } else {
-        nextMsgs[msgId] = data;
-      }
-      return { ...prev, messages: nextMsgs };
-    }
-  }
-
-  if (top === "pin") {
-    return { ...prev, pin: data && typeof data === "object" ? data : null };
-  }
-
-  if (top === "mutes") {
-    const nextMutes = { ...prev.mutes };
-    if (segs.length === 1) {
-      return { ...prev, mutes: data && typeof data === "object" ? { ...data } : {} };
-    }
-    const uid = segs[1];
-    if (data === null) delete nextMutes[uid];
-    else nextMutes[uid] = Number(data) || 0;
-    return { ...prev, mutes: nextMutes };
-  }
-
-  return prev;
-}
-
 export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
   const { code: paramCode } = useParams();
   const toast = useToast();
@@ -205,7 +135,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
   const [guestDraft, setGuestDraft] = useState("");
 
   // Live Firebase room state
-  const [roomState, setRoomState] = useState<RoomState>(EMPTY_ROOM);
+  const [roomSnapshot, setRoomSnapshot] = useState<{ key: string; data: RoomState }>({key: "", data: EMPTY_ROOM});
   const [connStatus, setConnStatus] = useState<"connecting" | "live" | "error">("connecting");
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
@@ -216,32 +146,34 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const followFeed = useRef(true);
+  const refreshRoom = useRef<() => void>(() => {});
+  const accessRequest = useRef<AbortController | null>(null);
 
-  // Stable guest ID in localStorage
-  const guestId = useMemo(() => {
-    try {
-      let id = localStorage.getItem("bilimuz_chat_guest_id");
-      if (!id) {
-        id = "gst_" + Math.random().toString(36).slice(2, 10);
-        localStorage.setItem("bilimuz_chat_guest_id", id);
-      }
-      return id;
-    } catch {
-      return "gst_anon";
-    }
-  }, []);
-
+  const [guestId, setGuestId] = useState("");
+  const identity = me?.id || guestId;
+  const chatHeaders = { "X-Chat-Mode": studioMode ? "studio" : "public", "X-Chat-Identity": identity };
   async function loadAccess(studentCode?: string) {
+    accessRequest.current?.abort();
+    const request = new AbortController();
+    accessRequest.current = request;
+    const timeout = setTimeout(() => request.abort(), 15000);
     setLoading(true);
+    setDbUrl("");
+    setMe(null);
+    setRooms([]);
+    setGuestId("");
     setError(null);
     setCodeError("");
     try {
       // In studio mode (or if no code given, try studio session first silently)
       if (studioMode) {
-        const sr = await fetch("/api/v2/chat/studio-access", { credentials: "include" });
+        const sr = await fetch("/api/v2/chat/studio-access", { credentials: "include", signal: request.signal });
         if (sr.ok) {
           const d = await sr.json();
-          setDbUrl(d.firebase_db_url || "");
+          if (accessRequest.current !== request) return;
+          if (request.signal.aborted) throw new Error("Ulanish vaqti tugadi");
+          setDbUrl(d.gateway_url === "/api/v2/chat" ? d.gateway_url : "");
           setRooms(d.rooms || []);
           setMe(d.me || null);
           if (d.rooms?.length) {
@@ -257,20 +189,21 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
         }
       }
 
-      const q = studentCode ? "?code=" + encodeURIComponent(studentCode.trim()) : "";
-      const r = await fetch("/api/v2/chat/public-access" + q);
-      if (!r.ok) throw new Error("Chat ma’lumotlarini yuklab bo‘lmadi");
-      const d = await r.json();
-      setDbUrl(d.firebase_db_url || "");
+      const d = await api("/api/v2/chat/public-access", {method:"POST",signal:request.signal,data:{code:studentCode?.trim() || ""}});
+      if (accessRequest.current !== request) return;
+      if (request.signal.aborted) throw new Error("Ulanish vaqti tugadi");
+      setGuestId(d.guest_id || "");
+      setDbUrl(d.gateway_url === "/api/v2/chat" ? d.gateway_url : "");
       setRooms(d.rooms || []);
       setCodeError(d.code_error || "");
       if (d.me) {
         setMe(d.me);
         try {
           if (studentCode) localStorage.setItem("bilimuz_chat_code", studentCode.trim().toUpperCase());
-        } catch {}
+        } catch { /* The current chat session works even if browser storage is unavailable. */ }
       } else {
         setMe(null);
+        try { localStorage.removeItem("bilimuz_chat_code"); } catch { /* Storage removal is best-effort; access is controlled by the server. */ }
       }
       if (d.rooms?.length) {
         setActiveRoomId((prev) =>
@@ -281,15 +214,16 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
         }
       }
     } catch (e) {
-      setError(e);
+      if (accessRequest.current === request) setError(request.signal.aborted ? new Error("Ulanish vaqti tugadi. Qayta urinib ko‘ring.") : e);
     } finally {
-      setLoading(false);
+      clearTimeout(timeout);
+      if (accessRequest.current === request) setLoading(false);
     }
   }
 
   useEffect(() => {
-    loadAccess(paramCode ? decodeURIComponent(paramCode) : codeInput || undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void loadAccess(paramCode ? decodeURIComponent(paramCode) : codeInput || undefined);
+    return () => { accessRequest.current?.abort(); accessRequest.current = null; };
   }, [paramCode, studioMode]);
 
   // Cooldown ticker
@@ -304,48 +238,42 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
     [rooms, activeRoomId]
   );
 
-  // Real-time Firebase SSE subscription for activeRoom
+  const roomKey = JSON.stringify([dbUrl, activeRoom?.id, identity, studioMode]);
+  const roomState = roomSnapshot.key === roomKey ? roomSnapshot.data : EMPTY_ROOM;
+  // Poll through the authenticated gateway; never connect directly to Firebase.
   useEffect(() => {
-    if (!dbUrl || !activeRoom?.id) return;
-    setRoomState(EMPTY_ROOM);
+    if (!dbUrl || !activeRoom?.id || !identity) return;
+    setRoomSnapshot({key: roomKey, data: EMPTY_ROOM});
     setConnStatus("connecting");
     setReplyTo(null);
     setActiveMsgMenu(null);
-
-    const url = `${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}.json`;
-    let es: EventSource | null = null;
-    let closed = false;
-
-    try {
-      es = new EventSource(url);
-      es.addEventListener("put", (ev: Event) => {
-        if (closed) return;
-        try {
-          const parsed = JSON.parse((ev as MessageEvent).data);
-          setRoomState((prev) => applyFirebaseEvent(prev, "put", parsed.path || "/", parsed.data));
-          setConnStatus("live");
-        } catch {}
-      });
-      es.addEventListener("patch", (ev: Event) => {
-        if (closed) return;
-        try {
-          const parsed = JSON.parse((ev as MessageEvent).data);
-          setRoomState((prev) => applyFirebaseEvent(prev, "patch", parsed.path || "/", parsed.data));
-          setConnStatus("live");
-        } catch {}
-      });
-      es.onerror = () => {
-        if (!closed) setConnStatus("error");
-      };
-    } catch {
-      setConnStatus("error");
-    }
-
-    return () => {
-      closed = true;
-      if (es) es.close();
+    followFeed.current = true;
+    const url = `${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}`;
+    const headers = { "X-Chat-Mode": studioMode ? "studio" : "public", "X-Chat-Identity": identity };
+    const polling = createChatPolling<RoomState>({
+      active: () => !document.hidden && navigator.onLine,
+      read: signal => api<RoomState>(url, {headers, signal}),
+      onData: data => { setRoomSnapshot({key: roomKey, data}); setConnStatus("live"); },
+      // Clear on failures, including revoked access; never show a stale private room.
+      onError: () => { setRoomSnapshot({key: roomKey, data: EMPTY_ROOM}); setConnStatus("error"); },
+    });
+    const sync = () => {
+      if (!navigator.onLine) setConnStatus("error");
+      polling.sync();
     };
-  }, [dbUrl, activeRoom?.id]);
+    refreshRoom.current = polling.refresh;
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    sync();
+    return () => {
+      polling.stop();
+      refreshRoom.current = () => {};
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, [dbUrl, activeRoom?.id, identity, studioMode, roomKey]);
 
   const messages: ChatMessage[] = useMemo(() => {
     return Object.entries(roomState.messages || {})
@@ -358,12 +286,12 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
   useEffect(() => {
     const el = feedRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
-  }, [messages.length, activeRoom?.id]);
+    if (followFeed.current) el.scrollTop = el.scrollHeight;
+  }, [messages, activeRoom?.id]);
 
   const effectiveUser: ChatUser | null = useMemo(() => {
     if (me) return me;
-    if (guestName.trim()) {
+    if (guestId && guestName.trim()) {
       return {
         id: guestId,
         name: guestName.trim(),
@@ -384,48 +312,21 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
     if (!body) return;
     setSending(true);
     try {
-      const payload = {
-        senderId: effectiveUser.id,
-        senderName: effectiveUser.name,
-        senderRole: effectiveUser.role,
-        senderBadge: effectiveUser.badge,
-        text: body.slice(0, 1000),
-        ts: Date.now(),
-        replyTo: replyTo
-          ? {
-              id: replyTo.id,
-              senderName: replyTo.senderName,
-              text: replyTo.text.slice(0, 120),
-            }
-          : null,
-      };
-      const res = await fetch(
-        `${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}/messages.json`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        }
-      );
-      if (!res.ok) throw new Error("Xabar yuborilmadi (Firebase ruxsatlarini tekshiring)");
+      await api(`${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}/messages`, {
+        method:"POST",headers:chatHeaders,signal:AbortSignal.timeout(15000),
+        data:{text:body.slice(0,1000), ...(effectiveUser.role === "guest" ? {guestName:effectiveUser.name} : {}), ...(replyTo ? {replyId:replyTo.id} : {})},
+      });
       setText("");
       setReplyTo(null);
       setShowEmoji(false);
       setCooldown(3);
-
-      // Auto-prune excess messages beyond MAX_ROOM_MESSAGES (keeps Firebase tiny forever)
-      if (messages.length >= MAX_ROOM_MESSAGES) {
-        const excess = messages.slice(0, messages.length - MAX_ROOM_MESSAGES + 1);
-        const patchBody: Record<string, null> = {};
-        for (const m of excess) patchBody[m.id] = null;
-        fetch(`${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}/messages.json`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(patchBody),
-        }).catch(() => {});
-      }
+      followFeed.current = true;
+      refreshRoom.current();
     } catch (err: any) {
-      toast(err?.message || "Xatolik yuz berdi");
+      if (err?.name === "TimeoutError" || err?.name === "AbortError" || err instanceof TypeError) {
+        toast("Xabar holati noma’lum. Qayta yuborishdan oldin chatni tekshiring.");
+        refreshRoom.current();
+      } else toast(err?.message || "Xatolik yuz berdi");
     } finally {
       setSending(false);
       setTimeout(() => inputRef.current?.focus(), 20);
@@ -435,11 +336,9 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
   async function deleteMessage(msgId: string) {
     if (!dbUrl || !activeRoom) return;
     try {
-      await fetch(
-        `${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}/messages/${encodeURIComponent(msgId)}.json`,
-        { method: "DELETE" }
-      );
+      await api(`${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}/messages/${encodeURIComponent(msgId)}`, {method:"DELETE",headers:chatHeaders});
       setActiveMsgMenu(null);
+      refreshRoom.current();
       toast("Xabar o‘chirildi");
     } catch {
       toast("O‘chirishda xatolik");
@@ -449,22 +348,9 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
   async function pinMessage(msg: ChatMessage | null) {
     if (!dbUrl || !activeRoom || !activeRoom.canModerate) return;
     try {
-      await fetch(
-        `${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}/pin.json`,
-        {
-          method: msg ? "PUT" : "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: msg
-            ? JSON.stringify({
-                id: msg.id,
-                senderName: msg.senderName,
-                text: msg.text.slice(0, 220),
-                ts: msg.ts,
-              })
-            : undefined,
-        }
-      );
+      await api(`${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}/pin`, {method:msg ? "PUT":"DELETE",headers:chatHeaders,...(msg ? {data:{id:msg.id}} : {})});
       setActiveMsgMenu(null);
+      refreshRoom.current();
       toast(msg ? "Xabar tepaga qadaldi" : "Qadalgan xabar olindi");
     } catch {
       toast("Amalni bajarib bo‘lmadi");
@@ -474,15 +360,9 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
   async function muteUser(senderId: string, senderName: string, minutes: number) {
     if (!dbUrl || !activeRoom || !activeRoom.canModerate) return;
     try {
-      await fetch(
-        `${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}/mutes/${encodeURIComponent(senderId)}.json`,
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(Date.now() + minutes * 60000),
-        }
-      );
+      await api(`${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}/mutes/${encodeURIComponent(senderId)}`, {method:"PUT",headers:chatHeaders,data:{minutes}});
       setActiveMsgMenu(null);
+      refreshRoom.current();
       toast(`${senderName} ${minutes} daqiqaga cheklandi`);
     } catch {
       toast("Cheklashda xatolik");
@@ -496,14 +376,14 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
     setGuestName(cleaned);
     try {
       localStorage.setItem("bilimuz_chat_guest_name", cleaned);
-    } catch {}
+    } catch { /* The display name remains in current React state. */ }
   }
 
   function logoutStudentCode() {
     setCodeInput("");
     try {
       localStorage.removeItem("bilimuz_chat_code");
-    } catch {}
+    } catch { /* Continue with the server-side guest access request. */ }
     loadAccess("");
   }
 
@@ -518,7 +398,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
   if (error) {
     return (
       <div className={studioMode ? "" : "public-page-wrap"}>
-        <ErrorBox error={error} />
+        <ErrorBox error={error} retry={() => { void loadAccess(codeInput || undefined); }} />
       </div>
     );
   }
@@ -529,7 +409,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
         <MessageCircle size={42} style={{ color: "#162d3d", marginBottom: 12 }} />
         <h2>Jonli Chat hali ulanmagan</h2>
         <p className="muted" style={{ maxWidth: 480, margin: "8px auto 18px" }}>
-          Platforma administratori <strong>Owner → Sozlamalar</strong> bo‘limida Firebase Realtime Database manzilini kiritishi bilan barcha sinf guruhlari va umumiy chat darhol ishga tushadi.
+          Jonli chat xavfsiz server ulanishi va Firebase ruxsatlari tasdiqlangandan keyin ishga tushadi.
         </p>
         {!studioMode && (
           <Link to="/" className="btn primary">
@@ -601,7 +481,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
                       value={codeInput}
                       onChange={(e) => setCodeInput(e.target.value)}
                       placeholder="O‘quvchi kodi (K48291)"
-                      maxLength={24}
+                      maxLength={64}
                     />
                     <button type="submit" className="btn primary tiny">
                       Kirish
@@ -659,7 +539,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
                   <strong>{activeRoom.title}</strong>
                   <small>{activeRoom.subtitle}</small>
                 </div>
-                <span className={`chat-live-pill is-${connStatus}`}>
+                <span role="status" className={`chat-live-pill is-${connStatus}`}>
                   {connStatus === "live"
                     ? "● Jonli"
                     : connStatus === "connecting"
@@ -688,18 +568,21 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
                 </div>
               )}
 
-              <div className="chat-feed" ref={feedRef}>
+              <div className="chat-feed" ref={feedRef} onScroll={e => {
+                const el = e.currentTarget;
+                followFeed.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+              }}>
                 {messages.length === 0 ? (
                   <div className="chat-empty">
                     <MessageCircle size={32} />
-                    <strong>Hali xabarlar yo‘q</strong>
-                    <small>Birinchi bo‘lib salom yo‘llang!</small>
+                    <strong>{connStatus === "error" ? "Chat bilan aloqa uzildi" : connStatus === "connecting" ? "Xabarlar yuklanmoqda…" : "Hali xabarlar yo‘q"}</strong>
+                    {connStatus === "error" ? <button type="button" className="btn secondary tiny" onClick={() => refreshRoom.current()}>Qayta urinish</button> : connStatus === "live" ? <small>Birinchi bo‘lib salom yo‘llang!</small> : null}
                   </div>
                 ) : (
                   messages.map((m, idx) => {
                     const prev = idx > 0 ? messages[idx - 1] : null;
                     const showDay = !prev || fmtDay(prev.ts) !== fmtDay(m.ts);
-                    const isMine = effectiveUser && m.senderId === effectiveUser.id;
+                    const isMine = m.verified && effectiveUser && m.senderId === effectiveUser.id;
                     const canDelete = isMine || activeRoom.canModerate;
                     const menuOpen = activeMsgMenu === m.id;
                     return (
@@ -725,7 +608,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
                             {!isMine && (
                               <div className="chat-bubble-author">
                                 <strong style={{ color: colorFor(m.senderId) }}>
-                                  {m.senderName}
+                                  {m.senderName}{m.verified === false ? " · eski xabar" : ""}
                                 </strong>
                                 {(m.senderRole === "teacher" || m.senderRole === "owner") && (
                                   <span className="chat-role-badge">
@@ -869,6 +752,7 @@ export function ChatPage({ studioMode = false }: { studioMode?: boolean }) {
                       ref={inputRef}
                       value={text}
                       onChange={(e) => setText(e.target.value)}
+                      aria-label="Xabar matni"
                       placeholder="Xabar yozing..."
                       maxLength={1000}
                       disabled={sending}

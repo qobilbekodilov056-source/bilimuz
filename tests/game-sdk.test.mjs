@@ -1,0 +1,61 @@
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { harness, createQuestion, sample, tick } from "./harness.mjs";
+let h,a,b,owner,gid;
+const origin="https://trusted.github.io";
+const api=(u,path,opts={})=>h.request("/api/v2/"+path,{...u,...opts});
+const req=(path,token,method="GET",data,from=origin)=>api({},`game-sdk/${gid}/${path}`,{method,data,headers:{Origin:from,...(token?{Authorization:`Bearer ${token}`}:{})}});
+beforeEach(async()=>{
+  h=await harness({persist:false}); a=await h.seedTeacher("Game host"); b=await h.seedTeacher("Other teacher"); owner=await h.seedTeacher("Game owner","platform_owner");
+  const game=await api(owner,"owner/games",{method:"POST",data:{title:"SDK game",url:origin+"/arena/",mode:"multiplayer"}});
+  expect(game.status,game.text).toBe(201); gid=game.data.id;
+  const published=await api(owner,"owner/store-items",{method:"POST",data:{question:sample(1),publication_rights:true,license:"CC-BY-4.0"}});
+  expect(published.status,published.text).toBe(201);
+  await createQuestion(h,b,2,{category:"Private secret subject"});
+},30000);
+afterEach(async()=>{if(h)await h.close();},30000);
+async function launch(){
+  const r=await api(a,`game-sdk/${gid}/launch`,{method:"POST",data:{}});
+  expect(r.status,r.text).toBe(201);
+  const u=new URL(r.data.launch_url),p=new URLSearchParams(u.hash.slice(1));
+  return {room:p.get("bilimuz_room"),host:p.get("bilimuz_host"),code:p.get("bilimuz_join")};
+}
+it("RC08 scopes CORS, host grants and catalog to approved public questions",async()=>{
+  expect((await api({},`game-sdk/${gid}/launch`,{method:"POST",data:{}})).status).toBe(401);
+  expect((await api({...a,csrf:""},`game-sdk/${gid}/launch`,{method:"POST",data:{}})).status).toBe(403);
+  const {room,host}=await launch(),path=`rooms/${room}/catalog`;
+  const denied=await req(path,host,"GET",undefined,"https://attacker.example"); expect(denied.status).toBe(403);
+  const preflight=await api({},`game-sdk/${gid}/${path}`,{method:"OPTIONS",headers:{Origin:origin,"Access-Control-Request-Method":"GET","Access-Control-Request-Headers":"authorization"}});
+  expect(preflight.status,preflight.text).toBe(204);
+  expect(preflight.headers.get("access-control-allow-origin")).toBe(origin);
+  expect(preflight.headers.get("access-control-allow-credentials")).toBeNull();
+  expect((await req(path,null)).status).toBe(401);
+  const catalog=await req(path,host);expect(catalog.status,catalog.text).toBe(200);
+  expect(catalog.data.total).toBe(1);expect(catalog.data.items[0]).toMatchObject({subject:"Python",topic:"Asoslar",difficulty:"easy",count:1});
+  expect(catalog.text).not.toContain("Private secret subject");expect(catalog.text).not.toContain("correct");
+  await h.db.prepare("UPDATE sessions SET revoked_at=? WHERE user_id=?").bind(tick(),a.uid).run();
+  expect((await req(path,host)).status).toBe(404);
+});
+it("RC08 runs a multiplayer room with bounded joins and server-only grading",async()=>{
+  const {room,host,code}=await launch(),path=`rooms/${room}/`;
+  const config={subject:"Python",topic:"Asoslar",difficulty:"easy",count:1,seconds:120,max_players:2};
+  const both=await Promise.all([req(path+"configure",host,"POST",config),req(path+"configure",host,"POST",config)]);
+  expect(both.map(x=>x.status).sort()).toEqual([200,409]);
+  const join=(name,join_code=code)=>req("join",null,"POST",{room_id:room,join_code,name});
+  expect((await join("Bad player","AAAAAAAAAAAA")).status).toBe(403);
+  const players=await Promise.all([join("Ali"),join("Vali"),join("Extra")]);
+  expect(players.map(x=>x.status).sort()).toEqual([201,201,409]);
+  const [p1,p2]=players.filter(x=>x.status===201).map(x=>x.data.token);
+  expect((await req(path+"start",p1,"POST",{})).status).toBe(403);
+  expect((await req(path+"start",host,"POST",{})).status).toBe(200);
+  const round=await req(path+"round",p1);expect(round.status,round.text).toBe(200);expect(round.data.question).not.toHaveProperty("correct");expect(round.data.question).not.toHaveProperty("explanation");
+  expect((await req(path+"result",p1)).status).toBe(409);
+  expect((await req(path+"answer",p1,"POST",{position:0,selected:["A","A"]})).status).toBe(422);
+  const answers=await Promise.all([req(path+"answer",p1,"POST",{position:0,selected:["A"]}),req(path+"answer",p1,"POST",{position:0,selected:["A"]})]);
+  expect(answers.map(x=>x.status).sort()).toEqual([201,409]);
+  expect((await req(path+"answer",p2,"POST",{position:0,selected:["B"]})).status).toBe(201);
+  await h.db.prepare("UPDATE game_sessions SET round_started_at=? WHERE id=?").bind(tick()-121,room).run();
+  expect((await req(path+"next",host,"POST",{})).status).toBe(200);
+  const result=await req(path+"result",p1);expect(result.status,result.text).toBe(200);expect(result.data.players.map(x=>x.score)).toEqual([1,0]);
+  await h.db.prepare("UPDATE games SET active=0 WHERE id=?").bind(gid).run();
+  expect((await req(path+"result",p1)).status).toBe(404);
+});

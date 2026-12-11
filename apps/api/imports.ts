@@ -321,14 +321,6 @@ imports.post("/:id/commit", async (c) => {
   if (!valid.length) fail("Yaroqli savol yo‘q", 422);
   const tid = c.get("principal").tenantId!,
     t = now();
-  const quota = await first(
-    c.env.DB,
-    "SELECT (SELECT COUNT(*) FROM questions WHERE tenant_id=?) count,json_extract(quotas_json,'$.questions') quota FROM tenants WHERE id=?",
-    tid,
-    tid,
-  );
-  if (quota!.count + valid.length > quota!.quota)
-    fail("Workspace savollar limiti yetarli emas", 429);
   const data = valid.map((r) => ({
     id: id(),
     version_id: id(),
@@ -343,6 +335,11 @@ imports.post("/:id/commit", async (c) => {
         `INSERT INTO questions(id,tenant_id,title,category,topic,level,kind,content_json,fingerprint,created_at,updated_at)
   SELECT json_extract(value,'$.id'),?,json_extract(value,'$.title'),json_extract(value,'$.category'),json_extract(value,'$.topic'),json_extract(value,'$.level'),json_extract(value,'$.kind'),
   json_remove(value,'$.id','$.version_id','$.fingerprint'),json_extract(value,'$.fingerprint'),?,? FROM json_each(?) WHERE EXISTS(SELECT 1 FROM import_jobs WHERE tenant_id=? AND id=? AND status='preview' AND expires_at>?)
+  AND NOT EXISTS (
+    SELECT 1 FROM questions q
+    WHERE q.tenant_id=?
+      AND q.fingerprint=json_extract(value,'$.fingerprint')
+  )
   ON CONFLICT(tenant_id,fingerprint) DO NOTHING`,
         tid,
         t,
@@ -351,6 +348,7 @@ imports.post("/:id/commit", async (c) => {
         tid,
         job.id,
         t,
+        tid,
       ),
       stmt(
         c.env.DB,
@@ -360,6 +358,37 @@ imports.post("/:id/commit", async (c) => {
         tid,
       ),
     );
+  if (c.get("principal").scope === "teacher") {
+    const tRow = await first(
+      c.env.DB,
+      "SELECT name FROM tenants WHERE id=?",
+      tid,
+    );
+
+    for (const chunk of chunks(data)) {
+      statements.push(
+        stmt(
+          c.env.DB,
+          `INSERT INTO store_submissions(
+            id,tenant_id,question_id,source_version,
+            content_json,fingerprint,consent_at,license,attribution
+          )
+          SELECT lower(hex(randomblob(12))),
+            q.tenant_id,q.id,q.content_version,
+            q.content_json,q.fingerprint,0,'',?
+          FROM questions q
+          WHERE q.tenant_id=?
+            AND q.id IN (
+              SELECT json_extract(value,'$.id') FROM json_each(?)
+            )
+          ON CONFLICT(tenant_id,question_id,source_version) DO NOTHING`,
+          String(tRow?.name || ""),
+          tid,
+          json(chunk),
+        ),
+      );
+    }
+  }
   statements.push(
     stmt(
       c.env.DB,
@@ -379,24 +408,5 @@ imports.post("/:id/commit", async (c) => {
     job.id,
   );
   if (result?.status !== "committed") fail("Import muddati tugadi", 409);
-  if (c.get("principal").scope === "teacher") {
-    try {
-      const tRow = await first(c.env.DB, "SELECT name FROM tenants WHERE id=?", tid);
-      const attr = String(tRow?.name || "");
-      for (const chunk of chunks(data)) {
-        await stmt(
-          c.env.DB,
-          `INSERT OR IGNORE INTO store_submissions(id,tenant_id,question_id,source_version,content_json,fingerprint,consent_at,license,attribution)
-           SELECT lower(hex(randomblob(12))), q.tenant_id, q.id, q.content_version, q.content_json, q.fingerprint, ?, 'CC-BY-4.0', ?
-           FROM questions q
-           WHERE q.tenant_id=? AND q.id IN (SELECT json_extract(value,'$.id') FROM json_each(?))`,
-          t,
-          attr,
-          tid,
-          json(chunk),
-        ).run();
-      }
-    } catch {}
-  }
   return c.json(JSON.parse(result.result_json));
 });

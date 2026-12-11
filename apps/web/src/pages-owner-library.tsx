@@ -52,6 +52,18 @@ export function OwnerLibraryManager() {
   const testOrders: any[] = testsData.data?.orders || [];
   const promos: any[] = promoData.data?.items || [];
 
+  async function changeEducation(item: any, kind: "book" | "test", enabled: boolean) {
+    if (enabled && !confirm("Ushbu kontentni faol o‘quvchilarga bepul tarqatish huquqi borligini tasdiqlaysizmi?")) return;
+    const reason = prompt(enabled ? "Huquq/litsenziya manbasini yozing" : "Bekor qilish sababi", "");
+    if (!reason || reason.trim().length < 8) return;
+    setBusy("education-" + item.id);
+    try {
+      await api("/api/v2/owner/" + (kind === "book" ? "library-books/" : "paid-tests/") + encodeURIComponent(item.id) + "/education-access", { method:"PUT", data:{enabled,publication_rights:enabled,reason} });
+      toast(enabled ? "Ta’lim ruxsati tasdiqlandi" : "Ta’lim ruxsati bekor qilindi");
+      data.reload(); testsData.reload();
+    } catch (e) { setError(e); } finally { setBusy(""); }
+  }
+
   async function onCreateTestFromStore(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
@@ -196,13 +208,21 @@ export function OwnerLibraryManager() {
     }
   }
 
-  async function decideOrder(oid: string, status: "paid" | "rejected") {
+  async function decideOrder(oid: string, status: "paid" | "rejected", expectedAmount?: number) {
     setBusy("ord-" + oid);
     try {
-      await api("/api/v2/owner/library-orders/" + encodeURIComponent(oid) + "/decision", {
-        method: "POST",
-        data: { status },
-      });
+      if (status === "paid") {
+        const transaction=window.prompt("Bankdan tekshirilgan haqiqiy tranzaksiya ID (kamida 8 belgi):");
+        if (!transaction || transaction.trim().length < 8) return;
+        const amount=window.prompt("Bankda tushgan aniq summa (so‘m):",String(expectedAmount));
+        if (amount===null || Number(amount)!==expectedAmount) { toast("Summa mos emas"); return; }
+        const time=window.prompt("Bank tranzaksiya vaqti (ISO, masalan 2026-11-27T09:30:00+05:00):");
+        const occurred_at=Math.floor(Date.parse(time || "")/1000);
+        if (!Number.isFinite(occurred_at) || !time || !/(Z|[+-]\d{2}:\d{2})$/.test(time)) { toast("Vaqt yoki vaqt zonasi noto‘g‘ri"); return; }
+        await api("/api/v2/owner/billing/reconcile/book/"+encodeURIComponent(oid),{method:"POST",data:{transaction_id:transaction.trim(),amount:Number(amount),occurred_at}});
+      } else {
+        await api("/api/v2/owner/library-orders/" + encodeURIComponent(oid) + "/decision", {method:"POST",data:{status}});
+      }
       toast(status === "paid" ? "Xarid tasdiqlandi — kitob ochildi!" : "Buyurtma rad etildi");
       data.reload();
     } catch (err: any) {
@@ -232,13 +252,21 @@ export function OwnerLibraryManager() {
     }
   }
 
-  async function decideTestOrder(oid: string, status: "paid" | "rejected") {
+  async function decideTestOrder(oid: string, status: "paid" | "rejected", expectedAmount?: number) {
     setBusy("tord-" + oid);
     try {
-      await api("/api/v2/owner/test-orders/" + encodeURIComponent(oid) + "/decision", {
-        method: "POST",
-        data: { status },
-      });
+      if (status === "paid") {
+        const transaction=window.prompt("Bankdan tekshirilgan haqiqiy tranzaksiya ID (kamida 8 belgi):");
+        if (!transaction || transaction.trim().length < 8) return;
+        const amount=window.prompt("Bankda tushgan aniq summa (so‘m):",String(expectedAmount));
+        if (amount===null || Number(amount)!==expectedAmount) { toast("Summa mos emas"); return; }
+        const time=window.prompt("Bank tranzaksiya vaqti (ISO, masalan 2026-11-27T09:30:00+05:00):");
+        const occurred_at=Math.floor(Date.parse(time || "")/1000);
+        if (!Number.isFinite(occurred_at) || !time || !/(Z|[+-]\d{2}:\d{2})$/.test(time)) { toast("Vaqt yoki vaqt zonasi noto‘g‘ri"); return; }
+        await api("/api/v2/owner/billing/reconcile/test/"+encodeURIComponent(oid),{method:"POST",data:{transaction_id:transaction.trim(),amount:Number(amount),occurred_at}});
+      } else {
+        await api("/api/v2/owner/test-orders/" + encodeURIComponent(oid) + "/decision", {method:"POST",data:{status}});
+      }
       toast(status === "paid" ? "Test xaridi tasdiqlandi!" : "Buyurtma rad etildi");
       testsData.reload();
     } catch (err: any) {
@@ -368,6 +396,10 @@ export function OwnerLibraryManager() {
                   <button type="button" className="btn secondary tiny" disabled={busy === "price-" + b.id} onClick={() => updatePrice(b)}>
                     <Coins size={14} /> Narx
                   </button>
+                  {b.tenant_id === "tenant_bilimuz_official" && <>
+                    <button type="button" className="btn secondary tiny" disabled={busy === "education-" + b.id} onClick={() => changeEducation(b,"book",true)}>{b.education_granted ? "Ta’lim ruxsatini yangilash" : "Ta’lim uchun ochish"}</button>
+                    {!!b.education_granted && <button type="button" className="btn secondary tiny" disabled={busy === "education-" + b.id} onClick={() => changeEducation(b,"book",false)}>Ruxsatni bekor qilish</button>}
+                  </>}
                   <label className="btn secondary tiny" style={{ cursor: "pointer" }}>
                     <ImageIcon size={14} /> {b.cover_key ? "Muqovani almashtirish" : "Muqova yuklash"}
                     <input type="file" accept="image/*" hidden onChange={(e) => uploadCover(b.id, e.target.files?.[0] || null)} />
@@ -404,6 +436,10 @@ export function OwnerLibraryManager() {
                   <button type="button" className="btn secondary tiny" disabled={busy === "tprice-" + c.id} onClick={() => updateTestPrice(c)}>
                     <Coins size={14} /> Narx belgilash
                   </button>
+                  {c.tenant_id === "tenant_bilimuz_official" && <>
+                    <button type="button" className="btn secondary tiny" disabled={busy === "education-" + c.id} onClick={() => changeEducation(c,"test",true)}>{c.education_granted ? "Ta’lim ruxsatini yangilash" : "Ta’lim uchun ochish"}</button>
+                    {!!c.education_granted && <button type="button" className="btn secondary tiny" disabled={busy === "education-" + c.id} onClick={() => changeEducation(c,"test",false)}>Ruxsatni bekor qilish</button>}
+                  </>}
                 </div>
               </article>
             ))}
@@ -438,7 +474,7 @@ export function OwnerLibraryManager() {
                     <td>
                       {o.status === "pending" ? (
                         <div style={{ display: "flex", gap: 6 }}>
-                          <button type="button" className="btn primary tiny" disabled={busy === "tord-" + o.id} onClick={() => decideTestOrder(o.id, "paid")}>
+                          <button type="button" className="btn primary tiny" disabled={busy === "tord-" + o.id} onClick={() => decideTestOrder(o.id, "paid", Number(o.unique_amount))}>
                             <CheckCircle2 size={14} /> Tasdiqlash
                           </button>
                           <button type="button" className="btn secondary tiny" disabled={busy === "tord-" + o.id} onClick={() => decideTestOrder(o.id, "rejected")}>
@@ -545,7 +581,7 @@ export function OwnerLibraryManager() {
                   <td>
                     {o.status === "pending" ? (
                       <div style={{ display: "flex", gap: 6 }}>
-                        <button type="button" className="btn primary tiny" disabled={busy === "ord-" + o.id} onClick={() => decideOrder(o.id, "paid")}>
+                        <button type="button" className="btn primary tiny" disabled={busy === "ord-" + o.id} onClick={() => decideOrder(o.id, "paid", Number(o.unique_amount))}>
                           <CheckCircle2 size={14} /> Tasdiqlash
                         </button>
                         <button type="button" className="btn secondary tiny" disabled={busy === "ord-" + o.id} onClick={() => decideOrder(o.id, "rejected")}>

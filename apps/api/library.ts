@@ -3,7 +3,10 @@ import { z } from "zod";
 import type { AppEnv } from "./types";
 import { body, fail, first, id, now, rate, rows, settings, stmt } from "./core";
 import { authenticate } from "./auth";
-import { getEffectivePlan, getEffectiveLearnerPlan, pickUniqueAmount } from "./billing";
+import { pickUniqueAmount } from "./billing";
+import { insertOrder } from "./billing-integrity";
+import { canReadPaidContent } from "./content-access";
+import { educationRead } from "./student-education";
 
 export const libraryPublic = new Hono<AppEnv>();
 export const libraryTeacher = new Hono<AppEnv>();
@@ -88,7 +91,7 @@ libraryPublic.get("/", async (c) => {
   const scored: any[] = [];
   for (const b of books) {
     if (subject && b.subject !== subject) continue;
-    const chapters = chByBook.get(b.id) || [];
+    const chapters = (chByBook.get(b.id) || []).map(ch => Number(b.price_uzs || 0) > 0 ? {...ch,content:""} : ch);
     const titleL = String(b.title || "").toLowerCase();
     const subjL = String(b.subject || "").toLowerCase();
     const sumL = String(b.summary || "").toLowerCase();
@@ -199,14 +202,22 @@ libraryPublic.get("/", async (c) => {
 libraryPublic.get("/cover/:id", async (c) => {
   const b: any = await first(
     c.env.DB,
-    "SELECT cover_key FROM library_books WHERE id=?",
+    "SELECT b.cover_key,b.tenant_id,b.published,b.moderation_status,t.status tenant_status FROM library_books b JOIN tenants t ON t.id=b.tenant_id WHERE b.id=?",
     c.req.param("id"),
   );
   if (!b?.cover_key) fail("Muqova topilmadi", 404);
+  const publiclyVisible = b.published === 1 && b.moderation_status === "approved" && b.tenant_status === "active";
+  if (!publiclyVisible) {
+    const p = await authenticate(c);
+    if (p.scope !== "owner" && p.tenantId !== b.tenant_id) fail("Muqova topilmadi", 404);
+  }
+
   const obj = await c.env.FILES.get(String(b.cover_key));
   if (!obj) fail("Muqova fayli topilmadi", 404);
-  c.header("Content-Type", obj.httpMetadata?.contentType || "image/webp");
-  c.header("Cache-Control", "public, max-age=604800");
+  const mime = obj.httpMetadata?.contentType || "";
+  if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(mime)) fail("Muqova formati noto‘g‘ri", 404);
+  c.header("Content-Type", mime);
+  c.header("Cache-Control", "private, no-store");
   return c.body(obj.body as ReadableStream, 200);
 });
 
@@ -235,6 +246,7 @@ libraryPublic.post("/:id/buy", async (c) => {
   const ts = now();
   let finalPrice = price;
   let promoApplied = "";
+  let promo: Record<string, any> | undefined;
   const rawPromo = String(d.promo_code || "").trim().toUpperCase();
   if (rawPromo) {
     const pr: any = await first(
@@ -255,17 +267,17 @@ libraryPublic.post("/:id/buy", async (c) => {
       finalPrice = Math.max(0, price - Number(pr.discount_uzs));
     }
     promoApplied = String(pr.code);
-    await stmt(c.env.DB, "UPDATE content_promo_codes SET used_count=used_count+1 WHERE id=?", pr.id).run();
+    promo = pr;
   }
 
   if (finalPrice <= 0) {
     const oid = id();
     const unlockToken = id() + id();
-    await stmt(
-      c.env.DB,
+    await insertOrder(
+      c.env.DB, "library_book_orders", oid,
       `INSERT INTO library_book_orders(id, book_id, user_id, buyer_name, buyer_phone, amount, unique_amount, status, unlock_token, tx_note, created_at, expires_at, paid_at)
        VALUES(?,?,?,?,?,0,0,'paid',?,?,?, ?, ?)`,
-      oid,
+      [oid,
       book.id,
       principal.userId,
       d.buyer_name,
@@ -274,8 +286,8 @@ libraryPublic.post("/:id/buy", async (c) => {
       "Promokod: " + promoApplied,
       ts,
       ts,
-      ts,
-    ).run();
+      ts], 0, ts, promo,
+    );
     return c.json({
       order_id: oid,
       book_id: book.id,
@@ -289,28 +301,29 @@ libraryPublic.post("/:id/buy", async (c) => {
     }, 201);
   }
 
+  const stg = await settings(c.env);
+  if (!String(stg.billing_card_number || "").trim()) fail("To‘lov kartasi hali sozlanmagan",400);
   const uniqueAmount = await pickUniqueAmount(c.env.DB, finalPrice, ts);
 
   const oid = id();
   const unlockToken = id() + id();
   const expiresAt = ts + 30 * 60;
-  await stmt(
-    c.env.DB,
+  await insertOrder(
+    c.env.DB, "library_book_orders", oid,
     `INSERT INTO library_book_orders(id, book_id, user_id, buyer_name, buyer_phone, amount, unique_amount, status, unlock_token, tx_note, created_at, expires_at)
      VALUES(?,?,?,?,?,?,?,'pending',?,'',?,?)`,
-    oid,
+    [oid,
     book.id,
     principal.userId,
     d.buyer_name,
     d.buyer_phone,
-    price,
+    finalPrice,
     uniqueAmount,
     unlockToken,
     ts,
-    expiresAt,
-  ).run();
+    expiresAt], uniqueAmount, ts, promo,
+  );
 
-  const stg: any = await settings(c.env);
   const card = {
     card_number: String(stg.billing_card_number || ""),
     card_holder: String(stg.billing_card_holder || ""),
@@ -335,10 +348,12 @@ libraryPublic.post("/:id/buy", async (c) => {
 
 // Buyurtma holatini tekshirish (avto-ochilish uchun)
 libraryPublic.get("/order/:orderId/status", async (c) => {
+  const p = await authenticate(c);
+  await rate(c, "book-order-status", 60, 60, p.userId);
   const o: any = await first(
     c.env.DB,
-    "SELECT id, book_id, status, unlock_token, paid_at FROM library_book_orders WHERE id=?",
-    c.req.param("orderId"),
+    "SELECT id, book_id, status, unlock_token, paid_at FROM library_book_orders WHERE id=? AND user_id=?",
+    c.req.param("orderId"), p.userId,
   );
   if (!o) fail("Buyurtma topilmadi", 404);
   return c.json({
@@ -380,12 +395,9 @@ libraryPublic.get("/:id", async (c) => {
     book.id,
   );
 
-  let principal: any = null;
-  try {
-    principal = await authenticate(c);
-  } catch {}
+  const access = await educationRead(c, "book", book);
   const priceUzs = Number(book.price_uzs || 0);
-  if (!principal) {
+  if (!access.authenticated) {
     return c.json({
       book: {
         ...book,
@@ -408,43 +420,8 @@ libraryPublic.get("/:id", async (c) => {
     });
   }
 
-  let unlocked = priceUzs <= 0;
-  let unlockedVia = priceUzs <= 0 ? "free" : "";
-  if (!unlocked) {
-    if (principal.scope === "owner") {
-      unlocked = true;
-      unlockedVia = "subscription";
-    } else {
-      const lp = await getEffectiveLearnerPlan(c.env.DB, principal.userId);
-      if (lp.id !== "free") {
-        unlocked = true;
-        unlockedVia = "subscription";
-      } else if (principal.tenantId) {
-        const plan = await getEffectivePlan(c.env.DB, principal.tenantId);
-        if (plan.id !== "free") {
-          unlocked = true;
-          unlockedVia = "subscription";
-        }
-      }
-    }
-  }
-  if (!unlocked) {
-    const tok = String(c.req.query("token") || "").trim();
-    const paidOrd = await first(
-      c.env.DB,
-      `SELECT id FROM library_book_orders
-       WHERE book_id=? AND status='paid' AND (user_id=? OR (? != '' AND unlock_token=?))
-       LIMIT 1`,
-      book.id,
-      principal.userId,
-      tok,
-      tok,
-    );
-    if (paidOrd) {
-      unlocked = true;
-      unlockedVia = "purchase";
-    }
-  }
+  const unlocked = access.unlocked;
+  const unlockedVia = access.via;
   const safeChapters = chapters.map((ch: any, idx: number) => {
     if (unlocked || idx === 0) return { ...ch, locked: false };
     return {
@@ -550,14 +527,7 @@ libraryTeacher.put("/:id", async (c) => {
   if (!exists) fail("Kitob topilmadi", 404);
   const d = await body(c, bookSchema);
   const p = c.get("principal");
-  const cur = await first(c.env.DB, "SELECT moderation_status FROM library_books WHERE tenant_id=? AND id=?", tid, bid);
-  const nextMod = p.scope === "owner"
-    ? "approved"
-    : !d.published
-      ? "draft"
-      : cur?.moderation_status === "approved"
-        ? "approved"
-        : "pending";
+  const nextMod = p.scope === "owner" ? "approved" : d.published ? "pending" : "draft";
   await stmt(
     c.env.DB,
     "UPDATE library_books SET title=?,subject=?,summary=?,tags=?,author_name=?,linked_card_slug=?,published=?,moderation_status=?,updated_at=? WHERE tenant_id=? AND id=?",
@@ -581,7 +551,7 @@ libraryTeacher.delete("/:id", async (c) => {
   const bid = c.req.param("id");
   const cur = await first(c.env.DB, "SELECT pdf_key FROM library_books WHERE tenant_id=? AND id=?", tid, bid);
   if (cur?.pdf_key && String(cur.pdf_key).startsWith(`libpdf/${tid}/`)) {
-    try { await c.env.FILES.delete(cur.pdf_key); } catch {}
+    try { await c.env.FILES.delete(cur.pdf_key); } catch { console.warn("QA09_LIBRARY_PDF_DELETE"); }
   }
   await c.env.DB.batch([
     stmt(c.env.DB, "DELETE FROM library_chapters WHERE tenant_id=? AND book_id=?", tid, bid),
@@ -623,7 +593,7 @@ libraryTeacher.post("/:id/chapters", async (c) => {
       t,
       t,
     ),
-    stmt(c.env.DB, "UPDATE library_books SET updated_at=? WHERE id=?", t, bid),
+    stmt(c.env.DB, "UPDATE library_books SET moderation_status=CASE WHEN published=1 THEN 'pending' ELSE 'draft' END,updated_at=? WHERE tenant_id=? AND id=?", t, tid, bid),
   ]);
   return c.json({ id: cid }, 201);
 });
@@ -647,7 +617,7 @@ libraryTeacher.put("/:id/chapters/:cid", async (c) => {
       bid,
       cid,
     ),
-    stmt(c.env.DB, "UPDATE library_books SET updated_at=? WHERE tenant_id=? AND id=?", t, tid, bid),
+    stmt(c.env.DB, "UPDATE library_books SET moderation_status=CASE WHEN published=1 THEN 'pending' ELSE 'draft' END,updated_at=? WHERE tenant_id=? AND id=?", t, tid, bid),
   ]);
   return c.json({ ok: true });
 });
@@ -658,7 +628,7 @@ libraryTeacher.delete("/:id/chapters/:cid", async (c) => {
   const cid = c.req.param("cid");
   await c.env.DB.batch([
     stmt(c.env.DB, "DELETE FROM library_chapters WHERE tenant_id=? AND book_id=? AND id=?", tid, bid, cid),
-    stmt(c.env.DB, "UPDATE library_books SET updated_at=? WHERE tenant_id=? AND id=?", now(), tid, bid),
+    stmt(c.env.DB, "UPDATE library_books SET moderation_status=CASE WHEN published=1 THEN 'pending' ELSE 'draft' END,updated_at=? WHERE tenant_id=? AND id=?", now(), tid, bid),
   ]);
   return c.json({ ok: true });
 });
@@ -669,10 +639,12 @@ libraryTeacher.post("/copy/:bookId", async (c) => {
   const srcId = c.req.param("bookId");
   const book = await first(
     c.env.DB,
-    "SELECT * FROM library_books WHERE id=? AND published=1 AND moderation_status='approved'",
+    "SELECT b.* FROM library_books b JOIN tenants t ON t.id=b.tenant_id WHERE b.id=? AND b.published=1 AND b.moderation_status='approved' AND t.status='active'",
     srcId,
   );
   if (!book) fail("Kitob topilmadi", 404);
+  if (!(await canReadPaidContent(c.env, c.get("principal"), "book", book)))
+    fail("Pullik kitob uchun xarid yoki obuna kerak", 403);
 
   const chapters = await rows(
     c.env.DB,
@@ -801,9 +773,11 @@ libraryTeacher.post("/import-pdf", async (c) => {
   const maxBytes = 15 * 1024 * 1024; // 15 MB
   if (f.size <= 0) fail("Bo‘sh PDF fayl yuklab bo‘lmaydi", 400);
   if (f.size > maxBytes) fail("PDF fayl hajmi 15 MB dan oshmasligi kerak", 413);
-  if (!/\.pdf$/i.test(f.name || "") && f.type !== "application/pdf") {
+  if (!/\.pdf$/i.test(f.name || "") || !["", "application/pdf", "application/octet-stream"].includes(f.type)) {
     fail("Faqat .pdf formatdagi fayllarni yuklash mumkin", 400);
   }
+
+  if (await f.slice(0, 5).text() !== "%PDF-") fail("PDF fayl sarlavhasi noto‘g‘ri", 400);
 
   const title = String(form?.get("title") || f.name.replace(/\.pdf$/i, "")).trim().slice(0, 160);
   const subject = String(form?.get("subject") || "Umumiy").trim().slice(0, 80);
@@ -857,6 +831,7 @@ libraryTeacher.post("/:id/cover", async (c) => {
   const file = fd.get("file");
   if (!(file instanceof File)) fail("Rasm fayli tanlanmadi", 400);
   if (file.size > 350 * 1024) fail("Muqova hajmi 350 KB dan oshmasligi kerak", 400);
+  if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) fail("Rasm formati noto‘g‘ri", 400);
   const key = `library/covers/${bid}.webp`;
   await c.env.FILES.put(key, await file.arrayBuffer(), {
     httpMetadata: { contentType: file.type || "image/webp" },

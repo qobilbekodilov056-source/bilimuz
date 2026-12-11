@@ -3,13 +3,18 @@ import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
 import type { AppEnv, Bindings } from "./types";
 import { auth } from "./auth";
+import { textbooksStudent } from "./textbooks";
+import { serveMedia } from "./media";
 import { teacher } from "./teacher";
 import { owner } from "./owner";
 import { exam, finalizeExpired } from "./exam";
 import { libraryPublic } from "./library";
 import { gamesPublic } from "./games";
+import { externalGamePath, gameSdk, tugArena, tugExternalPost } from "./game-sdk";
 import { chatRoutes } from "./chat";
+import { chatReady } from "./chat-firebase";
 import { billingWebhook } from "./billing";
+import { getTeacherPlans } from "./plan-engine";
 import { tgbotPublic } from "./tgbot";
 import { assignmentsPublic } from "./assignments";
 import {
@@ -22,7 +27,7 @@ import {
   rows,
   settings,
 } from "./core";
-import { createBackup, retention } from "./backup";
+import { runDailyMaintenance } from "./backup";
 const app = new Hono<AppEnv>();
 app.use("*", async (c, next) => {
   const reqUrl = new URL(c.req.url);
@@ -46,7 +51,7 @@ app.use("*", async (c, next) => {
   c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   c.header(
     "Content-Security-Policy",
-    "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://challenges.cloudflare.com https://cloudflareinsights.com https://*.firebaseio.com https://*.firebasedatabase.app; frame-src 'self' https: https://challenges.cloudflare.com; object-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
+    "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://challenges.cloudflare.com https://cloudflareinsights.com; frame-src 'self' blob: https: https://challenges.cloudflare.com; object-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
   );
   if (c.env.ENVIRONMENT !== "development")
     c.header(
@@ -58,13 +63,21 @@ app.use("*", async (c, next) => {
     if (
       c.req.path !== "/api/v2/billing/auto-webhook" &&
       c.req.path !== "/api/v2/tgbot/webhook" &&
-      (!([c.env.APP_ORIGIN, `http://${appUrl.host}`].includes(c.req.header("origin") || "")) ||
+      !externalGamePath(c.req.path) &&
+      !(c.req.method === "POST" && tugExternalPost(c.req.path)) &&
+      (c.req.header("origin") !== c.env.APP_ORIGIN ||
         c.req.header("x-requested-with") !== "XMLHttpRequest")
     )
       fail("So‘rov manbasi tasdiqlanmadi", 403);
     const length = Number(c.req.header("content-length"));
-    const max = c.req.path.endsWith("/imports/preview")
-      ? 10 * 1024 * 1024 + 65536
+    const path = c.req.path;
+    const mb = 1024 * 1024;
+    const max = tugExternalPost(path) ? 8192 : path === "/api/v2/teacher/imports/preview" || path === "/api/v2/owner/store-items/import"
+      ? 10 * mb + 65536
+      : (path === "/api/v2/teacher/library/import-pdf" || path === "/api/v2/teacher/textbooks" || path === "/api/v2/teacher/textbooks/") ? 15 * mb + 65536
+      : path === "/api/v2/teacher/uploads/image" ? 3 * mb + 65536
+      : /^\/api\/v2\/public\/assignments\/student\/[^/]+\/upload$/.test(path) ? 5 * mb + 65536
+      : path === "/api/v2/owner/shop-items" ? 2 * mb + 65536
       : 512 * 1024;
     if (length > max) fail("So‘rov hajmi katta", 413);
     // Bound actual bytes as well as Content-Length; streaming/chunked uploads cannot evade this cap.
@@ -125,15 +138,15 @@ app.get("/api/v2/config", async (c) => {
     telegram_enabled: !!(
       c.env.TELEGRAM_CLIENT_ID && c.env.TELEGRAM_CLIENT_SECRET
     ),
-    email_enabled: !!(c.env.RESEND_API_KEY && c.env.EMAIL_FROM),
+    email_enabled: !!((c.env.RESEND_API_KEY || c.env.BREVO_API_KEY) && c.env.EMAIL_FROM),
     turnstile_site_key: c.env.TURNSTILE_SITE_KEY || "",
     support_email: s.support_email,
     support_telegram: s.support_telegram,
     maintenance: s.maintenance,
     store_enabled: s.store_enabled !== false,
     games_enabled: s.games_enabled !== false,
-    chat_enabled: s.chat_enabled !== false,
-    firebase_configured: !!s.firebase_db_url,
+    chat_enabled: chatReady(c.env, s),
+    firebase_configured: chatReady(c.env, s),
     tg_bot_username: String(s.tg_bot_username || "").replace(/^@/, ""),
     library_enabled: s.library_enabled !== false,
     assignments_enabled: s.assignments_enabled !== false,
@@ -166,10 +179,13 @@ app.get("/api/v2/templates/:file", async (c) => {
 });
 app.route("/api/v2/auth", auth);
 app.route("/api/v2/teacher", teacher);
+app.route("/api/v2/public/textbooks", textbooksStudent);
 app.route("/api/v2/owner", owner);
 app.route("/api/v2/public", exam);
 app.route("/api/v2/library", libraryPublic);
+app.route("/api/v2/games", tugArena);
 app.route("/api/v2/games", gamesPublic);
+app.route("/api/v2/game-sdk", gameSdk);
 app.route("/api/v2/chat", chatRoutes);
 app.route("/api/v2/billing", billingWebhook);
 app.route("/api/v2/tgbot", tgbotPublic);
@@ -183,19 +199,8 @@ app.get("/api/v2/app/bilimuz.apk", async (c) => {
   headers.set("Cache-Control", "public, max-age=3600");
   return new Response(obj.body, { headers });
 });
-app.get("/api/v2/media/*", async (c) => {
-  const key = decodeURIComponent(c.req.path.replace(/^\/api\/v2\/media\//, ""));
-  if ((!key.startsWith("qimg/") && !key.startsWith("hw/") && !key.startsWith("libpdf/") && !key.startsWith("cosmetics/") && !key.startsWith("receipts/")) || key.includes("..")) {
-    fail("Rasm topilmadi", 404);
-  }
-  const obj = await c.env.FILES.get(key);
-  if (!obj) fail("Rasm topilmadi", 404);
-  const headers = new Headers();
-  headers.set("Content-Type", obj.httpMetadata?.contentType || "image/png");
-  headers.set("Cache-Control", "public, max-age=31536000, immutable");
-  headers.set("X-Content-Type-Options", "nosniff");
-  return new Response(obj.body, { headers });
-});
+app.get("/api/v2/media/*", serveMedia);
+app.get("/api/v2/public/teacher-plans", async (c) => c.json({ plans: await getTeacherPlans(c.env.DB) }));
 app.get("/api/v2/store", async (c) => {
   const s = await settings(c.env);
   if (!s.store_enabled) fail("Savollar do‘koni vaqtincha yopiq", 503);
@@ -331,7 +336,7 @@ app.get("/sitemap.xml", async (c) => {
       const lm = r.updated_at ? new Date(Number(r.updated_at) * 1000).toISOString().slice(0, 10) : today;
       urls.push({ loc: origin + "/practice/" + encodeURIComponent(String(r.slug)), lastmod: lm, priority: "0.8" });
     }
-  } catch {}
+  } catch { console.warn("QA09_SITEMAP_CARDS_READ"); }
   try {
     const books = await rows(
       c.env.DB,
@@ -341,7 +346,7 @@ app.get("/sitemap.xml", async (c) => {
       const lm = b.updated_at ? new Date(Number(b.updated_at) * 1000).toISOString().slice(0, 10) : today;
       urls.push({ loc: origin + "/library/" + encodeURIComponent(String(b.id)), lastmod: lm, priority: "0.8" });
     }
-  } catch {}
+  } catch { console.warn("QA09_SITEMAP_BOOKS_READ"); }
   try {
     const games = await rows(
       c.env.DB,
@@ -351,7 +356,7 @@ app.get("/sitemap.xml", async (c) => {
       const lm = g.created_at ? new Date(Number(g.created_at) * 1000).toISOString().slice(0, 10) : today;
       urls.push({ loc: origin + "/games/" + encodeURIComponent(String(g.id)), lastmod: lm, priority: "0.7" });
     }
-  } catch {}
+  } catch { console.warn("QA09_SITEMAP_GAMES_READ"); }
 
   const xml =
     '<?xml version="1.0" encoding="UTF-8"?>\n' +
@@ -416,7 +421,7 @@ app.get("*", async (c) => {
         seoTitle = "Savollar do‘koni — Tayyor fan va mavzu packlari | Bilim UZ";
         seoDesc = "O‘qituvchilar uchun mavzu va fan bo‘yicha tayyor savollar packlari va test kartalari.";
       }
-    } catch {}
+    } catch { console.warn("QA09_SEO_METADATA_READ"); }
 
     if (seoTitle || pathname !== "/") {
       let html = await res.text();
@@ -462,6 +467,36 @@ app.onError((e, c) => {
       422,
     );
   const message = String(e.message);
+  if (/student_quota_exceeded/.test(message))
+    return c.json(
+      {
+        error: "Tarif bo‘yicha o‘quvchilar limiti tugagan",
+        code: "STUDENT_QUOTA_EXCEEDED",
+        request_id: c.get("requestId"),
+      },
+      429,
+    );
+
+  if (/group_quota_exceeded/.test(message))
+    return c.json(
+      {
+        error: "Tarif bo‘yicha guruhlar limiti tugagan",
+        code: "GROUP_QUOTA_EXCEEDED",
+        request_id: c.get("requestId"),
+      },
+      429,
+    );
+
+  if (/question_quota_exceeded/.test(message))
+    return c.json(
+      {
+        error: "Tarif bo‘yicha savollar limiti tugagan",
+        code: "QUESTION_QUOTA_EXCEEDED",
+        request_id: c.get("requestId"),
+      },
+      429,
+    );
+
   if (
     /UNIQUE constraint|attempt_limit|immutable_|FOREIGN KEY|card_inactive|tenant_blocked|quota_exceeded|answer_revision_collision/.test(
       message,
@@ -507,11 +542,11 @@ export default {
       (async () => {
         await finalizeExpired(env);
         if (event.cron === "17 2 * * *") {
-          await retention(env);
-          await createBackup(env);
+          await runDailyMaintenance(env);
         }
       })(),
     );
   },
 };
 export { app };
+export { GameRoom } from "./tug-arena/room.mjs";

@@ -6,6 +6,10 @@ export interface Bindings extends Omit<
   ENVIRONMENT: string;
   APP_ORIGIN: string;
   REGISTRATION_OPEN: string;
+  CHAT_GATEWAY_ENABLED?: string;
+  CHAT_SESSION_SECRET?: string;
+  FIREBASE_DATABASE_URL?: string;
+  FIREBASE_SERVICE_ACCOUNT_JSON?: string;
   TELEGRAM_CLIENT_ID?: string;
   TELEGRAM_CLIENT_SECRET?: string;
   TURNSTILE_SITE_KEY?: string;
@@ -19,6 +23,7 @@ export interface Bindings extends Omit<
   BILLING_WEBHOOK_SECRET?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_BOT_WEBHOOK_SECRET?: string;
+  GAME_ROOMS?: DurableObjectNamespace;
 }
 export type Principal = {
   userId: string;

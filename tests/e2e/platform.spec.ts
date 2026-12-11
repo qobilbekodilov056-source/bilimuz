@@ -1,7 +1,21 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { readFile } from "node:fs/promises";
-const fixture = async () => JSON.parse(await readFile("tmp/e2e.json", "utf8"));
+// The health endpoint may respond before the database fixtures are ready.
+const fixture = async () => {
+  let value: any;
+  await expect.poll(async () => {
+    try {
+      value = JSON.parse(await readFile("tmp/e2e.json", "utf8"));
+      return value.origin === "http://127.0.0.1:8789" && value.ready === true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
+  }, { timeout: 20000, message: "Isolated E2E fixture readiness" }).toBe(true);
+  return value;
+};
+test.beforeAll(async () => { await fixture(); });
 async function login(page: any, which = "a") {
   const f = await fixture(),
     u = f[which];
@@ -16,6 +30,9 @@ async function login(page: any, which = "a") {
     };
   });
   await page.context().addCookies(cookies);
+  const me = await page.request.get(f.origin + "/api/v2/auth/me");
+  expect(me.status(), "Seeded fixture session: " + which).toBe(200);
+  expect((await me.json()).user.scope).toBe(which === "owner" ? "owner" : "teacher");
   return f;
 }
 test("landing, registration and public store render without page errors", async ({
@@ -29,7 +46,11 @@ test("landing, registration and public store render without page errors", async 
       name: "Bilimni baholang. Imkoniyatni oching.",
     }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Workspace yaratish" }).click();
+  await page.locator(".lp-hero-actions").getByRole("link", { name: "Bepul boshlash" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByRole("link", { name: "Yangi hisob yaratish" }).click();
+  await expect(page.getByRole("heading", { name: "Siz kim sifatida ro‘yxatdan o‘tasiz?" })).toBeVisible();
+  await page.getByRole("button", { name: /O‘qituvchi sifatida davom etish/ }).click();
   await expect(
     page.getByRole("heading", { name: "Yangi imkoniyatlar shu yerdan." }),
   ).toBeVisible();
@@ -37,20 +58,58 @@ test("landing, registration and public store render without page errors", async 
   await expect(page.getByLabel("Ism va familiya")).toBeVisible();
   await page.goto("/store");
   await expect(
-    page.getByRole("heading", { name: "Savollar do‘koni" }),
+    page.getByRole("heading", { name: "Umumiy savollar bazasi", exact: true }),
   ).toBeVisible();
   expect(errors).toEqual([]);
 });
 test("teacher dashboard, question editor, groups and student form work against real API", async ({
   page,
 }) => {
-  await login(page);
+  const f = await fixture();
+
+  // Only use the isolated local test server.
+  expect(f.origin).toBe("http://127.0.0.1:8789");
+
+  const response = await page.request.post(
+    f.origin + "/api/v2/auth/login",
+    {
+      headers: {
+        Origin: f.origin,
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      data: {
+        email: f.a.email,
+        password: "Correct horse battery staple",
+        turnstile_token: "test:login",
+      },
+      maxRedirects: 0,
+    },
+  );
+
+  expect(response.status(), "Teacher login API").toBe(200);
+
+  const me = await page.request.get(
+    f.origin + "/api/v2/auth/me"
+  );
+
+  expect(me.status(), "Teacher session validation").toBe(200);
+  expect((await me.json()).user.scope).toBe("teacher");
+
+  console.log("QA03: TEACHER SESSION VERIFIED");
+
+  page.on("response", (r) => {
+    if (new URL(r.url()).pathname === "/api/v2/auth/me") {
+      console.log("QA03: BROWSER AUTH STATUS", r.status());
+    }
+  });
+
   await page.goto("/studio");
+
   await expect(
     page.getByRole("heading", { name: "Bilim sari navbatdagi qadam." }),
   ).toBeVisible();
   await expect(
-    page.getByRole("link", { name: /SysOne Support/ }),
+    page.getByRole("link", { name: /Bilim UZ Support/ }),
   ).toBeVisible();
   await page
     .getByRole("link", { name: "Savollar bazasi", exact: true })
@@ -60,7 +119,7 @@ test("teacher dashboard, question editor, groups and student form work against r
   await dialog
     .getByLabel("Savol matni", { exact: true })
     .fill("Brauzer orqali qo‘shilgan savol qanday?");
-  await dialog.getByLabel("Fan / kategoriya").fill("Brauzer Fan");
+  await dialog.getByLabel("Fan / kategoriya (Pack)", { exact: true }).fill("Brauzer Fan");
   for (const [letter, text] of [
     ["A", "To‘g‘ri"],
     ["B", "Xato"],
@@ -68,8 +127,13 @@ test("teacher dashboard, question editor, groups and student form work against r
     ["D", "Variant to‘rt"],
   ])
     await dialog.getByLabel(letter + " varianti", { exact: true }).fill(text);
+  const questionSaved = page.waitForResponse((r) =>
+    new URL(r.url()).pathname === "/api/v2/teacher/questions" && r.request().method() === "POST",
+  );
   await dialog.getByRole("button", { name: "Savolni saqlash" }).click();
+  expect((await questionSaved).status(), "Question creation API").toBe(201);
   await expect(dialog).not.toBeVisible();
+  await page.getByLabel("Savol qidirish", { exact: true }).fill("Brauzer orqali qo‘shilgan savol qanday?");
   await expect(
     page.getByRole("heading", {
       name: "Brauzer orqali qo‘shilgan savol qanday?",
@@ -92,24 +156,39 @@ test("teacher dashboard, question editor, groups and student form work against r
     .getByRole("dialog")
     .getByLabel("Ism va familiya")
     .fill("Brauzer Student");
-  await page.getByRole("dialog").getByLabel("O‘quvchi kodi").fill("WEB-001");
+  // The server generates the authoritative code when creating a student.
+  await expect(page.getByRole("dialog").getByLabel("O‘quvchi kodi", { exact: false })).toBeVisible();
   await page
     .getByRole("dialog")
     .getByLabel("Guruh", { exact: true })
     .selectOption({ label: "Brauzer guruhi" });
+  const studentSaved = page.waitForResponse((r) =>
+    new URL(r.url()).pathname === "/api/v2/teacher/students" && r.request().method() === "POST",
+  );
   await page
     .getByRole("dialog")
     .getByRole("button", { name: "Saqlash", exact: true })
     .click();
-  await expect(
-    page.getByText("Brauzer Student", { exact: true }),
-  ).toBeVisible();
+  const createdStudent = await studentSaved;
+  expect(createdStudent.status(), "Student creation API").toBe(201);
+  const { student_code } = await createdStudent.json();
+  expect(student_code).toMatch(/^[A-F0-9]{32}$/);
+  const row = page.getByRole("row").filter({ hasText: "Brauzer Student" });
+  await expect(row).toBeVisible();
+  await expect(row.getByRole("cell", { name: student_code, exact: true })).toBeVisible();
+  await expect(row.getByRole("cell", { name: "Brauzer guruhi", exact: true })).toBeVisible();
 });
 test("Uzbek import file uploads, previews and commits in three steps", async ({
   page,
 }) => {
+  // A free fixture must remain gated; a separate Pro fixture may import.
+  await login(page, "b");
+  await page.goto("/studio/imports");
+  await expect(page.getByRole("heading", { name: "Import markazi (Excel / CSV) qulflangan" })).toBeVisible();
+  await page.context().clearCookies();
   await login(page);
   await page.goto("/studio/imports");
+  await expect(page.getByRole("heading", { name: "Import markazi", exact: true })).toBeVisible();
   await page
     .locator("input[type=file]")
     .setInputFiles({
@@ -186,11 +265,22 @@ test("owner moderation uses a separate protected console and blocks teacher sess
   await expect(
     page.getByRole("heading", { name: "Owner OS", exact: true }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Store moderatsiyasi" }).click();
+  await page.getByRole("link", { name: "To‘lovlar", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Tariflar katalogi" })).toBeVisible();
+  const proPlan = page.locator("form").filter({ has: page.getByRole("heading", { name: "Ustoz Pro", exact: true }) });
+  await expect(proPlan.getByLabel("Oylik narx (so‘m)")).toHaveValue("49000");
+  await expect(proPlan.getByLabel("Guruhlar", { exact: true })).toHaveValue("20");
+  await expect(proPlan.getByRole("button", { name: "Tarifni saqlash" })).toBeEnabled();
+  await page.getByRole("link", { name: "Moderatsiya navbati", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Store moderatsiyasi" }),
   ).toBeVisible();
-  await expect(page.getByText("Navbat bo‘sh")).toBeVisible();
+  await expect(
+    page.getByRole("heading", {
+      name: "Python savoli raqam 20000 qanday?",
+      exact: true,
+    }),
+  ).toBeVisible();
 });
 test("mobile dock, keyboard navigation, responsive overflow and WCAG checks", async ({
   page,
@@ -240,4 +330,31 @@ test("desktop dashboard and public landing pass accessibility checks", async ({
       .analyze();
     expect(scan.violations, path).toEqual([]);
   }
+});
+
+// RC07: the hidden mobile drawer cannot receive keyboard focus.
+test("RC07 mobile drawer focus, Escape and dialog accessible name", async ({ page }) => {
+  await login(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/studio/questions");
+  const trigger = page.getByRole("button", { name: "Menyuni ochish" });
+  await expect(trigger).toBeVisible();
+  const dock = page.locator("#studio-navigation");
+  await expect(dock).toHaveAttribute("inert", "");
+  await trigger.click();
+  await expect(page.getByRole("dialog", { name: "Asosiy navigatsiya" })).toBeVisible();
+  await expect(dock.getByRole("button", { name: "Menyuni yopish" })).toBeFocused();
+  await expect(page.locator(".studio")).toHaveAttribute("inert", "");
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(dock).toHaveAttribute("inert", "");
+  await page.getByRole("button", { name: "Savol qo‘shish" }).click();
+  const modal = page.locator("dialog.modal");
+  await expect(modal).toBeVisible();
+  await expect(modal).toHaveAttribute("aria-labelledby", /.+/);
+  await page.keyboard.press("Escape");
+  await expect(modal).not.toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(dock).toBeVisible();
+  await expect(dock).not.toHaveAttribute("inert", "");
 });

@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { api, uuidToken, ApiError } from "./api";
 import { openCertificatePrint } from "./cert-pdf";
-import { Busy, ErrorBox, Field, Modal, Pill, useData, SmartBackLink } from "./ui";
+import { Busy, ErrorBox, Field, Modal, Pill, useData } from "./ui";
 type Answer = {
   position: number;
   selected: string[];
@@ -938,13 +938,6 @@ type CertInfo = {
   certCode: string;
 };
 
-function escHtml(v: string) {
-  return String(v || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 
 
@@ -1629,7 +1622,7 @@ export function PracticeExam() {
           setTestOrder({ ...testOrder, paid: true });
           pack.reload();
         }
-      } catch {}
+      } catch { /* Transient polling failure; retry on the next interval. */ }
     }, 5000);
     return () => clearInterval(t);
   }, [testOrder, slug]);
@@ -2025,6 +2018,7 @@ export function PracticeExam() {
           <section>
             <span className="eyebrow">RO‘YXATDAN O‘TMASDAN MASHQ</span>
             <h1>{card.title}</h1>
+            {card.education_attribution && <p className="muted">{card.education_attribution} · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">Litsenziya</a></p>}
             <p>{card.description}</p>
             {card.reward && (
               <div className="reward-banner">

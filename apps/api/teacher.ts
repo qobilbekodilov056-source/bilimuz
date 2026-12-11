@@ -27,7 +27,8 @@ import {
   token,
 } from "./core";
 import { authenticate, csrf } from "./auth";
-import { billingTeacher, getEffectivePlan } from "./billing";
+import { billingTeacher } from "./billing";
+import { hasTeacherFeature } from "./plan-engine";
 import { notifyParentAttendance, notifyParentNewTestCard, sendCardTelegramBlast } from "./tgbot";
 import { insertQuestion, questionRecord, questionView } from "./questions";
 import { toCsv } from "./spreadsheet";
@@ -35,6 +36,9 @@ import { libraryTeacher } from "./library";
 import { assignmentsTeacher } from "./assignments";
 import { finalizeExpired, analytics, csvExport, xlsxExport } from "./exam";
 import { imports, purgeTenantImportFiles } from "./imports";
+import { educationStudio } from "./education-studio";
+import { rosterExport } from "./roster-export";
+import { textbooksTeacher } from "./textbooks";
 export const teacher = new Hono<AppEnv>();
 teacher.use("*", async (c, next) => {
   const p = await authenticate(c);
@@ -49,6 +53,9 @@ teacher.use("*", async (c, next) => {
   await rate(c, "teacher", 240, 60, p.userId);
   await next();
 });
+teacher.route("/education", educationStudio);
+teacher.route("/roster-export", rosterExport);
+teacher.route("/textbooks", textbooksTeacher);
 teacher.route("/library", libraryTeacher);
 teacher.route("/assignments", assignmentsTeacher);
 teacher.get("/referral", async (c) => {
@@ -62,7 +69,7 @@ teacher.get("/referral", async (c) => {
       "SELECT id, referred_email, status, reward_days, created_at, rewarded_at FROM teacher_referrals WHERE referrer_tenant_id=? ORDER BY created_at DESC LIMIT 30",
       tid,
     );
-  } catch {}
+  } catch { console.warn("QA09_TEACHER_REFERRAL_LIST"); }
   const rewardedCount = items.filter((x) => x.status === "rewarded").length;
   const pendingCount = items.filter((x) => x.status === "pending").length;
   const totalDays = items
@@ -213,6 +220,9 @@ teacher.post("/questions/bulk", async (c) => {
       action: z.enum(["archive", "category", "submit_store"]),
       category: z.string().trim().max(100).optional(),
       attribution: z.string().max(120).optional().default(""),
+      consent: z.boolean().optional(),
+      original: z.boolean().optional(),
+      license: z.literal("CC-BY-4.0").optional(),
     }),
   );
   const uniq = Array.from(new Set(d.ids));
@@ -222,7 +232,8 @@ teacher.post("/questions/bulk", async (c) => {
     tid,
     json(uniq),
   );
-  if (!found.length) fail("Tanlangan savollar topilmadi", 404);
+  if (found.length !== uniq.length)
+    fail("Tanlangan savollar topilmadi", 404);
   const t = now();
   if (d.action === "archive") {
     await stmt(
@@ -235,29 +246,107 @@ teacher.post("/questions/bulk", async (c) => {
     return c.json({ ok: true, count: found.length });
   }
   if (d.action === "category") {
-    if (!d.category || d.category.length < 2) fail("Yangi pack nomini kiriting", 422);
-    await c.env.DB.batch(
-      found.map((q) => {
-        const parsed = JSON.parse(q.content_json);
-        parsed.category = d.category;
-        return stmt(
+    const category = d.category;
+    if (!category || category.length < 2)
+      fail("Yangi pack nomini kiriting", 422);
+
+    const statements: D1PreparedStatement[] = [];
+    let updated = 0;
+
+    for (const q of found) {
+      if (q.category === category) continue;
+
+      const { content, fingerprint } = await questionRecord({
+        ...JSON.parse(q.content_json),
+        category,
+      });
+
+      const version = Number(q.content_version) + 1;
+
+      statements.push(
+        stmt(
           c.env.DB,
-          "UPDATE questions SET category=?,content_json=?,updated_at=? WHERE tenant_id=? AND id=?",
-          d.category,
-          json(parsed),
+          `INSERT INTO question_versions(
+            id,tenant_id,question_id,version,content_json,created_at
+          ) VALUES(
+            ?,?,
+            (SELECT id FROM questions
+             WHERE tenant_id=? AND id=?
+               AND content_version=? AND fingerprint=?
+               AND archived=0),
+            ?,?,?
+          )`,
+          id(),
+          tid,
+          tid,
+          q.id,
+          q.content_version,
+          q.fingerprint,
+          version,
+          json(content),
+          t,
+        ),
+        stmt(
+          c.env.DB,
+          `UPDATE questions
+           SET category=?,content_json=?,fingerprint=?,
+               content_version=?,updated_at=?
+           WHERE tenant_id=? AND id=?
+             AND content_version=? AND archived=0`,
+          content.category,
+          json(content),
+          fingerprint,
+          version,
           t,
           tid,
           q.id,
-        );
-      }),
-    );
-    return c.json({ ok: true, count: found.length });
+          q.content_version,
+        ),
+      );
+
+      updated++;
+    }
+
+    if (statements.length)
+      await c.env.DB.batch(statements);
+
+    return c.json({
+      ok: true,
+      count: updated,
+      skipped: found.length - updated,
+    });
   }
+
+
+  if (
+    d.consent !== true ||
+    d.original !== true ||
+    d.license !== "CC-BY-4.0"
+  ) {
+    fail("Mualliflik va nashr roziligi talab qilinadi", 422);
+  }
+
   let submitted = 0;
   for (const q of found) {
     const res = await stmt(
       c.env.DB,
-      "INSERT OR IGNORE INTO store_submissions(id,tenant_id,question_id,source_version,content_json,fingerprint,consent_at,license,attribution) VALUES(?,?,?,?,?,?,?,?,?)",
+      `INSERT INTO store_submissions(
+        id,tenant_id,question_id,source_version,
+        content_json,fingerprint,consent_at,license,
+        attribution,consent_source,consent_actor_id
+      ) VALUES(?,?,?,?,?,?,?,?,?,'teacher_explicit',?)
+      ON CONFLICT(tenant_id,question_id,source_version)
+      DO UPDATE SET
+        consent_at=excluded.consent_at,
+        license=excluded.license,
+        attribution=excluded.attribution,
+        consent_source=excluded.consent_source,
+        consent_actor_id=excluded.consent_actor_id,
+         moderation_status='pending'
+      WHERE (store_submissions.moderation_status='pending' OR (store_submissions.moderation_status='changes_requested' AND store_submissions.reason LIKE '[MEGA01: consent review required] %'))
+        AND store_submissions.consent_source='unverified'
+        AND store_submissions.content_json=excluded.content_json
+        AND store_submissions.fingerprint=excluded.fingerprint`,
       id(),
       tid,
       q.id,
@@ -267,6 +356,7 @@ teacher.post("/questions/bulk", async (c) => {
       t,
       "CC-BY-4.0",
       d.attribution || "",
+      c.get("principal").userId,
     ).run();
     if (res.meta?.changes) submitted++;
   }
@@ -278,13 +368,10 @@ teacher.get("/questions/:id", async (c) =>
   }),
 );
 teacher.post("/questions", async (c) => {
-  const tid = c.get("principal").tenantId!;
-  const plan = await getEffectivePlan(c.env.DB, tid);
-  const qCnt = await first(c.env.DB, "SELECT COUNT(*) n FROM questions WHERE tenant_id=?", tid);
-  if (Number(qCnt?.n || 0) >= plan.max_questions) {
-    fail(`Savollar limiti to‘ldi (${qCnt?.n}/${plan.max_questions} — ${plan.name}). Ko‘proq savol qo‘shish uchun «Tarifni yangilash» (/pricing) sahifasidan Ustoz Pro ga o‘ting.`, 403);
-  }
-  return c.json({ id: await insertQuestion(c, await body(c, questionSchema)) }, 201);
+  return c.json(
+    { id: await insertQuestion(c, await body(c, questionSchema)) },
+    201,
+  );
 });
 teacher.put("/questions/:id", async (c) => {
   const old = await scoped(c, "questions", c.req.param("id"));
@@ -355,16 +442,11 @@ teacher.post("/groups", async (c) => {
   const d = await body(c, groupSchema),
     gid = id(),
     tid = c.get("principal").tenantId!;
-  const plan = await getEffectivePlan(c.env.DB, tid);
-  const gCnt = await first(c.env.DB, "SELECT COUNT(*) n FROM groups WHERE tenant_id=?", tid);
-  if (Number(gCnt?.n || 0) >= plan.max_groups) {
-    fail(`Guruhlar limiti to‘ldi (${gCnt?.n}/${plan.max_groups} — ${plan.name}). Ko‘proq guruh ochish uchun «Tarifni yangilash» (/pricing) sahifasidan Ustoz Pro ga o‘ting.`, 403);
-  }
   await stmt(
     c.env.DB,
     "INSERT INTO groups VALUES(?,?,?,?,?,?)",
     gid,
-    c.get("principal").tenantId,
+    tid,
     d.name,
     d.name.normalize("NFKC").toLowerCase(),
     d.description,
@@ -412,17 +494,12 @@ teacher.get("/students/:id", async (c) =>
   c.json({ student: await scoped(c, "students", c.req.param("id")) }),
 );
 async function generateStudentCode(db: D1Database): Promise<string> {
-  const letters = "ABCDEFGHJKMNPQRSTUVWXYZ";
   for (let i = 0; i < 20; i++) {
-    const buf = new Uint32Array(2);
-    crypto.getRandomValues(buf);
-    const l = letters[buf[0] % letters.length];
-    const num = 10000 + (buf[1] % 90000);
-    const code = `${l}${num}`;
-    const exists = await first(db, "SELECT 1 ok FROM students WHERE UPPER(student_code)=?", code);
+    const code = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+    const exists = await first(db, "SELECT 1 ok FROM students WHERE UPPER(REPLACE(REPLACE(student_code,'-',''),' ',''))=?", code);
     if (!exists) return code;
   }
-  return "S" + String(Date.now()).slice(-5);
+  return fail("Xavfsiz kod yaratilmadi. Qayta urinib ko‘ring.", 503);
 }
 teacher.post("/students/upgrade-codes", async (c) => {
   const tid = c.get("principal").tenantId!;
@@ -433,7 +510,7 @@ teacher.post("/students/upgrade-codes", async (c) => {
   );
   let updated = 0;
   for (const s of list) {
-    if (!/^[A-Z]\d{5}$/.test(String(s.student_code || ""))) {
+    if (!/^[A-F0-9]{32}$/.test(String(s.student_code || ""))) {
       const code = await generateStudentCode(c.env.DB);
       await stmt(
         c.env.DB,
@@ -451,18 +528,6 @@ teacher.post("/students", async (c) => {
   const d = await body(c, studentSchema);
   if (d.group_id) await scoped(c, "groups", d.group_id);
   const tid = c.get("principal").tenantId!;
-  const plan = await getEffectivePlan(c.env.DB, tid);
-  const sCnt = await first(c.env.DB, "SELECT COUNT(*) n FROM students WHERE tenant_id=? AND status='active'", tid);
-  if (Number(sCnt?.n || 0) >= plan.max_students) {
-    fail(`O‘quvchilar limiti to‘ldi (${sCnt?.n}/${plan.max_students} — ${plan.name}). Ko‘proq o‘quvchi qo‘shish uchun «Tarifni yangilash» (/pricing) sahifasidan Ustoz Pro ga o‘ting.`, 403);
-  }
-  const n = await first(
-    c.env.DB,
-    "SELECT (SELECT COUNT(*) FROM students WHERE tenant_id=?) n,json_extract(quotas_json,'$.students') quota FROM tenants WHERE id=?",
-    tid,
-    tid,
-  );
-  if (n!.n >= n!.quota) fail("O‘quvchilar limiti tugagan", 429);
   const sid = id();
   const code = await generateStudentCode(c.env.DB);
   await stmt(
@@ -479,14 +544,17 @@ teacher.post("/students", async (c) => {
   return c.json({ id: sid, student_code: code }, 201);
 });
 teacher.put("/students/:id", async (c) => {
-  await scoped(c, "students", c.req.param("id"));
+  const current = await scoped(c, "students", c.req.param("id"));
   const d = await body(c, studentSchema);
+  if (d.student_code && d.student_code !== current.student_code && d.student_code !== "__rotate__")
+    fail("Kodni faqat server orqali tiklash mumkin", 422);
+  const nextCode = d.student_code === "__rotate__" ? await generateStudentCode(c.env.DB) : current.student_code;
   if (d.group_id) await scoped(c, "groups", d.group_id);
   await stmt(
     c.env.DB,
     "UPDATE students SET group_id=?,student_code=?,name=?,note=? WHERE tenant_id=? AND id=?",
     d.group_id,
-    d.student_code,
+    nextCode,
     d.name,
     d.note || "",
     c.get("principal").tenantId,
@@ -600,7 +668,7 @@ teacher.put("/cards/:id", async (c) => {
         : r.pin_hash
       : null;
   d.pin = "";
-  await stmt(
+  const changed = await stmt(
     c.env.DB,
     "UPDATE cards SET title=?,settings_json=?,pin_hash=?,group_id=?,updated_at=? WHERE tenant_id=? AND id=? AND published_version=0",
     d.title,
@@ -611,6 +679,7 @@ teacher.put("/cards/:id", async (c) => {
     c.get("principal").tenantId,
     r.id,
   ).run();
+  if (changed.meta.changes !== 1) fail("Karta o‘zgargan, sahifani yangilang", 409);
   return c.json({ ok: true });
 });
 export function portions(s: CardSettings) {
@@ -662,32 +731,31 @@ teacher.post("/cards/:id/status", async (c) => {
       s.mode === "manual"
         ? s.selected_ids.map((qid) => candidates.find((x) => x.id === qid)!)
         : candidates;
-    await c.env.DB.batch([
+    const published = await c.env.DB.batch([
       stmt(
         c.env.DB,
-        "INSERT INTO card_releases VALUES(?,?,?,?,?)",
-        tid,
-        r.id,
-        1,
-        r.settings_json,
-        now(),
+        `INSERT INTO card_releases SELECT tenant_id,id,1,settings_json,? FROM cards
+         WHERE tenant_id=? AND id=? AND published_version=0 AND settings_json=? AND pin_hash IS ? AND group_id IS ? AND status=?`,
+        now(), tid, r.id, r.settings_json, r.pin_hash, r.group_id, r.status,
       ),
       stmt(
         c.env.DB,
-        "INSERT INTO card_questions SELECT ?,?,1,json_extract(value,'$.version_id'),CAST(key AS INTEGER)+1 FROM json_each(?)",
+        "INSERT INTO card_questions SELECT ?,?,1,json_extract(value,'$.version_id'),CAST(key AS INTEGER)+1 FROM json_each(?) WHERE changes()=1",
         tid,
         r.id,
         json(ordered.map((x) => ({ version_id: x.version_id }))),
       ),
       stmt(
         c.env.DB,
-        "UPDATE cards SET published_version=1,status='active',market_status=CASE WHEN market_status='none' AND ?='open' AND group_id IS NULL THEN 'pending' ELSE market_status END,updated_at=? WHERE tenant_id=? AND id=? AND published_version=0",
+        "UPDATE cards SET published_version=1,status='active',market_status=CASE WHEN market_status='none' AND ?='open' AND group_id IS NULL THEN 'pending' ELSE market_status END,updated_at=? WHERE tenant_id=? AND id=? AND published_version=0 AND changes()>0",
         s.access_mode,
         now(),
         tid,
         r.id,
       ),
     ]);
+    if (published[0].meta.changes !== 1 || published[2].meta.changes !== 1)
+      fail("Karta o‘zgargan, sahifani yangilang", 409);
   } else {
     if (d.status === "draft" && r.published_version)
       fail("E’lon qilingan kartani draftga qaytarib bo‘lmaydi", 409);
@@ -713,15 +781,14 @@ teacher.post("/cards/:id/status", async (c) => {
         Number(s.question_count || 0),
         Boolean(r.pin_hash),
       );
-    } catch {}
+    } catch { console.warn("QA09_TEST_PUBLISH_NOTIFICATION"); }
   }
   return c.json({ ok: true });
 });
 
 teacher.post("/cards/:id/notify-tg", async (c) => {
   const tid = c.get("principal").tenantId!;
-  const plan = await getEffectivePlan(c.env.DB, tid);
-  if (plan.id === "free") {
+  if (!(await hasTeacherFeature(c.env.DB, tid, "telegram_manual"))) {
     fail("Telegram xabarnoma yuborish pulli tariflar (Ustoz Pro yoki Ultra) uchun ochiq.", 403);
   }
   const r = await scoped(c, "cards", c.req.param("id"));
@@ -834,7 +901,7 @@ teacher.delete("/cards/:id", async (c) => {
       const startedAt = Number(a.started_at || submittedAt);
       return stmt(
         c.env.DB,
-        "INSERT INTO archived_results(id,tenant_id,card_title,card_slug,card_category,pass_percent,student_name,score,max_score,percentage,passed,correct_count,incorrect_count,unanswered_count,started_at,submitted_at,duration_seconds,archived_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO archived_results(id,tenant_id,card_title,card_slug,card_category,pass_percent,student_name,score,max_score,percentage,passed,correct_count,incorrect_count,unanswered_count,started_at,submitted_at,duration_seconds,archived_at,student_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         id(),
         tid,
         card.title,
@@ -853,6 +920,7 @@ teacher.delete("/cards/:id", async (c) => {
         submittedAt,
         Math.max(0, submittedAt - startedAt),
         archivedAt,
+        a.student_id || null,
       );
     }),
     stmt(c.env.DB, "DELETE FROM attempts WHERE tenant_id=? AND card_id=?", tid, card.id),
@@ -1343,24 +1411,37 @@ teacher.get("/attempts/:id", async (c) => {
   });
 });
 teacher.post("/questions/:id/submit-store", async (c) => {
-  fail("Savollar yaratilganda avtomatik Owner moderatsiyasiga yuboriladi", 403);
   const q = await scoped(c, "questions", c.req.param("id"));
-  const d = await body(
-    c,
-    z
-      .object({
-        consent: z.literal(true),
-        original: z.literal(true),
-        license: z.literal("CC-BY-4.0"),
-        attribution: z.string().max(120).default(""),
-      })
-      .strict(),
-  );
-  const sid = id();
-  await stmt(
+  if (q.archived) fail("Savol topilmadi", 404);
+
+  const d = await body(c, z.object({
+    consent: z.literal(true),
+    original: z.literal(true),
+    license: z.literal("CC-BY-4.0"),
+    attribution: z.string().max(120).default(""),
+  }).strict());
+
+  const submission = await stmt(
     c.env.DB,
-    "INSERT INTO store_submissions(id,tenant_id,question_id,source_version,content_json,fingerprint,consent_at,license,attribution) VALUES(?,?,?,?,?,?,?,?,?)",
-    sid,
+    `INSERT INTO store_submissions(
+      id,tenant_id,question_id,source_version,
+      content_json,fingerprint,consent_at,license,
+      attribution,consent_source,consent_actor_id
+    ) VALUES(?,?,?,?,?,?,?,?,?,'teacher_explicit',?)
+    ON CONFLICT(tenant_id,question_id,source_version)
+    DO UPDATE SET
+      consent_at=excluded.consent_at,
+      license=excluded.license,
+      attribution=excluded.attribution,
+      consent_source=excluded.consent_source,
+      consent_actor_id=excluded.consent_actor_id,
+       moderation_status='pending'
+    WHERE (store_submissions.moderation_status='pending' OR (store_submissions.moderation_status='changes_requested' AND store_submissions.reason LIKE '[MEGA01: consent review required] %'))
+      AND store_submissions.consent_source='unverified'
+      AND store_submissions.content_json=excluded.content_json
+      AND store_submissions.fingerprint=excluded.fingerprint
+    RETURNING id`,
+    id(),
     q.tenant_id,
     q.id,
     q.content_version,
@@ -1369,8 +1450,13 @@ teacher.post("/questions/:id/submit-store", async (c) => {
     now(),
     d.license,
     d.attribution,
-  ).run();
-  return c.json({ id: sid, status: "pending" }, 201);
+    c.get("principal").userId,
+  ).first();
+
+  if (!submission)
+    fail("Moderatsiya holati yoki savol versiyasini tekshiring", 409);
+
+  return c.json({ id: submission.id, status: "pending" }, 201);
 });
 teacher.get("/submissions", async (c) =>
   c.json({
@@ -1385,8 +1471,7 @@ teacher.get("/submissions", async (c) =>
 async function requirePaidStoreAccess(c: Ctx) {
   const p = c.get("principal");
   if (p.scope === "owner") return;
-  const plan = await getEffectivePlan(c.env.DB, p.tenantId!);
-  if (plan.id === "free") {
+  if (!(await hasTeacherFeature(c.env.DB, p.tenantId!, "store_copy"))) {
     fail(
       "Umumiy savollar bazasidan yuklab olish pulli tariflar (Ustoz Pro yoki Ultra) uchun ochiq. Tarifni yangilash uchun «Tarifni yangilash» (/pricing) bo‘limiga o‘ting.",
       403,
@@ -1423,6 +1508,8 @@ teacher.post("/store/copy-pack", async (c) => {
   if (!list.length) fail("Bu packda tasdiqlangan savollar topilmadi", 404);
   let copied = 0;
   let skipped = 0;
+  let quotaBlocked = 0;
+  let quotaError: Error | undefined;
   for (const r of list) {
     try {
       const content = JSON.parse(r.public_content_json);
@@ -1434,11 +1521,27 @@ teacher.post("/store/copy-pack", async (c) => {
         source_version: content.source_version,
       });
       copied++;
-    } catch {
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.includes("question_quota_exceeded")
+      ) {
+        quotaBlocked++;
+        quotaError = error;
+      }
       skipped++;
     }
   }
-  return c.json({ ok: true, category: d.category, total: list.length, copied, skipped }, 201);
+  if (!copied && quotaError) throw quotaError;
+
+  return c.json({
+    ok: true,
+    category: d.category,
+    total: list.length,
+    copied,
+    skipped,
+    quota_blocked: quotaBlocked,
+  }, 201);
 });
 
 teacher.post("/store/copy-bulk", async (c) => {
@@ -1451,6 +1554,8 @@ teacher.post("/store/copy-bulk", async (c) => {
   );
   let copied = 0;
   let skipped = 0;
+  let quotaBlocked = 0;
+  let quotaError: Error | undefined;
   for (const sid of d.ids) {
     const r = await first(
       c.env.DB,
@@ -1471,11 +1576,25 @@ teacher.post("/store/copy-bulk", async (c) => {
         source_version: content.source_version,
       });
       copied++;
-    } catch {
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message.includes("question_quota_exceeded")
+      ) {
+        quotaBlocked++;
+        quotaError = error;
+      }
       skipped++;
     }
   }
-  return c.json({ ok: true, copied, skipped }, 201);
+  if (!copied && quotaError) throw quotaError;
+
+  return c.json({
+    ok: true,
+    copied,
+    skipped,
+    quota_blocked: quotaBlocked,
+  }, 201);
 });
 
 teacher.post("/market-cards/:slug/copy", async (c) => {
@@ -1491,10 +1610,9 @@ teacher.post("/market-cards/:slug/copy", async (c) => {
 
   const qRows = await rows(
     c.env.DB,
-    `SELECT v.content_json, q.fingerprint
+    `SELECT v.content_json
      FROM card_questions cq
      JOIN question_versions v ON v.tenant_id=cq.tenant_id AND v.id=cq.question_version_id
-     LEFT JOIN questions q ON q.tenant_id=v.tenant_id AND q.id=v.question_id
      WHERE cq.tenant_id=? AND cq.card_id=? AND cq.card_version=?
      ORDER BY cq.position ASC`,
     card.tenant_id,
@@ -1503,75 +1621,175 @@ teacher.post("/market-cards/:slug/copy", async (c) => {
   );
   if (!qRows.length) fail("Ushbu test kartasida savollar topilmadi", 422);
 
-  const copiedIds: string[] = [];
-  let newlyAdded = 0;
-  for (const row of qRows) {
-    const q = questionSchema.parse(JSON.parse(row.content_json));
-    if (row.fingerprint) {
-      const existing = await first(
-        c.env.DB,
-        "SELECT id FROM questions WHERE tenant_id=? AND fingerprint=? AND archived=0",
-        tid,
-        row.fingerprint,
+  const records = await Promise.all(
+    qRows.map(async (row) => {
+      const { content, fingerprint } = await questionRecord(
+        questionSchema.parse(JSON.parse(row.content_json))
       );
-      if (existing) {
-        copiedIds.push(existing.id);
-        continue;
-      }
-    }
-    try {
-      const newQid = await insertQuestion(c, q, {
-        market_card_slug: card.slug,
-      });
-      copiedIds.push(newQid);
-      newlyAdded++;
-    } catch {
-      // Fallback: find by title in current tenant if fingerprint collided
-      const existing = await first(
-        c.env.DB,
-        "SELECT id FROM questions WHERE tenant_id=? AND title=? AND archived=0 LIMIT 1",
-        tid,
-        q.title,
-      );
-      if (existing) copiedIds.push(existing.id);
-    }
-  }
-  if (!copiedIds.length) fail("Savollarni nusxalab bo‘lmadi", 422);
 
-  const orig = JSON.parse(card.settings_json || "{}");
-  const newSettings = {
-    ...orig,
-    title: (String(orig.title || card.title) + " (Market)").slice(0, 130),
-    mode: "manual",
-    selected_ids: copiedIds,
-    question_count: copiedIds.length,
-    access_mode: "open",
-  };
+      return {
+        id: id(),
+        version_id: id(),
+        title: content.title,
+        category: content.category,
+        topic: content.topic,
+        level: content.level,
+        kind: content.kind,
+        content_json: json(content),
+        fingerprint,
+      };
+    })
+  );
+
+  const fingerprints = records.map(r => r.fingerprint);
+
+  if (new Set(fingerprints).size !== fingerprints.length)
+    fail("Market kartasida takroriy savollar mavjud", 409);
+
+  const ts = now();
   const newCid = id();
   const newSlug = await generateCardCode(c.env.DB);
-  const ts = now();
-  await stmt(
-    c.env.DB,
-    "INSERT INTO cards(id,tenant_id,slug,title,settings_json,pin_hash,group_id,created_at,updated_at) VALUES(?,?,?,?,?,NULL,NULL,?,?)",
-    newCid,
-    tid,
-    newSlug,
-    newSettings.title,
-    json(newSettings),
-    ts,
-    ts,
-  ).run();
 
-  return c.json(
-    {
-      ok: true,
-      id: newCid,
-      slug: newSlug,
-      questions_total: copiedIds.length,
-      questions_added: newlyAdded,
-    },
-    201,
+  const statements: D1PreparedStatement[] = [];
+  const insertIndexes: number[] = [];
+
+  const provenance = json({
+    market_card_slug: card.slug,
+    source_card_version: card.published_version,
+  });
+
+  const encoder = new TextEncoder();
+  const blocks: string[][] = [];
+
+  let chunk: string[] = [];
+  let bytes = 2;
+
+  for (const record of records) {
+    const serialized = json(record);
+    const size = encoder.encode(serialized).length + 1;
+
+    if (
+      chunk.length &&
+      (chunk.length >= 100 || bytes + size > 256 * 1024)
+    ) {
+      blocks.push(chunk);
+      chunk = [];
+      bytes = 2;
+    }
+
+    chunk.push(serialized);
+    bytes += size;
+  }
+
+  if (chunk.length) blocks.push(chunk);
+
+  for (const records of blocks) {
+    const payload = "[" + records.join(",") + "]";
+
+    insertIndexes.push(statements.length);
+
+    statements.push(
+      stmt(c.env.DB, `
+        INSERT INTO questions(
+          id,tenant_id,title,category,topic,level,kind,
+          content_json,fingerprint,provenance_json,
+          created_at,updated_at
+        )
+        SELECT
+          json_extract(j.value,'$.id'),?,
+          json_extract(j.value,'$.title'),
+          json_extract(j.value,'$.category'),
+          json_extract(j.value,'$.topic'),
+          json_extract(j.value,'$.level'),
+          json_extract(j.value,'$.kind'),
+          json_extract(j.value,'$.content_json'),
+          json_extract(j.value,'$.fingerprint'),
+          ?,?,?
+        FROM json_each(?) j
+        WHERE NOT EXISTS (
+          SELECT 1 FROM questions q
+          WHERE q.tenant_id=?
+            AND q.archived=0
+            AND q.fingerprint=json_extract(j.value,'$.fingerprint')
+            AND q.content_json=json_extract(j.value,'$.content_json')
+        )
+      `,tid,provenance,ts,ts,payload,tid),
+
+      stmt(c.env.DB, `
+        INSERT INTO question_versions(
+          id,tenant_id,question_id,version,
+          content_json,created_at
+        )
+        SELECT
+          json_extract(j.value,'$.version_id'),
+          q.tenant_id,q.id,1,q.content_json,?
+        FROM json_each(?) j
+        JOIN questions q
+          ON q.id=json_extract(j.value,'$.id')
+          AND q.tenant_id=?
+      `,ts,payload,tid),
+    );
+  }
+
+  const orig = JSON.parse(card.settings_json || "{}");
+
+  const newSettings = {
+    ...orig,
+    title: (
+      String(orig.title || card.title) + " (Market)"
+    ).slice(0,130),
+    mode: "manual",
+    selected_ids: [],
+    question_count: records.length,
+    access_mode: "open",
+    group_id: null,
+  };
+
+  statements.push(
+    stmt(c.env.DB, `
+      INSERT INTO cards(
+        id,tenant_id,slug,title,settings_json,
+        pin_hash,group_id,created_at,updated_at
+      )
+      VALUES(
+        ?,?,?,?,
+        json_set(
+          ?,'$.selected_ids',
+          json((
+            SELECT json_group_array(id)
+            FROM (
+              SELECT q.id
+              FROM json_each(?) j
+              JOIN questions q
+                ON q.tenant_id=?
+                AND q.fingerprint=j.value
+                AND q.archived=0
+              ORDER BY CAST(j.key AS INTEGER)
+            )
+          ))
+        ),
+        NULL,NULL,?,?
+      )
+    `,
+      newCid,tid,newSlug,newSettings.title,
+      json(newSettings),json(fingerprints),tid,ts,ts
+    )
   );
+
+  const results = await c.env.DB.batch(statements);
+
+  const newlyAdded = insertIndexes.reduce(
+    (total,index) => total + results[index].meta.changes,
+    0
+  );
+
+  return c.json({
+    ok: true,
+    id: newCid,
+    slug: newSlug,
+    questions_total: records.length,
+    questions_added: newlyAdded,
+  },201);
 });
 
 teacher.post("/store/:id/copy", async (c) => {
@@ -1699,6 +1917,8 @@ teacher.get("/account/export", async (c) => {
     "attempt_questions",
     "attempt_answers",
     "support_tickets",
+    "teacher_textbooks",
+    "teacher_textbook_groups",
   ] as const;
   const out: Record<string, Row[]> = {};
   for (const table of tables) {
@@ -1726,6 +1946,7 @@ teacher.delete("/account", async (c) => {
   );
   const p = c.get("principal");
   await purgeTenantImportFiles(c.env, p.tenantId!);
+  const textbookFiles = await rows(c.env.DB, "SELECT pdf_key FROM teacher_textbooks WHERE tenant_id=?", p.tenantId);
   const submissions = await rows(
     c.env.DB,
     "SELECT id FROM store_submissions WHERE tenant_id=?",
@@ -1765,6 +1986,9 @@ teacher.delete("/account", async (c) => {
     ),
     stmt(c.env.DB, "DELETE FROM sessions WHERE user_id=?", p.userId),
   ]);
+  for (const file of textbookFiles) {
+    try { await c.env.FILES.delete(String(file.pdf_key)); } catch { console.warn("TEXTBOOK_ACCOUNT_DELETE_RECONCILE_REQUIRED"); }
+  }
   return c.json({ ok: true, backup_retention_days: 7 });
 });
 

@@ -1,3 +1,4 @@
+import { StudentTextbooks } from "./private-textbooks";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
@@ -148,9 +149,8 @@ function computeBadges(pData: any, hwSum: any, lb: any): StudentBadge[] {
 }
 
 function ActivitySparkline({ tests, avg }: { tests: any[]; avg: number | null }) {
-  const pts = tests.length
-    ? tests.slice(0, 6).reverse().map((t) => Math.max(8, Math.min(100, Number(t.percentage || 0))))
-    : [28, 42, 38, 65, 55, 76];
+  if (!tests.length) return <p className="muted">Hozircha test natijalari yo‘q.</p>;
+  const pts = tests.slice(0, 6).reverse().map((t) => Math.max(0, Math.min(100, Number(t.percentage || 0))));
   const w = 240;
   const h = 76;
   const step = pts.length > 1 ? w / (pts.length - 1) : w;
@@ -181,7 +181,7 @@ function ActivitySparkline({ tests, avg }: { tests: any[]; avg: number | null })
   );
 }
 
-type NavTab = "dashboard" | "hw" | "tests" | "attendance" | "rating" | "shop" | "games";
+type NavTab = "textbooks" | "dashboard" | "hw" | "tests" | "attendance" | "rating" | "shop" | "games";
 
 const SESSION_KEY = "bilimuz_student_session";
 const SESSION_TTL_MS = 60 * 60 * 1000; // 1 soat
@@ -196,7 +196,7 @@ function readStudentSession(): string {
     }
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem("bilimuz_student_code");
-  } catch {}
+  } catch { /* Invalid or inaccessible stored session is treated as absent. */ }
   return "";
 }
 
@@ -204,14 +204,14 @@ function saveStudentSession(code: string) {
   try {
     localStorage.setItem(SESSION_KEY, JSON.stringify({ code, exp: Date.now() + SESSION_TTL_MS }));
     localStorage.setItem("bilimuz_student_code", code);
-  } catch {}
+  } catch { /* Browser storage is optional for the current in-memory session. */ }
 }
 
 function clearStudentSession() {
   try {
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem("bilimuz_student_code");
-  } catch {}
+  } catch { console.warn("QA09_STUDENT_LOCAL_SESSION_CLEAR"); }
 }
 
 export function StudentCabinetPage() {
@@ -291,7 +291,12 @@ export function StudentCabinetPage() {
   const st = hwData.data?.student || parentData.data?.student;
   const hwItems: any[] = hwData.data?.items || [];
   const hwSum = hwData.data?.summary;
-  const pData = parentData.data;
+  const rawParent = parentData.data;
+  const pData = rawParent && Array.isArray(rawParent.tests) && Array.isArray(rawParent.attendance) ? {
+    ...rawParent,
+    tests: {items:rawParent.tests.map((t:any)=>({...t,card_title:t.title,card_category:t.category})),avg_percent:rawParent.summary?.avg_percent??null},
+    attendance: {items:rawParent.attendance,percent:rawParent.summary?.attendance_percent??null,present:rawParent.summary?.present_count||0,late:rawParent.summary?.late_count||0,absent:rawParent.summary?.absent_count||0,excused:rawParent.summary?.excused_count||0},
+  } : rawParent;
   const lb = lbData.data;
   const shop = shopData.data;
   const badges = st ? computeBadges(pData, hwSum, lb) : [];
@@ -435,6 +440,7 @@ export function StudentCabinetPage() {
 
   const navItems: Array<{ id: NavTab; label: string; Icon: any; badge?: number }> = [
     { id: "dashboard", label: "Boshqaruv", Icon: Home },
+    { id: "textbooks", label: "Darsliklarim", Icon: BookOpen },
     { id: "hw", label: "Vazifalarim", Icon: ClipboardList, badge: hwItems.length },
     { id: "tests", label: "Natijalarim", Icon: Award, badge: pData?.tests?.items?.length || 0 },
     { id: "attendance", label: "Davomatim", Icon: CalendarDays },
@@ -706,6 +712,7 @@ export function StudentCabinetPage() {
                 )}
 
                 {/* VIEW 2: VAZIFALARIM */}
+                {tab === "textbooks" && <StudentTextbooks key={activeCode} code={activeCode} />}
                 {tab === "hw" && (
                   hwData.loading ? <Busy /> : !hwItems.length ? (
                     <div className="mg-card"><Empty title="Hozircha vazifalar yo‘q" text="O‘qituvchingiz yangi vazifa berganda shu yerda chiqadi." /></div>
@@ -722,7 +729,7 @@ export function StudentCabinetPage() {
                                 <span className="mg-soft-tag">{km.label}</span>
                                 {sub ? (
                                   <span className="mg-mini-badge is-green">
-                                    {sub.status === "graded" ? `Baholandi: ${sub.score}/${a.max_score}` : "Topshirildi ✓"}
+                                    {sub.status === "graded" ? `Baholandi: ${sub.score}/${a.max_score}` : sub.status === "returned" ? "Qaytarildi" : "Topshirildi ✓"}
                                   </span>
                                 ) : overdue ? (
                                   <span className="mg-mini-badge is-red">Muddati o‘tgan</span>
@@ -742,16 +749,16 @@ export function StudentCabinetPage() {
                                     Testga o‘tish <ArrowRight size={13} />
                                   </Link>
                                 )}
-                                {a.status === "active" && (
+                                {a.kind !== "test" && a.status === "active" && sub?.status !== "graded" && (!a.due_at || a.due_at > Date.now() / 1000) && (
                                   <button type="button" className="mg-small-btn is-primary" onClick={() => setActiveHw(a)}>
                                     <Upload size={13} /> {sub ? "Yangilash" : "Topshirish"}
                                   </button>
                                 )}
                               </div>
                             </div>
-                            {sub?.teacher_feedback && (
+                            {sub?.feedback && (
                               <div className="mg-feedback-box">
-                                <strong>O‘qituvchi izohi:</strong> {sub.teacher_feedback}
+                                <strong>O‘qituvchi izohi:</strong> {sub.feedback}
                               </div>
                             )}
                           </div>
@@ -808,7 +815,6 @@ export function StudentCabinetPage() {
                                       onClick={() =>
                                         openCertificatePrint({
                                           studentName: pData?.student?.name || st.name || "O‘quvchi",
-                                          studentCode: activeCode,
                                           groupName: pData?.student?.group_name || st.group_name || "",
                                           tenantName: pData?.student?.center_name || pData?.student?.tenant_name || "",
                                           testTitle: t.card_title || "Onlayn test",
@@ -816,10 +822,10 @@ export function StudentCabinetPage() {
                                           percentage: Number(t.percentage || 0),
                                           score: Number(t.score || 0),
                                           maxScore: Number(t.max_score || 0),
-                                          passed: !!t.passed || Number(t.percentage || 0) >= 70,
+                                          passed: !!t.passed,
                                           reward: t.reward || "",
                                           dateText: new Date(Number(t.submitted_at || Date.now() / 1000) * 1000).toLocaleDateString("uz-UZ"),
-                                          certCode: "BUZ-" + String(activeCode || "CERT").slice(0, 6) + "-" + String(idx + 1).padStart(2, "0"),
+                                          certCode: "BUZ-" + String(t.id || "01").replace(/[^a-z0-9]/gi, "").slice(0, 12).toUpperCase(),
                                         })
                                       }
                                     >
@@ -1225,8 +1231,8 @@ function HubSubmitModal({
   onSubmitted: () => void;
 }) {
   const existing = assignment.submission;
-  const [contentText, setContentText] = useState(existing?.content_text || "");
-  const [contentUrl, setContentUrl] = useState(existing?.content_url || "");
+  const [contentText, setContentText] = useState(existing?.answer_text || "");
+  const [contentUrl, setContentUrl] = useState(existing?.answer_link || "");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<any>(null);
@@ -1236,15 +1242,15 @@ function HubSubmitModal({
     setBusy(true);
     setError(null);
     try {
-      const fd = new FormData();
-      fd.set("content_text", contentText);
-      fd.set("content_url", contentUrl);
+      let fileInfo = { file_key: existing?.file_key || "", file_name: existing?.file_name || "", file_size: existing?.file_size || 0 };
       if (file) {
         const prepared = assignment.kind === "image" ? await compressImage(file) : file;
+        const fd = new FormData();
         fd.set("file", prepared);
+        fileInfo = await api(`/api/v2/public/assignments/student/${encodeURIComponent(code)}/upload`, { method: "POST", form: fd });
       }
-      await api(`/api/v2/public/assignments/student/${encodeURIComponent(code)}/submit/${encodeURIComponent(assignment.id)}`, {
-        method: "POST", form: fd,
+      await api(`/api/v2/public/assignments/student/${encodeURIComponent(code)}/${encodeURIComponent(assignment.id)}/submit`, {
+        method: "POST", data: { answer_text: contentText, answer_link: contentUrl, file_key: fileInfo.file_key, file_name: fileInfo.file_name, file_size: fileInfo.file_size },
       });
       onSubmitted();
     } catch (err) {
@@ -1306,10 +1312,17 @@ const GAME_MODES = [
   ["solo", "Yakka o‘yin"],
 ] as const;
 
-function buildArenaGameUrl(raw: string): string {
+function buildArenaGameUrl(raw: string, studentCode?: string): string {
   try {
-    const u = new URL(raw);
-    if (u.hostname.endsWith(".vercel.app") && !u.searchParams.has("embed")) {
+    const u = new URL(raw, window.location.origin);
+    const isSameHost =
+      u.origin === window.location.origin || u.hostname.endsWith("bilimuz.dpdns.org");
+    if (isSameHost) {
+      if (!u.searchParams.has("embed")) u.searchParams.set("embed", "1");
+      if (studentCode && !u.searchParams.has("student_code")) {
+        u.searchParams.set("student_code", studentCode);
+      }
+    } else if (u.hostname.endsWith(".vercel.app") && !u.searchParams.has("embed")) {
       u.searchParams.set("embed", "1");
     }
     return u.toString();
@@ -1332,6 +1345,29 @@ function StudentInlineGamesArena({
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState("");
   const stageRef = useRef<HTMLDivElement>(null);
+  const [hostBusy, setHostBusy] = useState(false);
+  const toast = useToast();
+  const tugUrl = "https://qobilbekodilov056-source.github.io/tug_arena/";
+  async function launchHost(g: any) {
+    if (hostBusy || g.url !== tugUrl) return;
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) { toast("Brauzer yangi oynani blokladi"); return; }
+    tab.opener = null;
+    setHostBusy(true);
+    try {
+      const result = await api<{launch_url: string}>(
+        `/api/v2/game-sdk/${encodeURIComponent(g.id)}/student-launch`,
+        { method: "POST", data: { student_code: studentCode } },
+      );
+      const url = new URL(result.launch_url);
+      if (url.origin + url.pathname !== tugUrl || url.search || !/^#launch=[A-Za-z0-9_-]{43}$/.test(url.hash)) throw new Error("Host manzili noto‘g‘ri");
+      tab.location.replace(url.href);
+    } catch (error) {
+      tab.close();
+      toast(error instanceof Error ? error.message : "Host yaratilmadi");
+    } finally { setHostBusy(false); }
+  }
+
 
   const gamesRes = useData(
     `/api/v2/games?q=${encodeURIComponent(search)}&mode=${encodeURIComponent(mode)}&student_code=${encodeURIComponent(studentCode)}`,
@@ -1362,7 +1398,7 @@ function StudentInlineGamesArena({
   }
 
   if (activeGame) {
-    const finalUrl = buildArenaGameUrl(activeGame.url);
+    const finalUrl = buildArenaGameUrl(activeGame.url, studentCode);
     return (
       <div className="mg-game-stage" ref={stageRef}>
         <div className="mg-game-stage-bar">
@@ -1487,6 +1523,12 @@ function StudentInlineGamesArena({
                   >
                     <Play size={15} fill="currentColor" /> O‘ynash
                   </button>
+                  {g.url === tugUrl && (
+                    <button type="button" className="mg-game-play-btn"
+                      disabled={hostBusy} onClick={() => void launchHost(g)}>
+                      {hostBusy ? "Host ochilmoqda..." : "Host yaratish"}
+                    </button>
+                  )}
                 </div>
               </article>
             );

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import type { TeacherPlan } from "../../../packages/shared/teacher-plans";
 import {
   ArrowRight,
   Award,
@@ -34,6 +35,10 @@ function useCountUp(target: number, durationMs = 900) {
       setVal(0);
       return;
     }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setVal(target);
+      return;
+    }
     let raf = 0;
     const start = performance.now();
     const step = (now: number) => {
@@ -63,6 +68,15 @@ export function DynamicLandingShowcase() {
   const [excelStep, setExcelStep] = useState<0 | 1 | 2>(0);
 
   // Time & Plan Calculator state
+  const [teacherPlans, setTeacherPlans] = useState<TeacherPlan[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/v2/public/teacher-plans", { signal: controller.signal })
+      .then((r) => r.ok ? r.json() : null)
+      .then((d) => { if (Array.isArray(d?.plans)) setTeacherPlans(d.plans); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
   const [calcStudents, setCalcStudents] = useState(60);
   const [calcTests, setCalcTests] = useState(4);
 
@@ -82,12 +96,10 @@ export function DynamicLandingShowcase() {
 
   // Saved hours per month: ~4 min checking + grading per student per test
   const savedHours = Math.max(2, Math.round((calcStudents * calcTests * 4) / 60));
-  const recommendedPlan =
-    calcStudents <= 30
-      ? { name: "Start (Bepul)", price: "0 so‘m / oy", note: "2 guruh va 30 o‘quvchigacha bepul boshlang" }
-      : calcStudents <= 300
-        ? { name: "Ustoz Pro", price: "49 000 so‘m / oy", note: "20 guruh, 300 o‘quvchi, Excel import va A4 PDF" }
-        : { name: "Ultra", price: "199 000 so‘m / oy", note: "200 guruh, 2 500 o‘quvchi + Ota-ona Telegram boti" };
+  const selectedPlan = teacherPlans.find((p) => calcStudents <= p.max_students);
+  const recommendedPlan = selectedPlan
+    ? { name: selectedPlan.name, price: `${selectedPlan.price.toLocaleString("uz-UZ")} so‘m / oy`, note: `${selectedPlan.max_groups} guruh va ${selectedPlan.max_students} o‘quvchigacha` }
+    : { name: "Tariflar", price: "", note: "Amaldagi tariflarni ko‘rib chiqing" };
 
   function runExcelSim() {
     if (excelStep === 1) return;

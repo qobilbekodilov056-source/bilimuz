@@ -25,6 +25,7 @@ const MODE_META: Record<string, { label: string; tone: "green" | "blue" | "amber
 function buildGameUrl(rawUrl: string) {
   try {
     const u = new URL(rawUrl);
+    if (u.href === "https://qobilbekodilov056-source.github.io/tug_arena/") return u.href;
     const savedCode = typeof localStorage !== "undefined" ? localStorage.getItem("bilimuz_student_code") || "" : "";
     if (savedCode && !u.searchParams.has("code")) {
       u.searchParams.set("code", savedCode);
@@ -33,6 +34,23 @@ function buildGameUrl(rawUrl: string) {
   } catch {
     return rawUrl;
   }
+}
+
+// Separate SDK launch. Legacy games retain their original play link.
+function SDKLaunch({ game }: { game: { id: string; url: string } }) {
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  let external = false;
+  try { const u = new URL(game.url); external = u.protocol === "https:" && u.origin !== location.origin && !u.hash; } catch { /* legacy URL */ }
+  if (!external) return null;
+  async function launch() {
+    setBusy(true);
+    try {
+      const result = await api<{launch_url:string}>(`/api/v2/game-sdk/${encodeURIComponent(game.id)}/launch`, {method:"POST",data:{}});
+      location.assign(result.launch_url);
+    } catch (err) { toast(err instanceof Error ? err.message : "Host sessiyasini ochib bo‘lmadi"); setBusy(false); }
+  }
+  return <button type="button" className="btn secondary tiny" disabled={busy} onClick={() => void launch()}>Host · Game SDK</button>;
 }
 
 // ============================================================================
@@ -145,6 +163,7 @@ export function GamesCatalogPage() {
                   {g.description && <p className="hw-desc">{g.description}</p>}
 
                   <div className="game-card-foot">
+                    <SDKLaunch game={g} />
                     {g.open_mode === "newtab" ? (
                       <a
                         href={buildGameUrl(g.url)}
@@ -228,6 +247,7 @@ export function GamePlayPage() {
           <button type="button" className="btn secondary tiny" onClick={toggleFullscreen}>
             <Maximize2 size={14} /> To‘liq ekran
           </button>
+          <SDKLaunch game={g} />
           <a href={finalUrl} target="_blank" rel="noreferrer" className="btn primary tiny">
             <ExternalLink size={14} /> Yangi oyna
           </a>
@@ -303,7 +323,7 @@ export function OwnerGamesPage() {
       <PageTitle
         eyebrow="O‘YINLAR MARKAZI"
         title="O‘yinlarni boshqarish"
-        description="GitHub Pages yoki alohida multiplayer serverda joylashgan o‘yinlarni Bilim UZ ga ulang."
+        description="GitHub Pages yoki alohida multiplayer serverda joylashgan o‘yinlarni Bilim UZ ga ulang. SDK uchun alohida HTTPS manzil kiriting."
         actions={
           <>
             <Link to="/games" target="_blank" className="btn secondary">
@@ -355,6 +375,7 @@ export function OwnerGamesPage() {
                       </small>
                       <small className="muted" style={{ display: "block", wordBreak: "break-all" }}>
                         {g.url}
+                        <br />SDK Game ID: {g.id}
                       </small>
                     </div>
                     <div className="row-actions">

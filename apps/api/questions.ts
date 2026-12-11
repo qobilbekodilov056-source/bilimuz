@@ -1,6 +1,6 @@
 import { questionSchema, type Question } from "../../packages/shared/schema";
 import type { Ctx, Row } from "./types";
-import { digest, fail, first, id, json, now, stmt } from "./core";
+import { digest, first, id, json, now, stmt } from "./core";
 export const questionView = (r: Row) => ({
   ...JSON.parse(r.content_json),
   id: r.id,
@@ -21,14 +21,7 @@ export async function insertQuestion(
   const qid = id(),
     tid = c.get("principal").tenantId!;
   const t = now();
-  const limit = await first(
-    c.env.DB,
-    "SELECT (SELECT COUNT(*) FROM questions WHERE tenant_id=?) n,json_extract(quotas_json,'$.questions') quota FROM tenants WHERE id=?",
-    tid,
-    tid,
-  );
-  if (limit!.n >= limit!.quota) fail("Workspace savollar limiti tugagan", 429);
-  await c.env.DB.batch([
+  const statements: D1PreparedStatement[] = [
     stmt(
       c.env.DB,
       "INSERT INTO questions(id,tenant_id,title,category,topic,level,kind,content_json,fingerprint,provenance_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -55,22 +48,37 @@ export async function insertQuestion(
       json(content),
       t,
     ),
-  ]);
-  if (!provenance?.store_item_id && !provenance?.market_card_slug && c.get("principal").scope === "teacher") {
-    try {
-      const tRow = await first(c.env.DB, "SELECT name FROM tenants WHERE id=?", tid);
-      await stmt(
+  ];
+
+  if (
+    !provenance?.store_item_id &&
+    !provenance?.market_card_slug &&
+    c.get("principal").scope === "teacher"
+  ) {
+    const tRow = await first(
+      c.env.DB,
+      "SELECT name FROM tenants WHERE id=?",
+      tid,
+    );
+
+    statements.push(
+      stmt(
         c.env.DB,
-        "INSERT OR IGNORE INTO store_submissions(id,tenant_id,question_id,source_version,content_json,fingerprint,consent_at,license,attribution) VALUES(?,?,?,1,?,?,?,'CC-BY-4.0',?)",
+        `INSERT INTO store_submissions(
+          id,tenant_id,question_id,source_version,
+          content_json,fingerprint,consent_at,license,attribution
+        ) VALUES(?,?,?,1,?,?,0,'',?)`,
         id(),
         tid,
         qid,
         json(content),
         fingerprint,
-        t,
         String(tRow?.name || ""),
-      ).run();
-    } catch {}
+      ),
+    );
   }
+
+  await c.env.DB.batch(statements);
+
   return qid;
 }
