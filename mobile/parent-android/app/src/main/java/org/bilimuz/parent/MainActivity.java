@@ -102,7 +102,7 @@ public final class MainActivity extends Activity {
  private void loadProfile(){run(()->{try{return api.get("/profile");}catch(ParentApi.ApiError e){if(e.status==401){api.forget();return null;}throw e;}},p->{if(p==null){profile=null;overview=null;childId="";login();return;}profile=p;JSONArray children=array(p,"children");boolean found=false;for(int i=0;i<children.length();i++)if(childId.equals(children.optJSONObject(i).optString("id")))found=true;if(!found)childId=children.length()>0?children.optJSONObject(0).optString("id"):"";tab="home";navigate(tab);});}
  private String path(String part){return "/children/"+Uri.encode(childId)+"/"+part;}
  private void navigation(){
-  LinearLayout row=horizontal();String[] labels={"Bosh","Vazifalar","Natijalar","To‘lov","Profil"},ids={"home","tasks","results","tuition","profile"};
+  LinearLayout row=horizontal();String[] labels={"Bosh","Vazifalar","Natijalar","To‘lov","Chat","Profil"},ids={"home","tasks","results","tuition","chat","profile"};
   for(int i=0;i<labels.length;i++){final String id=ids[i];Button b=button(labels[i],tab.equals(id),()->navigate(id));b.setTextSize(11);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);p.setMargins(dp(2),0,dp(2),0);row.addView(b,p);}root.addView(row);
  }
  private void children(){
@@ -113,14 +113,33 @@ public final class MainActivity extends Activity {
   picker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> a){}public void onItemSelected(AdapterView<?> a,View v,int pos,long id){String next=list.optJSONObject(pos).optString("id");if(!next.equals(childId)&&!busy){childId=next;navigate(tab);}}});
  }
  private void navigate(String where){
-  tab=where;shell(where.equals("home")?"Umumiy ko‘rinish":where.equals("tasks")?"Vazifalar":where.equals("results")?"Test natijalari":where.equals("tuition")?"Oylik to‘lovlar":"Profil");
+  tab=where;shell(where.equals("home")?"Umumiy ko‘rinish":where.equals("tasks")?"Vazifalar":where.equals("results")?"Test natijalari":where.equals("tuition")?"Oylik to‘lovlar":where.equals("chat")?"Chat":"Profil");
   navigation();if(profile==null){login();return;}if(!where.equals("profile"))children();
   if(where.equals("profile")){renderProfile();return;}
   if(childId.isEmpty())return;
+  if(where.equals("chat")){renderChatRooms();return;}
   final String target=childId;
   String endpoint=where.equals("home")?"overview":where.equals("tasks")?"assignments":where.equals("results")?"results":"tuition";
   add(content,button("Yangilash",false,()->navigate(where)),10);
   run(()->api.get(path(endpoint)),r->{if(!target.equals(childId)||!where.equals(tab))return;switch(where){case "home":overview=r;renderHome(r);break;case "tasks":renderTasks(r);break;case "results":renderResults(r);break;case "tuition":renderTuition(r);break;default:break;}});
+ }
+ private void renderChatRooms(){
+  add(content,button("Yangilash",false,()->navigate("chat")),8);
+  final String target=childId;
+  run(()->api.get(path("chat")),r->{if(!target.equals(childId)||!tab.equals("chat"))return;JSONArray list=array(r,"rooms");
+   if(!r.optBoolean("enabled")){caption("Chat vaqtincha ishlamayapti.");return;}
+   if(list.length()==0)caption("Hozircha chatga ruxsat berilmagan.");
+   for(int i=0;i<list.length();i++){JSONObject item=list.optJSONObject(i);add(content,button(display(item,"title"),false,()->openChatRoom(item)),8);}
+  });
+ }
+ private void openChatRoom(JSONObject room){
+  shell(display(room,"title"));navigation();add(content,button("Chatlar",false,()->navigate("chat")),8);
+  final String endpoint=path("chat/"+Uri.encode(room.optString("id")));
+  add(content,button("Yangilash",false,()->openChatRoom(room)),8);
+  run(()->api.get(endpoint),r->{if(!tab.equals("chat"))return;JSONArray list=array(r,"items");
+   for(int i=0;i<list.length();i++){JSONObject m=list.optJSONObject(i);LinearLayout c=card(display(m,"senderName")+" · "+display(m,"senderBadge"));detail(c,display(m,"text"));detail(c,date(m.optLong("ts")/1000));}
+   if(r.optBoolean("canWrite")){EditText input=field("Xabar",InputType.TYPE_CLASS_TEXT);add(content,button("Yuborish",true,()->{String value=val(input);if(value.isEmpty()||value.length()>1000)return;run(()->api.post(endpoint,ParentApi.obj("text",value)),ok->openChatRoom(room));}),8);}
+  });
  }
  private LinearLayout card(String heading){LinearLayout c=vertical();c.setPadding(dp(14),dp(14),dp(14),dp(14));c.setBackground(shape(Color.WHITE,12,true));if(!heading.isEmpty())add(c,text(heading,17,ink,true),9);add(content,c,10);return c;}
  private void detail(LinearLayout c,String s){add(c,text(s,14,muted,false),6);}
@@ -134,7 +153,7 @@ public final class MainActivity extends Activity {
   for(int i=0;i<Math.min(att.length(),8);i++){JSONObject a=att.optJSONObject(i);String state=display(a,"status");detail(ac,display(a,"lesson_date")+"  ·  "+("present".equals(state)?"Keldi":"late".equals(state)?"Kechikdi":"absent".equals(state)?"Kelmadi":"Sababli"));}
   JSONArray duels=array(r,"duels");LinearLayout dc=card("Bilim Duel");if(duels.length()==0)detail(dc,"Hozircha natijalar yo‘q.");
   for(int i=0;i<Math.min(duels.length(),8);i++){JSONObject a=duels.optJSONObject(i);String state=display(a,"outcome");detail(dc,display(a,"subject")+" · "+display(a,"correct_count")+"/10 · "+("win".equals(state)?"G‘alaba":"draw".equals(state)?"Durang":"Mag‘lubiyat"));}
-  LinearLayout nc=card("Chat va bildirishnomalar");detail(nc,"Chat ruxsatlari va mobil push xizmati hali sinovga tayyor emas.");
+  LinearLayout nc=card("Chat va bildirishnomalar");add(nc,button("Chatni ochish",false,()->navigate("chat")),0);
  }
  private void renderTasks(JSONObject r){JSONArray a=array(r,"items");if(a.length()==0)caption("Hozircha uy vazifalari yo‘q.");for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);LinearLayout c=card(display(x,"title"));detail(c,display(x,"description"));detail(c,"Muddat: "+date(x.optLong("due_at")));String state=x.optString("submission_status");detail(c,"graded".equals(state)?"Baholangan":"submitted".equals(state)?"Topshirilgan":"returned".equals(state)?"Qaytarilgan":"Topshirish holati: "+(x.isNull("submission_status")?"Topshirilmagan":state));if(!x.isNull("score"))detail(c,"Baho: "+display(x,"score")+"/"+display(x,"max_score"));if(!x.isNull("feedback"))detail(c,display(x,"feedback"));}}
  private void renderResults(JSONObject r){JSONArray a=array(r,"items");if(a.length()==0)caption("E’lon qilingan test natijalari yo‘q.");for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);LinearLayout c=card(display(x,"title"));add(c,text(display(x,"percentage")+"%",26,green,true),4);detail(c,"To‘g‘ri: "+display(x,"correct_count")+"  ·  Xato: "+display(x,"incorrect_count")+"  ·  Javobsiz: "+display(x,"unanswered_count"));detail(c,"Ball: "+display(x,"score")+"/"+display(x,"max_score")+"  ·  "+x.optLong("duration_seconds")+" soniya");detail(c,date(x.optLong("submitted_at")));}}

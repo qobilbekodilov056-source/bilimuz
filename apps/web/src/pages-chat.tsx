@@ -139,6 +139,7 @@ export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMo
   const [roomSnapshot, setRoomSnapshot] = useState<{ key: string; data: RoomState }>({key: "", data: EMPTY_ROOM});
   const [connStatus, setConnStatus] = useState<"connecting" | "live" | "error">("connecting");
   const [text, setText] = useState("");
+  const [announcement,setAnnouncement]=useState(false);
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [showEmoji, setShowEmoji] = useState(false);
   const [sending, setSending] = useState(false);
@@ -317,9 +318,10 @@ export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMo
     try {
       await api(`${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}/messages`, {
         method:"POST",headers:chatHeaders,signal:AbortSignal.timeout(15000),
-        data:{text:body.slice(0,1000), ...(effectiveUser.role === "guest" ? {guestName:effectiveUser.name} : {}), ...(replyTo ? {replyId:replyTo.id} : {})},
+        data:{text:body.slice(0,1000), ...(studioMode&&effectiveUser.role==="teacher"&&announcement?{announcement:true}:{}), ...(effectiveUser.role === "guest" ? {guestName:effectiveUser.name} : {}), ...(replyTo ? {replyId:replyTo.id} : {})},
       });
       setText("");
+      setAnnouncement(false);
       setReplyTo(null);
       setShowEmoji(false);
       setCooldown(3);
@@ -614,9 +616,9 @@ export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMo
                                 <strong style={{ color: colorFor(m.senderId) }}>
                                   {m.senderName}{m.verified === false ? " · eski xabar" : ""}
                                 </strong>
-                                {(m.senderRole === "teacher" || m.senderRole === "owner") && (
+                                {(m.senderRole === "teacher" || m.senderRole === "owner" || m.senderRole==="parent") && (
                                   <span className="chat-role-badge">
-                                    {m.senderRole === "owner" ? "Admin" : "O‘qituvchi"}
+                                    {m.senderRole === "owner" ? "Admin" : m.senderRole==="parent"?"Ota-ona":"O‘qituvchi"}
                                   </span>
                                 )}
                               </div>
@@ -744,6 +746,7 @@ export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMo
                   )}
 
                   <form className="chat-composer" onSubmit={sendMessage}>
+              {studioMode&&me?.role==="teacher"&&<label><input type="checkbox" checked={announcement} onChange={e=>setAnnouncement(e.target.checked)}/> E’lon</label>}
                     <button
                       type="button"
                       className="chat-icon-btn"

@@ -49,6 +49,11 @@ final class ParentApi {
   try{return request(path,null,session.getString("access_token"));}
   catch(ApiError e){if(e.status!=401)throw e;refresh();return request(path,null,session.getString("access_token"));}
  }
+ JSONObject post(String path,JSONObject input)throws Exception{
+  if(session==null)throw new ApiError(401,"Qayta kiring");
+  if(session.optLong("expires_at")<System.currentTimeMillis()/1000+45)refresh();
+  return request(path,input,session.getString("access_token"));
+ }
  void logout()throws Exception{
   if(session!=null)request("/logout",obj("device_id",session.getString("device_id"),"refresh_token",session.getString("refresh_token")),null);
   forget();

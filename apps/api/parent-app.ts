@@ -8,6 +8,10 @@ import { normalizeParentPhone,parentNameMatches,PARENT_ACCESS_SECONDS,PARENT_REF
 
 import { listTuition,saveTuition,tuitionInput,tuitionMonth } from "./parent-tuition";
 import { groupLadder } from "./student-ladder";
+import {chatReady,firebase} from "./chat-firebase";
+import {proof,readMessage,type Message} from "./chat";
+import {channels,channelInput,modeInput,parentRooms} from "./parent-room-policy";
+import {settings} from "./core";
 
 export const parentApp=new Hono<AppEnv>();
 export const parentTeacher=new Hono<AppEnv>();
@@ -190,4 +194,59 @@ parentApp.get("/children/:id/assignments",async c=>{
  const s=await linkedChild(c);
  const items=await rows(c.env.DB,"SELECT a.id,a.title,a.description,a.kind,a.status,a.due_at,a.max_score,sub.status submission_status,sub.score,sub.feedback,sub.submitted_at FROM assignments a LEFT JOIN assignment_submissions sub ON sub.tenant_id=a.tenant_id AND sub.assignment_id=a.id AND sub.student_id=? WHERE a.tenant_id=? AND a.status!='archived' AND (a.group_id IS NULL OR a.group_id=?) AND (a.target_student_id IS NULL OR a.target_student_id=?) ORDER BY a.created_at DESC LIMIT 100",s.id,s.tenant_id,s.group_id,s.id);
  return c.json({items});
+});
+
+// Teacher-owned group defaults and optional student override; absent policy is hidden.
+for(const scope of ["groups","students"] as const){
+ const table=scope==="groups"?"parent_group_chat_permissions":"parent_student_chat_permissions",column=scope==="groups"?"group_id":"student_id";
+ parentTeacher.get("/"+scope+"/:id/chat-permissions",async c=>{
+  const target=await scoped(c,scope,ID.parse(c.req.param("id")));
+  const items=await rows(c.env.DB,"SELECT channel,mode FROM "+table+" WHERE tenant_id=? AND "+column+"=?",target.tenant_id,target.id);
+  return c.json({items});
+ });
+ parentTeacher.put("/"+scope+"/:id/chat-permissions",async c=>{
+  const target=await scoped(c,scope,ID.parse(c.req.param("id")));
+  const data=await body(c,z.object({items:z.array(z.object({channel:channelInput,mode:modeInput.nullable()}).strict()).length(4)}).strict());
+  if(new Set(data.items.map(x=>x.channel)).size!==channels.length)fail("Chat ruxsatlari noto‘g‘ri",422);
+  await c.env.DB.batch(data.items.map(x=>x.mode===null?stmt(c.env.DB,"DELETE FROM "+table+" WHERE tenant_id=? AND "+column+"=? AND channel=?",target.tenant_id,target.id,x.channel):stmt(c.env.DB,"INSERT INTO "+table+"(tenant_id,"+column+",channel,mode,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(tenant_id,"+column+",channel) DO UPDATE SET mode=excluded.mode,updated_at=excluded.updated_at",target.tenant_id,target.id,x.channel,x.mode,now())));
+  return c.json({ok:true});
+ });
+}
+parentApp.get("/children/:id/chat",async c=>{
+ const s=await linkedChild(c);
+ if(!chatReady(c.env,await settings(c.env)))return c.json({enabled:false,rooms:[]});
+ return c.json({enabled:true,rooms:await parentRooms(c.env,s.tenant_id,s.id,s.group_id)});
+});
+async function parentChatAccess(c:Ctx){
+ const s=await linkedChild(c),d=await parentSession(c);
+ if(!chatReady(c.env,await settings(c.env)))fail("Chat vaqtincha ishlamayapti",503);
+ const room=(await parentRooms(c.env,s.tenant_id,s.id,s.group_id)).find(r=>r.id===c.req.param("room"));
+ if(!room)fail("Chat guruhi topilmadi",404);
+ return {d,room};
+}
+parentApp.get("/children/:id/chat/:room",async c=>{
+ const {room}=await parentChatAccess(c);
+ const raw=await firebase(c.env,["rooms",room.id,"messages"],"GET",undefined,{orderBy:'"$key"',limitToLast:"100"});
+ const items=[];
+ for(const [mid,value] of Object.entries(raw&&typeof raw==="object"?raw:{})){
+  if(!/^[A-Za-z0-9_-]{1,120}$/.test(mid))continue;
+  const m=await readMessage(c,room.id,mid,value);
+  if(!m)continue;
+  if((room.mode==="announcements"||room.channel==="announcements")&&!(m.verified&&m.senderRole==="teacher"&&m.announcement===true))continue;
+  items.push({id:mid,senderName:m.senderName,senderRole:m.senderRole,senderBadge:m.senderBadge,text:m.text,ts:m.ts});
+ }
+ return c.json({items:items.sort((a,b)=>a.ts-b.ts),canWrite:room.canWrite});
+});
+parentApp.post("/children/:id/chat/:room",async c=>{
+ const {room,d}=await parentChatAccess(c);
+ if(!room.canWrite)fail("Xabar yuborishga ruxsat yo‘q",403);
+ const input=await body(c,z.object({text:z.string().trim().min(1).max(1000)}).strict());
+ await rate(c,"parent-chat-send",15,60,d.id);
+ const senderId="par_"+d.parent_id;
+ const mute=await firebase(c.env,["rooms",room.id,"mutes",senderId]);
+ if(typeof mute==="number"&&mute>Date.now())fail("Xabar yuborish vaqtincha cheklangan",403);
+ const ts=Date.now(),mid=String(ts).padStart(13,"0")+"_"+id();
+ const m:Message={senderId,senderName:d.display_name,senderRole:"parent",senderBadge:"Ota-ona",text:input.text,ts,replyTo:null};
+ await firebase(c.env,["rooms",room.id,"messages",mid],"PUT",{...m,proof:await proof(c,room.id,mid,m)});
+ return c.json({ok:true,id:mid},201);
 });
