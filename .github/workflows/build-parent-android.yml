@@ -2,8 +2,8 @@ name: Build BilimUZ Parent Android
 on:
   workflow_dispatch:
   push:
-    branches: [development/0044-parent-android, development/0044-parent-connect, main]
-    tags: ['parent-release-0044-*']
+    branches: [development/0044-parent-android, development/0044-parent-connect, development/0049-parent-redesign, main]
+    tags: ['parent-release-0044-*', 'parent-release-0049-*']
     paths:
       - 'mobile/parent-android/**'
       - '.github/workflows/build-parent-android.yml'
@@ -47,7 +47,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   build-signed-release:
-    if: (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/development/0044-parent-connect')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/parent-release-0044-'))
+    if: (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/development/0044-parent-connect' || github.ref == 'refs/heads/development/0049-parent-redesign')) || (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/parent-release-0044-') || startsWith(github.ref, 'refs/tags/parent-release-0049-')))
     runs-on: ubuntu-latest
     # Repository Actions secrets support private repositories on GitHub Free.
     # Release requires manual dispatch or an explicit 0044 release tag.

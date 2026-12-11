@@ -2,7 +2,7 @@ name: Quality and tenant safety
 on:
   pull_request:
   push:
-    branches: [main, develop]
+    branches: [main, develop, development/0049-parent-redesign]
   workflow_dispatch:
 permissions:
   contents: read
