@@ -78,3 +78,48 @@ def test_duplicate_legacy_questions_keep_card_positions_and_active_visibility(le
     target=sqlite3.connect(':memory:');target.executescript((ROOT/'migrations/0001_core.sql').read_text());target.executescript((tmp_path/'duplicates/migration.sql').read_text())
     assert target.execute('SELECT COUNT(*) FROM card_questions').fetchone()[0]==2
     assert target.execute('SELECT archived FROM questions').fetchone()[0]==0
+
+
+def test_parent_identity_additive_migration_and_restore(tmp_path):
+    import subprocess
+    import sys
+    db=sqlite3.connect(':memory:')
+    db.row_factory=sqlite3.Row
+    db.execute('PRAGMA foreign_keys=ON')
+    for path in sorted((ROOT/'migrations').glob('*.sql')):
+        if path.name.startswith('0044'): break
+        db.executescript(path.read_text())
+    for tid in ('a','b'):
+        db.execute('INSERT INTO users(id,display_name,terms_at,created_at) VALUES(?,?,1,1)',(tid,tid))
+        db.execute('INSERT INTO tenants(id,owner_user_id,slug,name,created_at) VALUES(?,?,?,?,1)',(tid,tid,tid,tid))
+        db.execute('INSERT INTO students(id,tenant_id,student_code,name,created_at) VALUES(?,?,?,?,1)',(tid+'s',tid,tid+'CODE',tid))
+    config=json.loads((ROOT/'packages/shared/backup-tables.json').read_text())
+    def snapshot(tables,excluded):
+        data={t:[dict(r) for r in db.execute(f'SELECT * FROM "{t}"')] for t in tables}
+        return dict(format=config['format'],version=2,included_tables=tables,excluded_tables=excluded,data=data,table_counts={t:len(v) for t,v in data.items()})
+    before=snapshot([t for t in config['included'] if not t.startswith('parent_')],[t for t in config['excluded'] if not t.startswith('parent_')])
+    db.executescript((ROOT/'migrations/0044_parent_identity.sql').read_text())
+    assert before==snapshot(before['included_tables'],before['excluded_tables'])
+    phone='a'*64
+    db.execute("INSERT INTO parent_contacts(id,tenant_id,student_id,phone_hash,phone_last4,created_at) VALUES('c','a','as',?,'4567',1)",(phone,))
+    db.execute("INSERT INTO parent_accounts(id,tenant_id,display_name,phone_hash,phone_last4,created_at,verified_at) VALUES('p','a','Parent',?,'4567',1,1)",(phone,))
+    link="INSERT INTO parent_student_links(tenant_id,parent_id,student_id,contact_id,phone_hash,linked_at,consent_at) VALUES(?,?,?,?,?,1,1)"
+    db.execute(link,('a','p','as','c',phone))
+    for bad in [('a','p','bs','c',phone),('b','p','bs','c',phone),('a','p','as','c','b'*64)]:
+        with pytest.raises(sqlite3.IntegrityError):
+            db.execute(link,bad)
+    db.execute("INSERT INTO parent_student_chat_permissions VALUES('a','as','group','read',1)")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("INSERT INTO parent_student_chat_permissions VALUES('a','bs','group','write',1)")
+    db.execute("INSERT INTO parent_devices(id,tenant_id,parent_id,refresh_hash,created_at,last_seen_at,expires_at) VALUES('device','a','p',?,1,1,100)",('d'*64,))
+    db.execute("INSERT INTO parent_registration_challenges(id,tenant_id,student_id,contact_id,phone_hash,parent_name,challenge_hash,created_at,expires_at) VALUES('otp','a','as','c',?,'Parent',?,1,100)",(phone,'e'*64))
+    assert not db.execute('PRAGMA foreign_key_check').fetchall()
+    for payload,count in [(before,0),(snapshot(config['included'],config['excluded']),1)]:
+        result=subprocess.run([sys.executable,str(ROOT/'scripts/restore-backup-v2.py'),str(tmp_path)],input=json.dumps(payload),text=True,capture_output=True)
+        assert result.returncode==0,result.stderr
+        with sqlite3.connect(json.loads(result.stdout)['database']) as restored:
+            assert restored.execute('SELECT COUNT(*) FROM parent_student_links').fetchone()[0]==count
+            assert restored.execute('SELECT COUNT(*) FROM parent_devices').fetchone()[0]==0
+            assert restored.execute('SELECT COUNT(*) FROM parent_registration_challenges').fetchone()[0]==0
+            assert restored.execute('SELECT student_code FROM students ORDER BY id').fetchall()==[('aCODE',),('bCODE',)]
+            assert not restored.execute('PRAGMA foreign_key_check').fetchall()
