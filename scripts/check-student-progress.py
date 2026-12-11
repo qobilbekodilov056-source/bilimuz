@@ -39,6 +39,7 @@ assert not con.execute('PRAGMA foreign_key_check').fetchall()
 con.executescript((root/'migrations/0043_student_duels.sql').read_text())
 con.executescript((root/'migrations/0044_parent_identity.sql').read_text())
 con.executescript((root/'migrations/0045_student_profile_photos.sql').read_text())
+con.executescript((root/'migrations/0046_parent_tuition.sql').read_text())
 for payload,n in [(old,0),(snapshot(config['included']),2)]:
     with tempfile.TemporaryDirectory() as directory:
         proc=subprocess.run([sys.executable,str(root/'scripts/restore-backup-v2.py'),directory],input=json.dumps(payload),text=True,capture_output=True)

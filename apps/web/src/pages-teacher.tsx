@@ -1,3 +1,4 @@
+import { TeacherTuitionDialog } from "./teacher-tuition";
 import { RosterExportButton, JournalTextbooks } from "./private-textbooks";
 import { EducationStudio } from "./education-studio";
 import { teacherFeatureAllowed, type ConfigurableTeacherFeature } from "../../../packages/shared/teacher-plans";
@@ -1052,6 +1053,7 @@ export function Questions() {
 }
 export function GroupsStudents({ students = false }: { students?: boolean }) {
   const studentCodeId = useId();
+  const [tuitionStudent,setTuitionStudent]=useState<{id:string;name:string}|null>(null);
   const [offset, setOffset] = useState(0),
     [edit, setEdit] = useState<any>(null),
     [error, setError] = useState<unknown>(null),
@@ -1189,6 +1191,7 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
                     </td>
                     <td>
                       <div className="row-actions">
+                        {students&&<button type="button" className="btn secondary tiny" onClick={()=>setTuitionStudent({id:r.id,name:r.name})}>To‘lovlar</button>}
                         {students && (
                           <button
                             className="btn secondary tiny"
@@ -1238,6 +1241,7 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
           />
         )}
       </div>
+      {tuitionStudent&&<TeacherTuitionDialog key={tuitionStudent.id} student={tuitionStudent} close={()=>setTuitionStudent(null)}/>}
       {edit && (
         <Modal
           title={students ? "O‘quvchi ma’lumotlari" : "Guruh ma’lumotlari"}

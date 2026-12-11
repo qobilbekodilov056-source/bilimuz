@@ -6,6 +6,8 @@ import type { AppEnv,Ctx } from "./types";
 import { guardStudentLookup,invalidStudentLookup } from "./student-security";
 import { normalizeParentPhone,parentNameMatches,parentPhoneHash,PARENT_ACCESS_SECONDS,PARENT_REFRESH_IDLE_SECONDS,PARENT_OTP_SECONDS,PARENT_OTP_MAX_ATTEMPTS } from "./parent-policy";
 
+import { listTuition,saveTuition,tuitionInput,tuitionMonth } from "./parent-tuition";
+
 export const parentApp=new Hono<AppEnv>();
 export const parentTeacher=new Hono<AppEnv>();
 const ID=z.string().min(1).max(120);
@@ -49,14 +51,16 @@ function smsConfig(c:Ctx){
 }
 async function sendOtp(c:Ctx,phone:string,otp:string,cid:string){
   const {url,apiKey}=smsConfig(c);
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),10000);
   try{
-    const r=await fetch(url,{method:"POST",redirect:"error",signal:AbortSignal.timeout(10000),
+    const r=await fetch(url,{method:"POST",redirect:"error",signal:controller.signal,
       headers:{"Content-Type":"application/json",Authorization:"Bearer "+apiKey},
       body:JSON.stringify({to:phone,message:"BilimUZ tasdiqlash kodi: "+otp+". 5 daqiqa amal qiladi. Kodni boshqalarga bermang.",idempotency_key:cid})});
     if(!r.ok)return false;
     const response=await r.json() as {accepted?:boolean};
     return response.accepted===true;
-  }catch{return false;}
+  }catch{return false;}finally{clearTimeout(timeout);}
 }
 // All mobile mutations use the existing first-party Origin / X-Requested-With gate.
 // Parent authentication never accepts cookies or a raw student code.
@@ -197,4 +201,19 @@ parentApp.post("/logout",async c=>{
   const input=await body(c,z.object({device_id:ID,refresh_token:REFRESH}).strict());
   await stmt(c.env.DB,"UPDATE parent_devices SET revoked_at=COALESCE(revoked_at,?) WHERE id=? AND refresh_hash=?",now(),input.device_id,await digest(input.refresh_token)).run();
   return c.json({ok:true});
+});
+
+parentTeacher.get("/students/:id/tuition",async c=>{
+ const s=await scoped(c,"students",ID.parse(c.req.param("id")));
+ return c.json(await listTuition(c,s.tenant_id,s.id));
+});
+parentTeacher.put("/students/:id/tuition/:month",async c=>{
+ const s=await scoped(c,"students",ID.parse(c.req.param("id")));
+ return c.json(await saveTuition(c,s.tenant_id,s.id,tuitionMonth.parse(c.req.param("month")),await body(c,tuitionInput)));
+});
+parentApp.get("/children/:id/tuition",async c=>{
+ const d=await parentSession(c),sid=ID.parse(c.req.param("id"));
+ const s=await first(c.env.DB,"SELECT s.id FROM parent_student_links l JOIN parent_contacts pc ON pc.tenant_id=l.tenant_id AND pc.id=l.contact_id AND pc.student_id=l.student_id AND pc.phone_hash=l.phone_hash JOIN students s ON s.tenant_id=l.tenant_id AND s.id=l.student_id JOIN tenants t ON t.id=l.tenant_id WHERE l.tenant_id=? AND l.parent_id=? AND l.student_id=? AND l.revoked_at IS NULL AND "+contactLive,d.tenant_id,d.parent_id,sid);
+ if(!s)fail("Farzand ma’lumoti topilmadi",404);
+ return c.json(await listTuition(c,d.tenant_id,sid));
 });
