@@ -113,61 +113,53 @@ const joinedQuestions = (db: D1Database, tid: string, aid: string) =>
   );
 export async function finalize(env: Bindings, tid: string, aid: string) {
   const tick = now();
-  const same = `json_array_length(selected_json)>0 AND json_array_length(selected_json)=json_array_length(json_extract(v.content_json,'$.correct')) AND NOT EXISTS(SELECT 1 FROM json_each(selected_json) ans WHERE ans.value NOT IN (SELECT value FROM json_each(json_extract(v.content_json,'$.correct'))))`;
+  // Compute each answer's correctness once; aggregate totals in a single pass.
+  // D1 batch remains atomic, and the active guard protects duplicate finishes.
   const finalized = await env.DB.batch([
-    stmt(
-      env.DB,
-      `UPDATE attempt_answers SET is_correct=(SELECT CASE WHEN ${same} THEN 1 ELSE 0 END FROM attempt_questions aq JOIN question_versions v ON v.tenant_id=aq.tenant_id AND v.id=aq.question_version_id WHERE aq.tenant_id=attempt_answers.tenant_id AND aq.attempt_id=attempt_answers.attempt_id AND aq.position=attempt_answers.position),
-  earned_points=(SELECT CASE WHEN ${same} THEN CAST(json_extract(v.content_json,'$.points') AS REAL) ELSE 0 END FROM attempt_questions aq JOIN question_versions v ON v.tenant_id=aq.tenant_id AND v.id=aq.question_version_id WHERE aq.tenant_id=attempt_answers.tenant_id AND aq.attempt_id=attempt_answers.attempt_id AND aq.position=attempt_answers.position)
-  WHERE tenant_id=? AND attempt_id=? AND EXISTS(SELECT 1 FROM attempts a WHERE a.tenant_id=? AND a.id=? AND a.status='active')`,
-      tid,
-      aid,
-      tid,
-      aid,
-    ),
-    stmt(
-      env.DB,
-      `UPDATE attempts SET status='submitted',submitted_at=MIN(?,expires_at),
-  score=(SELECT COALESCE(SUM(earned_points),0) FROM attempt_answers WHERE tenant_id=? AND attempt_id=?),
-  max_score=(SELECT SUM(CAST(json_extract(v.content_json,'$.points') AS REAL)) FROM attempt_questions aq JOIN question_versions v ON v.tenant_id=aq.tenant_id AND v.id=aq.question_version_id WHERE aq.tenant_id=? AND aq.attempt_id=?),
-  correct_count=(SELECT COALESCE(SUM(is_correct),0) FROM attempt_answers WHERE tenant_id=? AND attempt_id=?),
-  incorrect_count=(SELECT COUNT(*) FROM attempt_answers WHERE tenant_id=? AND attempt_id=? AND json_array_length(selected_json)>0 AND is_correct=0),
-  unanswered_count=(SELECT COUNT(*) FROM attempt_answers WHERE tenant_id=? AND attempt_id=? AND json_array_length(selected_json)=0)
-  WHERE tenant_id=? AND id=? AND status='active'`,
-      tick,
-      tid,
-      aid,
-      tid,
-      aid,
-      tid,
-      aid,
-      tid,
-      aid,
-      tid,
-      aid,
-      tid,
-      aid,
-    ),
-    stmt(
-      env.DB,
+    stmt(env.DB,
+      `WITH graded AS MATERIALIZED (
+        SELECT aa.position,
+          CASE WHEN json_array_length(aa.selected_json)>0
+            AND json_array_length(aa.selected_json)=json_array_length(json_extract(v.content_json,'$.correct'))
+            AND NOT EXISTS(SELECT 1 FROM json_each(aa.selected_json) ans WHERE ans.value NOT IN (SELECT value FROM json_each(json_extract(v.content_json,'$.correct'))))
+            THEN 1 ELSE 0 END AS correct,
+          CAST(json_extract(v.content_json,'$.points') AS REAL) AS points
+        FROM attempt_answers aa
+        JOIN attempt_questions aq ON aq.tenant_id=aa.tenant_id AND aq.attempt_id=aa.attempt_id AND aq.position=aa.position
+        JOIN question_versions v ON v.tenant_id=aq.tenant_id AND v.id=aq.question_version_id
+        WHERE aa.tenant_id=? AND aa.attempt_id=?
+          AND EXISTS(SELECT 1 FROM attempts a WHERE a.tenant_id=? AND a.id=? AND a.status='active')
+      )
+      UPDATE attempt_answers AS aa SET is_correct=graded.correct,
+        earned_points=CASE WHEN graded.correct=1 THEN graded.points ELSE 0 END
+      FROM graded WHERE aa.tenant_id=? AND aa.attempt_id=? AND aa.position=graded.position`,
+      tid,aid,tid,aid,tid,aid),
+    stmt(env.DB,
+      `WITH totals AS MATERIALIZED (
+        SELECT COALESCE(SUM(earned_points),0) score,
+          COALESCE(SUM(is_correct),0) correct_count,
+          COUNT(CASE WHEN json_array_length(selected_json)>0 AND is_correct=0 THEN 1 END) incorrect_count,
+          COUNT(CASE WHEN json_array_length(selected_json)=0 THEN 1 END) unanswered_count
+        FROM attempt_answers WHERE tenant_id=? AND attempt_id=?
+      ), maximum AS MATERIALIZED (
+        SELECT SUM(CAST(json_extract(v.content_json,'$.points') AS REAL)) max_score
+        FROM attempt_questions aq JOIN question_versions v ON v.tenant_id=aq.tenant_id AND v.id=aq.question_version_id
+        WHERE aq.tenant_id=? AND aq.attempt_id=?
+      )
+      UPDATE attempts SET status='submitted',submitted_at=MIN(?,expires_at),
+        score=totals.score,max_score=maximum.max_score,correct_count=totals.correct_count,
+        incorrect_count=totals.incorrect_count,unanswered_count=totals.unanswered_count,
+        percentage=CASE WHEN maximum.max_score>0 THEN ROUND(totals.score*100.0/maximum.max_score,2) ELSE 0 END
+      FROM totals,maximum WHERE tenant_id=? AND id=? AND status='active'`,
+      tid,aid,tid,aid,tick,tid,aid),
+    stmt(env.DB,
       `UPDATE cards SET market_solves=COALESCE(market_solves,0)+1,
-        market_score_sum=COALESCE(market_score_sum,0)+(SELECT CASE WHEN max_score>0 THEN ROUND(score*100.0/max_score,2) ELSE 0 END FROM attempts WHERE tenant_id=? AND id=?)
+        market_score_sum=COALESCE(market_score_sum,0)+(SELECT percentage FROM attempts WHERE tenant_id=? AND id=?)
         WHERE tenant_id=? AND id=(SELECT card_id FROM attempts WHERE tenant_id=? AND id=?) AND changes()=1`,
-      tid, aid, tid, tid, aid,
-    ),
-    stmt(
-      env.DB,
-      "UPDATE attempts SET percentage=CASE WHEN max_score>0 THEN ROUND(score*100.0/max_score,2) ELSE 0 END WHERE tenant_id=? AND id=? AND status='submitted'",
-      tid,
-      aid,
-    ),
+      tid,aid,tid,tid,aid),
+    stmt(env.DB,"SELECT * FROM attempts WHERE tenant_id=? AND id=?",tid,aid),
   ]);
-  const result = await first(
-    env.DB,
-    "SELECT * FROM attempts WHERE tenant_id=? AND id=?",
-    tid,
-    aid,
-  );
+  const result = finalized[3].results[0] as Row | undefined;
   return result ? { ...result, newly_submitted: finalized[1].meta.changes === 1 } as Row : null;
 }
 export async function finalizeExpired(
@@ -561,7 +553,7 @@ async function bestAttempts(
 ) {
   return rows(
     db,
-    `SELECT id,student_name,identity_hash,percentage,submitted_at-started_at duration_seconds,submitted_at FROM (SELECT a.*,ROW_NUMBER() OVER(PARTITION BY identity_hash ORDER BY percentage DESC,submitted_at-started_at ASC,submitted_at ASC,id ASC) best FROM attempts a WHERE tenant_id=? AND card_id=? AND status='submitted') WHERE best=1 ORDER BY percentage DESC,duration_seconds ASC,submitted_at ASC,id ASC LIMIT ?`,
+    `SELECT id,student_name,identity_hash,percentage,submitted_at-started_at duration_seconds,submitted_at FROM (SELECT a.id,a.student_name,a.identity_hash,a.percentage,a.started_at,a.submitted_at,ROW_NUMBER() OVER(PARTITION BY identity_hash ORDER BY percentage DESC,submitted_at-started_at ASC,submitted_at ASC,id ASC) best FROM attempts a WHERE tenant_id=? AND card_id=? AND status='submitted') WHERE best=1 ORDER BY percentage DESC,duration_seconds ASC,submitted_at ASC,id ASC LIMIT ?`,
     tid,
     cid,
     limit,
