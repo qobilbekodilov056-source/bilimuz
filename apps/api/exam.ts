@@ -1086,7 +1086,7 @@ exam.post("/practice/:slug/grade", async (c) => {
       id(),stu.tenant_id,stu.id,card.tenant_id,card.id,release.version,card.slug,card.title,card.category || '',
       score,maxScore,percentage,Number(s.pass_percent),correctCount,incorrectCount,unansweredCount,
       coins,d.duration_seconds,ts,day,stu.id,stu.tenant_id,
-      String(c.req.header('x-student-code') || '').trim().toUpperCase().replace(/[\s-]+/g,''),
+      String(stu.student_code || '').trim().toUpperCase().replace(/[\s-]+/g,''),
     ).run();
     practiceSaved = saved.meta.changes === 1;
     creditedCoins = practiceSaved ? coins : 0;

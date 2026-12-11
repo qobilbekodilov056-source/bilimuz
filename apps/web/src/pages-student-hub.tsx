@@ -29,6 +29,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { Challenge } from "./pages-auth";
 import "./student-workspace.css";
 import { Busy, Empty, ErrorBox, Field, Modal, Pill, useData, useToast } from "./ui";
 import { openCertificatePrint } from "./cert-pdf";
@@ -212,6 +213,11 @@ export function StudentCabinetPage() {
   const [checkingSession,setCheckingSession] = useState(true);
   const [loginBusy,setLoginBusy] = useState(false);
   const [inputCode,setInputCode] = useState(code);
+  const cfg=useData<{turnstile_site_key:string}>("/api/v2/config");
+  const [challenge,setChallenge]=useState("");
+  const [challengeVersion,setChallengeVersion]=useState(0);
+  const needsChallenge=/^[A-Z0-9]{6}$/.test(inputCode.trim().toUpperCase().replace(/[\s-]+/g,""));
+  useEffect(()=>{setChallenge("");},[needsChallenge]);
   const [notices,setNotices] = useState<StudentNotice[]>([]);
   const [readIds,setReadIds] = useState<string[]>([]);
   const [noticeOpen,setNoticeOpen] = useState(false);
@@ -310,13 +316,14 @@ export function StudentCabinetPage() {
     if(loginBusy)return;
     const cleaned=inputCode.trim().toUpperCase().replace(/[\s-]+/g,"");
     if(!cleaned)return;
+    if(needsChallenge&&!challenge){toast("Xavfsizlik tekshiruvidan o‘ting.");return;}
     setLoginBusy(true);
     try{
-      const result=await api<CabinetSession>("/api/v2/student-cabinet/login",{method:"POST",data:{code:cleaned}});
+      const result=await api<CabinetSession>("/api/v2/student-cabinet/login",{method:"POST",data:{code:cleaned,...(needsChallenge?{turnstile_token:challenge}:{})}});
       clearStudentSession();storeStudentSession(result);
       // Remount all data hooks when changing identity; no stale prior student data.
       window.location.replace("/student");
-    }catch(e){toast(e instanceof Error?e.message:"Kirishda xatolik");setLoginBusy(false);}
+    }catch(e){toast(e instanceof Error?e.message:"Kirishda xatolik");setChallenge("");setChallengeVersion(v=>v+1);setLoginBusy(false);}
   }
   async function logout(){
     if(loginBusy)return;
@@ -471,7 +478,8 @@ export function StudentCabinetPage() {
               required
               maxLength={40}
             />
-            <button className="mg-glow-btn" disabled={loginBusy}>
+            {needsChallenge && <><p className="muted">Mavjud kodingiz saqlanadi. Kirish uchun xavfsizlik tekshiruvidan o‘ting.</p>{cfg.data?.turnstile_site_key ? <Challenge siteKey={cfg.data.turnstile_site_key} action="student-cabinet" version={challengeVersion} onToken={setChallenge}/> : <p className="muted" role="status">Xavfsizlik tekshiruvi yuklanmoqda. Agar ochilmasa, sahifani yangilang.</p>}</>}
+            <button className="mg-glow-btn" disabled={loginBusy || (needsChallenge&&!challenge)}>
               {loginBusy ? "Kirilmoqda…" : "Kabinetga kirish"} <ArrowRight size={16} />
             </button>
           </form>
@@ -1172,19 +1180,20 @@ export function StudentCabinetPage() {
       </Modal>}
       {/* Code Switcher Modal */}
       {showCodeModal && (
-        <Modal title="O‘quvchi kodini almashtirish" close={() => setShowCodeModal(false)}>
+        <Modal title="Boshqa o‘quvchi profiliga kirish" close={() => {setShowCodeModal(false);setChallenge("");setChallengeVersion(v=>v+1);}}>
           <form onSubmit={onLookup} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <Field label="Yangi o‘quvchi kodi">
+            <Field label="O‘quvchi kodi">
               <input
                 value={inputCode}
                 onChange={(e) => setInputCode(e.target.value)}
-                placeholder="Yangi xavfsiz o‘quvchi kodi"
+                placeholder="Mavjud o‘quvchi kodi"
                 required
                 maxLength={40}
               />
             </Field>
+            {needsChallenge && <>{cfg.data?.turnstile_site_key ? <Challenge siteKey={cfg.data.turnstile_site_key} action="student-cabinet" version={challengeVersion} onToken={setChallenge}/> : <p className="muted">Xavfsizlik tekshiruvi yuklanmoqda.</p>}</>}
             <div style={{ display: "flex", gap: 8 }}>
-              <button className="btn primary" style={{ flex: 1 }} disabled={loginBusy}>Kabinetga kirish</button>
+              <button className="btn primary" style={{ flex: 1 }} disabled={loginBusy || (needsChallenge&&!challenge)}>Kabinetga kirish</button>
               <button
                 type="button"
                 className="btn secondary"

@@ -31,6 +31,26 @@ describe("student cabinet fixed lifetime and notifications",()=>{
     expect((await h.request(base+"/session",{cookie:s.cookie})).status).toBe(401);
     expect((await h.request(base+"/notifications",{cookie:s.cookie})).status).toBe(401);
   });
+  it("keeps legacy codes unchanged and requires a verified challenge plus a valid cabinet session for education",async()=>{
+    const legacy="K48291";
+    await h.db.prepare("UPDATE students SET student_code=? WHERE id='student-a'").bind(legacy).run();
+    const books="/api/v2/public/textbooks";
+    expect((await h.request(base+"/login",{method:"POST",data:{code:legacy}})).status).toBe(401);
+    expect((await h.request(base+"/login",{method:"POST",data:{code:legacy,turnstile_token:"invalid"}})).status).toBe(403);
+    expect((await h.request(books,{headers:{"X-Student-Code":legacy}})).status).toBe(401);
+    const r=await h.request(base+"/login",{method:"POST",data:{code:legacy,turnstile_token:"test:student-cabinet"}});
+    expect(r.status,r.text).toBe(200);
+    expect(r.data.code).toBe(legacy);
+    const cookie=/bilimuz_student_cabinet=[^;]+/.exec(r.headers.get("set-cookie"))[0];
+    expect((await h.request(base+"/session",{cookie})).data.expires_at).toBe(r.data.expires_at);
+    expect((await h.request(books,{cookie,headers:{"X-Student-Code":legacy}})).status).toBe(200);
+    expect((await h.request(books,{cookie,headers:{"X-Student-Code":"B12345"}})).status).toBe(401);
+    await h.db.prepare("UPDATE students SET student_code=? WHERE id='student-b'").bind(legacy).run();
+    expect((await h.request(base+"/session",{cookie})).status).toBe(401);
+    expect((await h.request(books,{cookie,headers:{"X-Student-Code":legacy}})).status).toBe(401);
+    expect((await h.request(base+"/login",{method:"POST",data:{code:legacy,turnstile_token:"test:student-cabinet"}})).status).toBe(401);
+    expect((await h.db.prepare("SELECT student_code FROM students WHERE id='student-a'").first()).student_code).toBe(legacy);
+  });
   it("rejects an expired, correctly signed session",async()=>{
     const exp=tick()-1;
     const key=new TextEncoder().encode(hash("bilimuz-student-cabinet-v1:test-only-pepper-very-long-random-key"));

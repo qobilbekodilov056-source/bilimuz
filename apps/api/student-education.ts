@@ -3,6 +3,7 @@ import { digest, first, json, rows } from "./core";
 import { guardStudentLookup, invalidStudentLookup } from "./student-security";
 import { authenticate } from "./auth";
 import { canReadPaidContent } from "./content-access";
+import { cabinetSession } from "./student-cabinet";
 
 export type EducationKind = "book" | "test";
 export const educationKey = (kind: EducationKind, itemId: string) => `education_access:${kind}:${itemId}`;
@@ -10,13 +11,18 @@ export const educationKey = (kind: EducationKind, itemId: string) => `education_
 // Student codes are the existing bearer credentials, not teacher/account sessions.
 export async function educationStudent(c: Ctx): Promise<Row | null> {
   const raw = c.req.header("x-student-code");
+  // A short code is never sufficient for these protected education APIs.
+  // Only the server-verified cabinet session can authorize a legacy student.
+  const session = await cabinetSession(c);
+  if (session && (!raw || (raw.length<=64 && raw.trim().toUpperCase().replace(/[\s-]+/g,"") === String(session.student.student_code).trim().toUpperCase().replace(/[\s-]+/g,""))))
+    return session.student;
   if (!raw) return null;
   await guardStudentLookup(c);
   if (raw.length > 64) { await invalidStudentLookup(c); return null; }
   const norm = raw.trim().toUpperCase().replace(/[\s-]+/g, "");
   if (!/^[A-F0-9]{32}$/.test(norm)) { await invalidStudentLookup(c); return null; }
   const matches = await rows(c.env.DB,
-    `SELECT s.id,s.tenant_id FROM students s JOIN tenants t ON t.id=s.tenant_id
+    `SELECT s.id,s.tenant_id,s.student_code FROM students s JOIN tenants t ON t.id=s.tenant_id
      WHERE UPPER(REPLACE(REPLACE(s.student_code,'-',''),' ',''))=? AND s.status='active' AND t.status='active' LIMIT 2`, norm);
   if (matches.length !== 1) { await invalidStudentLookup(c); return null; }
   return matches[0];

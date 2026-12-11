@@ -1358,6 +1358,20 @@ describe("Store consent, Owner moderation and operations", () => {
     const progress = await request({},"public/assignments/shop/A123456789ABCDEF0123456789ABCDEF");
     expect(progress.data.balance).toBe(firstGrade.data.result.earned_coins);
     expect(progress.data.xp).toBeGreaterThan(0);
+    // Existing short code remains usable only via the verified cabinet session.
+    const legacyCode="L48291";
+    await h.db.prepare("INSERT INTO students(id,tenant_id,student_code,name,created_at) VALUES('education-legacy',?,?,'Legacy Student',?)").bind(a.tid,legacyCode,tick()).run();
+    expect((await request({headers:{"X-Student-Code":legacyCode}},path)).data.questions).toEqual([]);
+    const legacyLogin=await request({},"student-cabinet/login",{method:"POST",data:{code:legacyCode,turnstile_token:"test:student-cabinet"}});
+    expect(legacyLogin.status,legacyLogin.text).toBe(200);
+    const legacySession={cookie:/bilimuz_student_cabinet=[^;]+/.exec(legacyLogin.headers.get("set-cookie"))[0]};
+    const legacyPack=await request(legacySession,path);
+    expect(legacyPack.data.questions).toHaveLength(1);
+    const legacyGrade=await request(legacySession,path+"/grade",grade);
+    expect(legacyGrade.status,legacyGrade.text).toBe(200);
+    expect(legacyGrade.data.result.practice_saved).toBe(true);
+    expect((await h.db.prepare("SELECT COUNT(*) n FROM student_practice_results WHERE student_id='education-legacy' AND tenant_id=?").bind(a.tid).first()).n).toBe(1);
+    expect((await h.db.prepare("SELECT student_code FROM students WHERE id='education-legacy'").first()).student_code).toBe(legacyCode);
     await h.db.prepare("INSERT INTO students(id,tenant_id,student_code,name,created_at) VALUES('education-duplicate',?,'A123456789ABCDEF0123456789ABCDEF','Duplicate',?)").bind(b.tid,tick()).run();
     expect((await request(student,path)).data.questions).toEqual([]);
     await h.db.prepare("DELETE FROM students WHERE id='education-duplicate'").run();

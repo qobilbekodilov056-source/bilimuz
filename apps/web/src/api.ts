@@ -3,7 +3,7 @@ export function studentEducationHeaders(): Record<string,string> {
     const session = JSON.parse(localStorage.getItem("bilimuz_student_session") || "null");
     if (typeof session?.code === "string" && session.code.length <= 64 && Number(session.exp) > Date.now()) {
       const code = session.code.trim().toUpperCase().replace(/[\s-]+/g, "");
-      if (/^[A-F0-9]{32}$/.test(code)) return { "X-Student-Code": code };
+      if (/^(?:[A-F0-9]{32}|[A-Z0-9]{6})$/.test(code)) return { "X-Student-Code": code };
     }
   } catch { /* Missing or expired student session. */ }
   return {};

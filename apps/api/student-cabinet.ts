@@ -3,7 +3,7 @@ import { z } from "zod";
 import { SignJWT, jwtVerify } from "jose";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { AppEnv, Ctx } from "./types";
-import { body, digest, fail, now, rate, rows, first, settings } from "./core";
+import { body, digest, fail, now, rate, rows, first, settings, turnstile } from "./core";
 import { guardStudentLookup, invalidStudentLookup } from "./student-security";
 import { chatReady, firebase } from "./chat-firebase";
 import { hasTeacherFeature } from "./plan-engine";
@@ -30,14 +30,26 @@ export async function cabinetSession(c: Ctx) {
   if (typeof p.sub !== "string" || typeof p.tenant !== "string" || typeof p.codeHash !== "string" || typeof p.exp !== "number" || typeof p.iat !== "number" || p.exp <= now() || p.exp-p.iat !== STUDENT_CABINET_TTL) return null;
   const st = await first(c.env.DB,"SELECT s.id,s.tenant_id,s.group_id,s.student_code FROM students s JOIN tenants t ON t.id=s.tenant_id WHERE s.id=? AND s.tenant_id=? AND s.status='active' AND t.status='active'",p.sub,p.tenant);
   if (!st || await digest(normalize(st.student_code)) !== p.codeHash) return null;
+  // A later duplicate code must invalidate this session, not widen identity.
+  const unique = await find(c, normalize(st.student_code));
+  if (!unique || unique.id !== st.id || unique.tenant_id !== st.tenant_id) return null;
   return {student:st, expires_at:p.exp};
 }
 studentCabinetRoutes.post("/login",async c=>{
   await rate(c,"student-cabinet-login",30,60);
-  const d=await body(c,z.object({code:z.string().max(64)}).strict());
+  const d=await body(c,z.object({code:z.string().max(64),turnstile_token:z.string().max(2048).optional()}).strict());
   await guardStudentLookup(c);
   const code=normalize(d.code);
-  if (!/^[A-F0-9]{32}$/.test(code)) { await invalidStudentLookup(c); fail("O‘qituvchingizdan yangi xavfsiz o‘quvchi kodini oling.",401); }
+  const legacy=/^[A-Z0-9]{6}$/.test(code);
+  if (!legacy && !/^[A-F0-9]{32}$/.test(code)) {
+    await invalidStudentLookup(c); fail("O‘quvchi kodi tasdiqlanmadi",401);
+  }
+  // Existing short codes are retained. Require a verified human challenge
+  // before looking them up; never enable them as standalone education credentials.
+  if (legacy) {
+    if (!d.turnstile_token) fail("Xavfsizlik tekshiruvidan o‘ting",401);
+    await turnstile(c,d.turnstile_token,"student-cabinet");
+  }
   const st=await find(c,code);
   if (!st) { await invalidStudentLookup(c); fail("O‘quvchi kodi tasdiqlanmadi",401); }
   const ts=now(), exp=ts+STUDENT_CABINET_TTL;
