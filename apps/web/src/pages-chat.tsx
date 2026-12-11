@@ -26,12 +26,13 @@ type ChatRoomMeta = {
   subtitle: string;
   type: "public" | "group";
   canModerate: boolean;
+  channel?: "group" | "announcements" | "parents" | "teacher_direct";
 };
 
 type ChatUser = {
   id: string;
   name: string;
-  role: "student" | "teacher" | "owner" | "guest";
+  role: "student" | "teacher" | "owner" | "guest" | "parent";
   code?: string;
   badge: string;
 };
@@ -103,7 +104,7 @@ function fmtDay(ts: number): string {
   }).format(d);
 }
 
-export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMode?: boolean; cabinetMode?: boolean }) {
+export function ChatPage({ studioMode = false, cabinetMode = false, parentMode = false }: { studioMode?: boolean; cabinetMode?: boolean; parentMode?: boolean }) {
   const { code: paramCode } = useParams();
   const toast = useToast();
 
@@ -111,6 +112,8 @@ export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMo
   const [error, setError] = useState<any>(null);
   const [dbUrl, setDbUrl] = useState("");
   const [rooms, setRooms] = useState<ChatRoomMeta[]>([]);
+  const [parentFilter, setParentFilter] = useState<"direct" | "groups" | "legacy">("direct");
+  const [roomSearch, setRoomSearch] = useState("");
   const [me, setMe] = useState<ChatUser | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string>("");
   const [mobileView, setMobileView] = useState<"list" | "room">("list");
@@ -176,12 +179,11 @@ export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMo
           if (accessRequest.current !== request) return;
           if (request.signal.aborted) throw new Error("Ulanish vaqti tugadi");
           setDbUrl(d.gateway_url === "/api/v2/chat" ? d.gateway_url : "");
-          setRooms(d.rooms || []);
+          const available: ChatRoomMeta[] = (d.rooms || []).filter((r: ChatRoomMeta) => parentMode ? !!r.channel && r.channel !== "group" : !r.channel || r.channel === "group");
+          setRooms(available);
           setMe(d.me || null);
-          if (d.rooms?.length) {
-            setActiveRoomId((prev) =>
-              d.rooms.some((r: ChatRoomMeta) => r.id === prev) ? prev : d.rooms[0].id
-            );
+          if (available.length) {
+            setActiveRoomId((prev) => available.some(r => r.id === prev) ? prev : available[0].id);
           }
           setLoading(false);
           return;
@@ -228,7 +230,7 @@ export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMo
   useEffect(() => {
     void loadAccess(cabinetMode ? undefined : paramCode ? decodeURIComponent(paramCode) : codeInput || undefined);
     return () => { accessRequest.current?.abort(); accessRequest.current = null; };
-  }, [paramCode, studioMode, cabinetMode]);
+  }, [paramCode, studioMode, cabinetMode, parentMode]);
 
   // Cooldown ticker
   useEffect(() => {
@@ -237,9 +239,14 @@ export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMo
     return () => clearTimeout(t);
   }, [cooldown]);
 
+  const visibleRooms = useMemo(() => rooms.filter(r => {
+    if (!parentMode) return true;
+    const channel = parentFilter === "direct" ? "teacher_direct" : parentFilter === "groups" ? "parents" : "announcements";
+    return r.channel === channel && (r.title + " " + r.subtitle).toLocaleLowerCase("uz").includes(roomSearch.trim().toLocaleLowerCase("uz"));
+  }), [rooms, parentMode, parentFilter, roomSearch]);
   const activeRoom = useMemo(
-    () => rooms.find((r) => r.id === activeRoomId) || rooms[0] || null,
-    [rooms, activeRoomId]
+    () => visibleRooms.find((r) => r.id === activeRoomId) || visibleRooms[0] || null,
+    [visibleRooms, activeRoomId]
   );
 
   const roomKey = JSON.stringify([dbUrl, activeRoom?.id, identity, studioMode]);
@@ -450,8 +457,8 @@ export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMo
         {/* LEFT SIDEBAR: ROOMS + STUDENT CODE LOGIN */}
         <aside className="chat-sidebar">
           <div className="chat-sidebar-head">
-            <h3>Guruhlar</h3>
-            <span className="pill neutral">{rooms.length} ta</span>
+            <h3>{parentMode ? "Suhbatlar" : "Guruhlar"}</h3>
+            <span className="pill neutral">{visibleRooms.length} ta</span>
           </div>
 
           {!studioMode && !cabinetMode && (!me || me.role === "student") && (
@@ -499,8 +506,10 @@ export function ChatPage({ studioMode = false, cabinetMode = false }: { studioMo
           )}
 
           {cabinetMode && me && <div className="chat-cabinet-identity"><strong>{me.name}</strong><small>{me.badge} · Kabinet sessiyasi</small></div>}
+          {parentMode && <div className="pc-chat-filters"><input aria-label="Suhbat qidirish" placeholder="Suhbat qidirish…" value={roomSearch} onChange={e => setRoomSearch(e.target.value)} /><div className="pc-tabs">{([["direct","Shaxsiy"],["groups","Guruhlar"],["legacy","E’lonlar"]] as const).map(([k,label]) => <button type="button" key={k} aria-pressed={parentFilter===k} onClick={()=>{setParentFilter(k);setMobileView("list");}}>{label}</button>)}</div></div>}
           <div className="chat-room-list">
-            {rooms.map((r) => {
+            {parentMode && !visibleRooms.length && <p className="pc-empty">Bu bo‘limda suhbat yo‘q.</p>}
+            {visibleRooms.map((r) => {
               const active = activeRoom?.id === r.id;
               return (
                 <button

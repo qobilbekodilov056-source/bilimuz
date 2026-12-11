@@ -72,6 +72,7 @@ const LearnerCabinetPage = lazy(() => import("./pages-learner").then(m => ({ def
 import { LandingPage } from "./pages-landing";
 const ChatPage = lazy(() => import("./pages-chat").then(m => ({ default: m.ChatPage })));
 const StandalonePricingPage = lazy(() => import("./pages-pricing").then(m => ({ default: m.StandalonePricingPage })));
+const TeacherParentCenter = lazy(() => import("./teacher-parent-center").then(m => ({ default: m.TeacherParentCenter })));
 const ParentPortal = lazy(() => import("./pages-parent").then(m => ({ default: m.ParentPortal })));
 const OwnerPage = lazy(() => import("./pages-owner").then(m => ({ default: m.OwnerPage })));
 import { AccountContext, ConfigContext, DEFAULT_FLAGS, DEFAULT_PLAN_STATE, PlanContext, useConfig, usePlan, type PlanState } from "./app-context";
@@ -135,6 +136,7 @@ const nav = [
   ["journal", "Kurs jurnali", CalendarDays],
   ["assignments", "Vazifalar", ClipboardList],
   ["chat", "Guruhlar chati", MessageCircle],
+  ["parents", "Ota-onalar", Users],
   ["library", "Kutubxona", BookMarked],
   ["analytics", "Analitika", BarChart3],
   ["store", "Savollar do‘koni", Store],
@@ -714,6 +716,7 @@ function App() {
             <Route path="journal" element={<ProGate title="Kurs jurnali" desc="Guruhlar davomati, bilim foizlari jadvali va CSV eksport Ustoz Pro tarifida ochiladi."><JournalPage /></ProGate>} />
             <Route path="assignments" element={<ProGate title="Uyga vazifalar" desc="O‘quvchilarga rasm, fayl va testli uyga vazifalar berish hamda baholash Ustoz Pro tarifida ochiladi."><TeacherAssignmentsPage /></ProGate>} />
             <Route path="chat" element={<FeatureGate enabled={cfg.chat_enabled} title="Jonli Chat"><ProGate title="Guruhlar chati" desc="Har bir sinfingiz uchun yopiq jonli guruh chati va moderatsiya Ustoz Pro tarifida ochiladi."><ChatPage studioMode /></ProGate></FeatureGate>} />
+            <Route path="parents" element={<FeatureGate enabled={cfg.parent_enabled} title="Ota-onalar"><TeacherParentCenter /></FeatureGate>} />
             <Route path="library" element={<ProGate title="Raqamli kutubxona studiosi" desc="Word (.docx) va PDF kitoblarni nashr etish hamda guruhlarga ulashish Ustoz Pro tarifida ochiladi."><LibraryStudio /></ProGate>} />
             <Route path="cards" element={<Cards />} />
             <Route path="analytics" element={<Analytics />} />

@@ -6,7 +6,7 @@ import type { AppEnv,Ctx } from "./types";
 import { guardStudentLookup,invalidStudentLookup } from "./student-security";
 import { normalizeParentPhone,parentNameMatches,PARENT_ACCESS_SECONDS,PARENT_REFRESH_EXPIRES_AT } from "./parent-policy";
 
-import { listTuition,saveTuition,tuitionInput,tuitionMonth } from "./parent-tuition";
+import { listTuition,saveTuition,tuitionInput,tuitionMonth,tashkentDate } from "./parent-tuition";
 import { groupLadder } from "./student-ladder";
 import {chatReady,firebase} from "./chat-firebase";
 import {proof,readMessage,type Message} from "./chat";
@@ -67,6 +67,30 @@ export async function parentSession(c:Ctx):Promise<Device>{
   return d;
 }
 // Teacher routes are mounted inside the existing authenticated, owner-only write middleware.
+parentTeacher.get("/overview",async c=>{
+ const tenant=c.get("principal").tenantId;
+ if(!tenant)fail("O‘qituvchi sessiyasi talab qilinadi",403);
+ c.header("Cache-Control","no-store");
+ const offset=z.coerce.number().int().min(0).max(1000000).parse(c.req.query("offset")||"0");
+ const today=tashkentDate(),month=today.slice(0,7);
+ const cte=`WITH roster AS (
+ SELECT s.id,s.name,s.group_id,g.name group_name,
+ (SELECT COUNT(DISTINCT l.parent_id) FROM parent_student_links l
+ JOIN parent_contacts pc ON pc.tenant_id=l.tenant_id AND pc.id=l.contact_id AND pc.student_id=l.student_id AND pc.phone_hash=l.phone_hash
+ JOIN parent_accounts p ON p.tenant_id=l.tenant_id AND p.id=l.parent_id
+ WHERE l.tenant_id=s.tenant_id AND l.student_id=s.id AND l.revoked_at IS NULL AND pc.revoked_at IS NULL AND p.status='active') parent_count,
+ CASE WHEN pt.id IS NULL THEN 'unset' WHEN pt.exempt=1 THEN 'exempt'
+ WHEN pt.amount_uzs-pt.discount_uzs-pt.paid_uzs<=0 THEN 'paid'
+ WHEN pt.due_date<? THEN 'overdue' WHEN pt.paid_uzs>0 THEN 'partial' ELSE 'unpaid' END tuition_status,
+ CASE WHEN pt.id IS NULL OR pt.exempt=1 THEN 0 ELSE MAX(0,pt.amount_uzs-pt.discount_uzs-pt.paid_uzs) END balance_uzs
+ FROM students s JOIN tenants t ON t.id=s.tenant_id AND t.status='active'
+ LEFT JOIN groups g ON g.tenant_id=s.tenant_id AND g.id=s.group_id
+ LEFT JOIN parent_tuition pt ON pt.tenant_id=s.tenant_id AND pt.student_id=s.id AND pt.billing_month=?
+ WHERE s.tenant_id=? AND s.status='active') `;
+ const summary=await first(c.env.DB,cte+"SELECT COUNT(*) total,COALESCE(SUM(parent_count>0),0) linked,COALESCE(SUM(parent_count=0),0) unlinked,COALESCE(SUM(tuition_status IN ('unpaid','partial')),0) pending,COALESCE(SUM(tuition_status='overdue'),0) overdue,COALESCE(SUM(tuition_status='exempt'),0) exempt FROM roster",today,month,tenant);
+ const items=await rows(c.env.DB,cte+"SELECT * FROM roster ORDER BY name,id LIMIT 50 OFFSET ?",today,month,tenant,offset);
+ return c.json({summary,items,month,offset,limit:50});
+});
 parentTeacher.get("/students/:id/contacts",async c=>{
   const s=await scoped(c,"students",ID.parse(c.req.param("id")));
   const items=await rows(c.env.DB,"SELECT id,phone_last4,created_at,revoked_at FROM parent_contacts WHERE tenant_id=? AND student_id=? ORDER BY created_at DESC",s.tenant_id,s.id);

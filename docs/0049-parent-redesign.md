@@ -1,0 +1,4 @@
+# 0049 — Parent Center / chat-first
+Development branch only. Existing D1 schema, R2, authentication, signing, permissions, historical room IDs and messages are preserved.
+Implemented: separate teacher Parent Center route, scoped roster summary, payment and permission dialogs, separation of student and parent chat lists, parent direct/group/legacy filters; mobile chat-first five-tab native navigation, chat list and bubbles, dark palette and both approved Turnstile paths.
+Still required before publishing: integration tests for new roster/tenant isolation, e2e navigation and visual QA, device test and signed build. Add server-authored assignment/result/tuition chat cards and notification routing with durable idempotency and privacy checks; do not send private data into group chats. Consolidate historical channels only by explicit migration preserving access and messages. Full redesign not certified until these pass.
