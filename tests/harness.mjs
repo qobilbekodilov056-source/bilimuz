@@ -144,8 +144,9 @@ export async function harness({
           firebaseCalls.push([request.method,path]);
           if (request.method === "GET") {
             if (path.endsWith("/messages")) {
-              if (url.searchParams.get("limitToLast")!=="200") return new Response("Unbounded read",{status:400});
-              return Response.json(Object.fromEntries([...firebaseData.entries()].filter(([k])=>k.startsWith(path+"/")).map(([k,v])=>[k.slice(path.length+1),v])));
+              const limit=url.searchParams.get("limitToLast");
+              if (!["100","200"].includes(limit) || url.searchParams.get("orderBy")!=='"$key"') return new Response("Unbounded read",{status:400});
+              return Response.json(Object.fromEntries([...firebaseData.entries()].filter(([k])=>k.startsWith(path+"/")).map(([k,v])=>[k.slice(path.length+1),v]).sort(([a],[b])=>a<b?-1:a>b?1:0).slice(-Number(limit))));
             }
             return Response.json(firebaseData.get(path) ?? null);
           }
