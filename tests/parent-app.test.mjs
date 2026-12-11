@@ -87,3 +87,24 @@ it("records monthly tuition, isolates parents and handles full payments and exem
  expect(exempt.status,exempt.text).toBe(200);
  expect(exempt.data).toMatchObject({status:"exempt",balance_uzs:0,reminder:null});
 },60000);
+
+it("Parent Center counts only the authenticated teacher’s roster and child activity excludes foreign or archived assignments",async()=>{
+ const overview=teacher+"/overview";
+ const unauth=await h.request(overview);expect(unauth.status).toBeGreaterThanOrEqual(400);
+ const s=await start();expect(s.status,s.text).toBe(201);
+ const own=await h.request(overview,a);expect(own.status,own.text).toBe(200);
+ expect(own.data.summary).toMatchObject({total:2,linked:1,unlinked:1});
+ expect(own.data.items.map(x=>x.id).sort()).toEqual(["parent-child-a","parent-child-b"]);
+ expect(own.data.items[0]).not.toHaveProperty("student_code");
+ const other=await h.request(overview,b);expect(other.status,other.text).toBe(200);
+ expect(other.data.summary).toMatchObject({total:1,linked:0,unlinked:1});
+ for(const [id,tenant,target,status] of [["own-task",a.tid,"parent-child-a","active"],["sibling-task",a.tid,"parent-child-b","active"],["archived-task",a.tid,"parent-child-a","archived"],["foreign-task",b.tid,"parent-child-other","active"]]){
+  await h.db.prepare("INSERT INTO assignments(id,tenant_id,target_student_id,title,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)").bind(id,tenant,target,id,status,tick(),tick()).run();
+ }
+ const headers={Authorization:"Bearer "+s.data.access_token};
+ const path=root+"/children/parent-child-a/activity",activity=await h.request(path,{headers});
+ expect(activity.status,activity.text).toBe(200);
+ expect(activity.data.items.map(x=>x.id)).toEqual(["assignment:own-task"]);
+ expect((await h.request(root+"/children/parent-child-b/activity",{headers})).status).toBe(404);
+ expect((await h.request(root+"/children/parent-child-other/activity",{headers})).status).toBe(404);
+},60000);

@@ -237,6 +237,28 @@ for(const scope of ["groups","students"] as const){
   return c.json({ok:true});
  });
 }
+// A read-only, current-state feed. Stable IDs prevent duplicate cards. No new
+// chat rooms or Firebase messages; private child data never enters a group.
+async function childActivity(c:Ctx,s:Awaited<ReturnType<typeof linkedChild>>){
+ const tasks=await rows<{id:string;title:string;due_at:number|null;max_score:number;created_at:number;submission_status:string|null;score:number|null;graded_at:number|null}>(c.env.DB,
+ "SELECT a.id,a.title,a.due_at,a.max_score,a.created_at,sub.status submission_status,sub.score,sub.graded_at FROM assignments a LEFT JOIN assignment_submissions sub ON sub.tenant_id=a.tenant_id AND sub.assignment_id=a.id AND sub.student_id=? WHERE a.tenant_id=? AND a.status<>'archived' AND (a.group_id IS NULL OR a.group_id=?) AND (a.target_student_id IS NULL OR a.target_student_id=?) ORDER BY a.created_at DESC LIMIT 50",s.id,s.tenant_id,s.group_id,s.id);
+ const results=await rows<{id:string;title:string;percentage:number;score:number;max_score:number;submitted_at:number}>(c.env.DB,
+ "SELECT a.id,ca.title,a.percentage,a.score,a.max_score,a.submitted_at FROM attempts a JOIN cards ca ON ca.tenant_id=a.tenant_id AND ca.id=a.card_id WHERE a.tenant_id=? AND a.student_id=? AND a.status='submitted' AND CASE WHEN json_valid(ca.settings_json) THEN json_extract(ca.settings_json,'$.show_results')=1 ELSE 0 END ORDER BY a.submitted_at DESC LIMIT 30",s.tenant_id,s.id);
+ const tuition=(await listTuition(c,s.tenant_id,s.id)).items.slice(0,6);
+ const items:{id:string;kind:"assignment"|"result"|"tuition";title:string;body:string;ts:number}[]=[];
+ for(const a of tasks){
+  const graded=a.submission_status==="graded";
+  const due=a.due_at?new Date(a.due_at*1000+5*3600000).toISOString().slice(0,16).replace("T"," "):"Belgilanmagan";
+  items.push({id:"assignment:"+a.id,kind:"assignment",title:graded?"Vazifa baholandi":"Vazifa",body:a.title+" · "+(graded?"Ball: "+a.score+"/"+a.max_score:"Muddat: "+due+" · Maksimal ball: "+a.max_score),ts:(graded&&a.graded_at?a.graded_at:a.created_at)*1000});
+ }
+ for(const a of results)items.push({id:"result:"+a.id,kind:"result",title:"Test natijasi",body:a.title+" · "+a.percentage+"% · "+a.score+"/"+a.max_score+" ball",ts:a.submitted_at*1000});
+ for(const a of tuition)items.push({id:"tuition:"+a.id,kind:"tuition",title:a.exempt?"To‘lovdan ozod":a.status==="paid"?"To‘lov tasdiqlandi":a.status==="overdue"?"To‘lov muddati o‘tdi":"Oylik to‘lov",body:a.billing_month+" · "+(a.exempt?"Imtiyoz":a.status==="paid"?"To‘langan":"Qoldiq: "+a.balance_uzs+" so‘m · "+a.due_date),ts:a.updated_at*1000});
+ return items.sort((a,b)=>a.ts-b.ts||a.id.localeCompare(b.id)).slice(-80);
+}
+parentApp.get("/children/:id/activity",async c=>{
+ const s=await linkedChild(c);
+ return c.json({items:await childActivity(c,s)});
+});
 parentApp.get("/children/:id/chat",async c=>{
  const s=await linkedChild(c);
  if(!chatReady(c.env,await settings(c.env)))return c.json({enabled:false,rooms:[]});
@@ -247,10 +269,10 @@ async function parentChatAccess(c:Ctx){
  if(!chatReady(c.env,await settings(c.env)))fail("Chat vaqtincha ishlamayapti",503);
  const room=(await parentRooms(c.env,s.tenant_id,s.id,s.group_id)).find(r=>r.id===c.req.param("room"));
  if(!room)fail("Chat guruhi topilmadi",404);
- return {d,room};
+ return {d,room,s};
 }
 parentApp.get("/children/:id/chat/:room",async c=>{
- const {room}=await parentChatAccess(c);
+ const {room,d,s}=await parentChatAccess(c);
  const raw=await firebase(c.env,["rooms",room.id,"messages"],"GET",undefined,{orderBy:'"$key"',limitToLast:"100"});
  const items=[];
  for(const [mid,value] of Object.entries(raw&&typeof raw==="object"?raw:{})){
@@ -258,9 +280,10 @@ parentApp.get("/children/:id/chat/:room",async c=>{
   const m=await readMessage(c,room.id,mid,value);
   if(!m)continue;
   if((room.mode==="announcements"||room.channel==="announcements")&&!(m.verified&&m.senderRole==="teacher"&&m.announcement===true))continue;
-  items.push({id:mid,senderName:m.senderName,senderRole:m.senderRole,senderBadge:m.senderBadge,text:m.text,ts:m.ts});
+  items.push({id:mid,senderName:m.senderName,senderRole:m.senderRole,senderBadge:m.senderBadge,text:m.text,ts:m.ts,mine:m.verified&&m.senderId==="par_"+d.parent_id});
  }
- return c.json({items:items.sort((a,b)=>a.ts-b.ts),canWrite:room.canWrite});
+ const activities=room.channel==="teacher_direct"&&(room.mode==="read"||room.mode==="write")?await childActivity(c,s):[];
+ return c.json({items:items.sort((a,b)=>a.ts-b.ts),canWrite:room.canWrite,activities});
 });
 parentApp.post("/children/:id/chat/:room",async c=>{
  const {room,d}=await parentChatAccess(c);

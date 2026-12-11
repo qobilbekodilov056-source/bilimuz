@@ -9,6 +9,10 @@ import com.google.firebase.FirebaseOptions;
 import com.google.firebase.messaging.FirebaseMessaging;
 import android.app.AlertDialog;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import java.util.ArrayList;
+import java.util.Comparator;
 import android.graphics.Color;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -42,7 +46,12 @@ public final class MainActivity extends Activity {
  private int ink=0xff142139,muted=0xff586a80,green=0xff1463db,bg=0xfff4f7fb,line=0xffdce5f0,surface=Color.WHITE,soft=0xffe5efff;
  private ScrollView scroll;
  private JSONObject currentRoom;
- private boolean roomVisible=false;
+ private boolean roomVisible=false,foreground=false,polling=false;
+ private final Handler handler=new Handler(Looper.getMainLooper());
+ private Runnable roomPoll;
+ private String roomEndpoint="",lastRoomSnapshot="";
+ private EditText messageInput;
+ private Button messageSend;
  private ParentApi api;
  private LinearLayout root,content;
  private TextView status;
@@ -69,8 +78,9 @@ public final class MainActivity extends Activity {
   FirebaseMessaging.getInstance().getToken().addOnSuccessListener(token->worker.execute(()->{try{api.post("/devices/push",ParentApi.obj("token",token));}catch(Exception ignored){}}));
  }
  @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){super.onRequestPermissionsResult(code,permissions,results);if(code==77&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)syncPush();}
- @Override protected void onResume(){super.onResume();if(profile!=null)syncPush();}
- @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
+ @Override protected void onResume(){super.onResume();foreground=true;if(profile!=null)syncPush();scheduleRoomPoll();}
+ @Override protected void onPause(){foreground=false;cancelRoomPoll();super.onPause();}
+ @Override protected void onDestroy(){cancelRoomPoll();worker.shutdownNow();super.onDestroy();}
  private int dp(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
  private GradientDrawable shape(int fill,int radius,boolean border){GradientDrawable d=new GradientDrawable();d.setColor(fill);d.setCornerRadius(dp(radius));if(border)d.setStroke(dp(1),line);return d;}
  private LinearLayout vertical(){LinearLayout v=new LinearLayout(this);v.setOrientation(LinearLayout.VERTICAL);return v;}
@@ -81,7 +91,7 @@ public final class MainActivity extends Activity {
  private void caption(String s){add(content,text(s,13,muted,false),12);}
  private Button button(String value,boolean primary,Runnable click){Button b=new Button(this);b.setText(value);b.setAllCaps(false);b.setTextColor(primary?Color.WHITE:green);b.setTextSize(14);b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));b.setPadding(dp(10),dp(6),dp(10),dp(6));b.setBackground(shape(primary?0xff1463db:surface,10,!primary));b.setOnClickListener(v->{if(!busy)click.run();});return b;}
  private void shell(String heading){
-  roomVisible=false;currentRoom=null;
+  cancelRoomPoll();roomVisible=false;currentRoom=null;messageInput=null;messageSend=null;lastRoomSnapshot="";roomEndpoint="";
   root=vertical();root.setBackgroundColor(bg);root.setPadding(dp(14),dp(10),dp(14),dp(6));setContentView(root);
   add(root,text("BilimUZ  /  Parent",12,green,true),4);add(root,title(heading),10);
   status=text("",13,muted,false);status.setVisibility(View.GONE);add(root,status,8);
@@ -176,8 +186,16 @@ public final class MainActivity extends Activity {
    for(int i=0;i<list.length();i++){JSONObject n=list.optJSONObject(i);LinearLayout c=card(display(n,"title"));detail(c,display(n,"body"));detail(c,date(n.optLong("created_at")));}
   });
  }
+ private void openActivity(){
+  shell("Ta’lim xabarlari");add(content,button("‹ Chatlar",false,()->navigate("chat")),10);
+  run(()->api.get(path("activity")),r->{JSONArray items=array(r,"items");if(items.length()==0)caption("Hozircha ta’lim xabarlari yo‘q.");for(int i=items.length()-1;i>=0;i--)activityCard(items.optJSONObject(i));});
+ }
+ private void activityCard(JSONObject x){
+  if(x==null)return;String kind=x.optString("kind");LinearLayout c=card(display(x,"title"));c.setBackground(shape(soft,14,true));detail(c,display(x,"body"));detail(c,date(x.optLong("ts")/1000));String dest="assignment".equals(kind)?"tasks":"result".equals(kind)?"results":"tuition";add(c,button("Batafsil",false,()->navigate(dest)),0);
+ }
  private void renderChatRooms(){
   LinearLayout tools=horizontal();for(Button b:new Button[]{button("Bildirishnomalar",false,this::openNotices),button("Yangilash",false,()->navigate("chat"))}){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(44),1);p.setMargins(dp(2),0,dp(2),0);tools.addView(b,p);}add(content,tools,12);
+  add(content,button("Ta’lim xabarlari  ›",false,this::openActivity),10);
   final String target=childId;
   run(()->api.get(path("chat")),r->{if(!target.equals(childId)||!tab.equals("chat"))return;JSONArray list=array(r,"rooms");
    if(!r.optBoolean("enabled")){caption("Chat vaqtincha ishlamayapti.");return;}
@@ -193,18 +211,41 @@ public final class MainActivity extends Activity {
   boolean direct="teacher_direct".equals(room.optString("channel"));TextView avatar=text(direct?"O‘":"G",16,green,true);avatar.setGravity(Gravity.CENTER);avatar.setBackground(shape(soft,24,false));row.addView(avatar,new LinearLayout.LayoutParams(dp(46),dp(46)));
   LinearLayout copy=vertical();copy.setPadding(dp(12),0,dp(6),0);add(copy,text(display(room,"title"),15,ink,true),4);add(copy,text(room.optBoolean("canWrite")?"Xabar yozish mumkin":"Faqat o‘qish",12,muted,false),0);row.addView(copy,new LinearLayout.LayoutParams(0,-2,1));row.addView(text("›",24,muted,false));row.setFocusable(true);row.setOnClickListener(v->{if(!busy)openChatRoom(room);});add(parent,row,7);
  }
- @Override public void onBackPressed(){if(roomVisible&&!busy){navigate("chat");return;}if(profile!=null&&!tab.equals("chat")&&!busy){navigate("chat");return;}super.onBackPressed();}
+ @Override public void onBackPressed(){if(roomVisible&&!busy){navigate("chat");return;}if(profile!=null&&tab.equals("chat")&&messageInput==null&&!busy&&currentRoom==null){super.onBackPressed();return;}if(profile!=null&&!tab.equals("chat")&&!busy){navigate("chat");return;}super.onBackPressed();}
+ private void cancelRoomPoll(){if(roomPoll!=null){handler.removeCallbacks(roomPoll);roomPoll=null;}}
+ private void scheduleRoomPoll(){
+  cancelRoomPoll();if(!foreground||!roomVisible||isFinishing()||isDestroyed())return;
+  roomPoll=()->{if(!foreground||!roomVisible)return;if(!busy&&!polling)refreshRoom();else scheduleRoomPoll();};handler.postDelayed(roomPoll,6000);
+ }
+ private void refreshRoom(){
+  if(polling||!roomVisible||isDestroyed())return;polling=true;JSONObject selected=currentRoom;String endpoint=roomEndpoint;
+  worker.execute(()->{try{JSONObject r=api.get(endpoint);runOnUiThread(()->{polling=false;if(isFinishing()||isDestroyed())return;if(roomVisible&&currentRoom==selected){message("",false);renderConversation(r,false);}scheduleRoomPoll();});}
+   catch(Exception e){runOnUiThread(()->{polling=false;if(isFinishing()||isDestroyed())return;if(roomVisible&&currentRoom==selected){if(e instanceof ParentApi.ApiError){int code=((ParentApi.ApiError)e).status;if(code==401){profile=null;overview=null;childId="";login();message("Sessiya tugagan. Qayta kiring.",true);return;}if(code==403||code==404){navigate("chat");message("Suhbatga ruxsat o‘zgargan.",true);return;}}message("Ulanish uzildi. Qayta ulanmoqda…",true);}scheduleRoomPoll();});}});
+ }
+ private void renderConversation(JSONObject r,boolean forceBottom){
+  boolean canWrite=r.optBoolean("canWrite");if(messageInput!=null){messageInput.setEnabled(canWrite);messageSend.setEnabled(canWrite);messageInput.setHint(canWrite?"Xabar yozing…":"Faqat o‘qish");}
+  String snapshot=array(r,"items").toString()+array(r,"activities").toString()+canWrite;if(snapshot.equals(lastRoomSnapshot)&&!forceBottom)return;
+  lastRoomSnapshot=snapshot;boolean bottom=forceBottom||scroll.getChildAt(0).getHeight()-scroll.getHeight()-scroll.getScrollY()<dp(80);
+  content.removeAllViews();ArrayList<JSONObject> combined=new ArrayList<>();JSONArray messages=array(r,"items"),activities=array(r,"activities");
+  for(int i=0;i<messages.length();i++){JSONObject x=messages.optJSONObject(i);if(x!=null)combined.add(x);}
+  for(int i=0;i<activities.length();i++){JSONObject x=activities.optJSONObject(i);if(x!=null)combined.add(x);}
+  combined.sort(Comparator.comparingLong(x->x.optLong("ts")));
+  if(combined.isEmpty())caption("Suhbatni boshlang.");
+  for(JSONObject m:combined){
+   if(m.has("kind")){activityCard(m);continue;}
+   boolean mine=m.optBoolean("mine");LinearLayout bubble=vertical();bubble.setPadding(dp(12),dp(9),dp(12),dp(9));bubble.setBackground(shape(mine?soft:surface,16,!mine));
+   if(!mine)add(bubble,text(display(m,"senderName"),12,green,true),4);add(bubble,text(display(m,"text"),15,ink,false),4);TextView when=text(date(m.optLong("ts")/1000),10,muted,false);when.setGravity(Gravity.END);add(bubble,when,0);
+   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.gravity=mine?Gravity.END:Gravity.START;p.bottomMargin=dp(8);p.leftMargin=mine?dp(38):0;p.rightMargin=mine?0:dp(38);content.addView(bubble,p);
+  }
+  if(bottom)scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
+ }
  private void openChatRoom(JSONObject room){
-  shell(display(room,"title"));roomVisible=true;currentRoom=room;
-  LinearLayout top=horizontal();top.addView(button("‹ Chatlar",false,()->navigate("chat")),new LinearLayout.LayoutParams(0,dp(44),1));top.addView(button("Yangilash",false,()->openChatRoom(room)),new LinearLayout.LayoutParams(0,dp(44),1));root.addView(top,2,new LinearLayout.LayoutParams(-1,-2));
-  final String endpoint=path("chat/"+Uri.encode(room.optString("id")));
-  run(()->api.get(endpoint),r->{if(!tab.equals("chat")||!roomVisible||currentRoom!=room)return;JSONArray list=array(r,"items");
-   if(list.length()==0)caption("Suhbatni boshlang.");
-   String myId=profile.optJSONObject("parent").optString("id");
-   for(int i=0;i<list.length();i++){JSONObject m=list.optJSONObject(i);boolean mine=myId.equals(m.optString("senderId"));LinearLayout bubble=vertical();bubble.setPadding(dp(12),dp(9),dp(12),dp(9));bubble.setBackground(shape(mine?soft:surface,16,!mine));if(!mine)add(bubble,text(display(m,"senderName"),12,green,true),4);add(bubble,text(display(m,"text"),15,ink,false),4);TextView when=text(date(m.optLong("ts")/1000),10,muted,false);when.setGravity(Gravity.END);add(bubble,when,0);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.gravity=mine?Gravity.END:Gravity.START;p.bottomMargin=dp(8);p.leftMargin=mine?dp(38):0;p.rightMargin=mine?0:dp(38);content.addView(bubble,p);}
-   if(r.optBoolean("canWrite")){LinearLayout composer=horizontal();composer.setPadding(dp(5),dp(6),dp(5),dp(3));EditText input=new EditText(this);input.setHint("Xabar yozing…");input.setTextSize(15);input.setTextColor(ink);input.setHintTextColor(muted);input.setMaxLines(4);input.setPadding(dp(12),dp(10),dp(12),dp(10));input.setBackground(shape(surface,18,true));composer.addView(input,new LinearLayout.LayoutParams(0,-2,1));Button send=button("Yuborish",true,()->{String value=val(input);if(value.isEmpty()||value.length()>1000)return;run(()->api.post(endpoint,ParentApi.obj("text",value)),ok->{((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);openChatRoom(room);});});composer.addView(send,new LinearLayout.LayoutParams(-2,dp(44)));root.addView(composer);}else add(root,text("Faqat o‘qish rejimi",12,muted,false),4);
-   scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
-  });
+  shell(display(room,"title"));roomVisible=true;currentRoom=room;roomEndpoint=path("chat/"+Uri.encode(room.optString("id")));
+  LinearLayout top=horizontal();top.addView(button("‹ Chatlar",false,()->navigate("chat")),new LinearLayout.LayoutParams(0,dp(44),1));top.addView(button("Yangilash",false,this::refreshRoom),new LinearLayout.LayoutParams(0,dp(44),1));root.addView(top,2,new LinearLayout.LayoutParams(-1,-2));
+  final String endpoint=roomEndpoint;
+  LinearLayout composer=horizontal();composer.setPadding(dp(5),dp(6),dp(5),dp(3));EditText input=new EditText(this);input.setHint("Yuklanmoqda…");input.setTextSize(15);input.setTextColor(ink);input.setHintTextColor(muted);input.setMaxLines(4);input.setPadding(dp(12),dp(10),dp(12),dp(10));input.setBackground(shape(surface,18,true));input.setEnabled(false);composer.addView(input,new LinearLayout.LayoutParams(0,-2,1));
+  Button send=button("Yuborish",true,()->{String value=val(input);if(value.isEmpty()||value.length()>1000||!roomVisible||currentRoom!=room)return;run(()->api.post(endpoint,ParentApi.obj("text",value)),ok->{if(roomVisible&&currentRoom==room){input.setText("");refreshRoom();}});});send.setEnabled(false);composer.addView(send,new LinearLayout.LayoutParams(-2,dp(44)));root.addView(composer);messageInput=input;messageSend=send;
+  run(()->api.get(endpoint),r->{if(roomVisible&&currentRoom==room){renderConversation(r,true);scheduleRoomPoll();}});
  }
  private LinearLayout card(String heading){LinearLayout c=vertical();c.setPadding(dp(14),dp(14),dp(14),dp(14));c.setBackground(shape(surface,12,true));if(!heading.isEmpty())add(c,text(heading,17,ink,true),9);add(content,c,10);return c;}
  private void detail(LinearLayout c,String s){add(c,text(s,14,muted,false),6);}
