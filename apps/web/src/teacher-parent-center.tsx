@@ -21,7 +21,7 @@ export function TeacherParentCenter(){
  const s=data.data?.summary;
  const filter=(name:string)=>name.toLocaleLowerCase("uz").includes(search.trim().toLocaleLowerCase("uz"));
  const select=(value:typeof tab)=>{setTab(value);setSearch("");setOffset(0);};
- return <section className="parent-center">
+ return <section className="parent-center" data-tab={tab}>
  <header className="pc-header"><div><span className="pc-kicker">BILIMUZ · PARENT CENTER</span><h1>Ota-onalar</h1><p>Farzandlar ta’limi, suhbatlar va oylik to‘lovlar.</p></div><button className="btn secondary" onClick={data.reload}>Yangilash</button></header>
  {data.error!=null&&<ErrorBox error={data.error} retry={data.reload}/>}
  <div className="pc-stats">{([{name:"O‘quvchilar",value:s?.total,Icon:Users},{name:"Bog‘langan",value:s?.linked,Icon:Link2},{name:"Bog‘lanmagan",value:s?.unlinked,Icon:Users},{name:"Kutilayotgan",value:s?.pending,Icon:CreditCard},{name:"Kechikkan",value:s?.overdue,Icon:AlertCircle},{name:"Imtiyozli",value:s?.exempt,Icon:CreditCard}]).map(({name,value,Icon})=><div className="pc-stat" key={name}><Icon size={19}/><span>{name}</span><strong>{data.loading?"…":value??"—"}</strong></div>)}</div>
