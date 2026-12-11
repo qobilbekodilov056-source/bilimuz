@@ -29,13 +29,13 @@ import {
   Bell,
   Volume2,
   VolumeX,
-  UserRound,
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { Challenge } from "./pages-auth";
 import { ChatPage } from "./pages-chat";
 import { StudentDuelPanel } from "./student-duel-panel";
 import { useStudentNoticeSound } from "./student-notice-sound";
+import { StudentProfileAvatar,StudentPhotoDialog } from "./student-profile-photo";
 import "./student-workspace.css";
 import { Busy, Empty, ErrorBox, Field, Modal, Pill, useData, useToast } from "./ui";
 import { openCertificatePrint } from "./cert-pdf";
@@ -193,7 +193,7 @@ function ActivitySparkline({ tests, avg }: { tests: any[]; avg: number | null })
 type NavTab = "textbooks" | "dashboard" | "hw" | "tests" | "attendance" | "rating" | "shop" | "games" | "chat" | "duel";
 
 const SESSION_KEY = "bilimuz_student_session";
-type CabinetSession = { student_id: string; code: string; expires_at: number };
+type CabinetSession = { student_id: string; code: string; expires_at: number; photo_version?:string|null };
 type StudentNotice = { id: string; kind: string; title: string; detail: string; ts: number };
 function storeStudentSession(session: CabinetSession) {
   try {
@@ -216,6 +216,7 @@ export function StudentCabinetPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const [session,setSession] = useState<CabinetSession|null>(null);
+  const [photoOpen,setPhotoOpen]=useState(false);
   const sound=useStudentNoticeSound(session?.student_id??null);
   const [checkingSession,setCheckingSession] = useState(true);
   const [loginBusy,setLoginBusy] = useState(false);
@@ -465,6 +466,7 @@ export function StudentCabinetPage() {
   if (!activeCode) {
     return (
       <div className="student-workspace mg-backdrop">
+      {photoOpen&&session&&<StudentPhotoDialog key={session.student_id} studentId={session.student_id} version={session.photo_version??null} close={()=>setPhotoOpen(false)} onChange={version=>setSession(current=>current?{...current,photo_version:version}:current)}/> }
         <div className="mg-login-card">
           <Link to="/" className="mg-back-pill">
             <ArrowLeft size={15} /> Bosh sahifa
@@ -622,10 +624,11 @@ export function StudentCabinetPage() {
                 <button
                   type="button"
                   className="mg-user-top"
-                  onClick={() => setTab("shop")}
-                  title="Do‘kon va profil sozlamalari"
+                  onClick={() => setPhotoOpen(true)}
+                  title="Profil rasmini o‘zgartirish"
+                  aria-label="Profil rasmini o‘zgartirish"
                 >
-                  <span className="student-avatar"><UserRound size={18}/></span>
+                  <StudentProfileAvatar studentId={session!.student_id} version={session?.photo_version??null}/>
                 </button>
               )}
             </div>
@@ -663,7 +666,7 @@ export function StudentCabinetPage() {
                   <div className="mg-stack">
                     {/* Equipped Banner & Gamer Identity Featured Glow Card */}
                     <section className="mg-card student-overview">
-                      <div className="student-overview-head"><span className="student-avatar student-avatar-lg"><UserRound size={24}/></span><div><h2>{st.name}</h2><p className="muted">{st.group_name || "Umumiy"} · {pData?.student?.center_name || "Bilim UZ"}</p></div></div>
+                      <div className="student-overview-head"><button type="button" className="student-photo-trigger" aria-label="Profil rasmini yuklash" onClick={()=>setPhotoOpen(true)}><StudentProfileAvatar studentId={session!.student_id} version={session?.photo_version??null} large/></button><div><h2>{st.name}</h2><p className="muted">{st.group_name || "Umumiy"} · {pData?.student?.center_name || "Bilim UZ"}</p></div></div>
                       <div className="student-stats">
                         <div><small>Test natijasi</small><strong>{pData?.tests?.avg_percent ?? "—"}%</strong></div>
                         <div><small>Vazifalar</small><strong>{hwSum ? hwSum.submitted+"/"+hwSum.total : "0/0"}</strong></div>

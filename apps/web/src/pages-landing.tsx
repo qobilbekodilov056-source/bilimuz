@@ -362,6 +362,12 @@ export function LandingPage() {
           </div>
 
           <div className="lp-spot-copy">
+            <div className="lp-parent-download">
+              <span className="lp-apk-badge">OTA-ONALAR UCHUN · ANDROID</span>
+              <h3>BilimUZ Parent</h3>
+              <p>Farzandingizning test natijalari, davomat, reyting, uy vazifalari va oylik to‘lovlarini kuzating.</p>
+              {cfg.parent_apk_enabled ? <a className="lp-apk-btn" href="/api/v2/app/bilimuz-parent.apk" download="BilimUZ-Parent.apk"><ArrowDownToLine size={15}/> Ota-ona ilovasini yuklab olish</a> : <span className="lp-parent-pending">Ilova sinov bosqichida</span>}
+            </div>
             <h2>{spotlightData.title}</h2>
             <p>{spotlightData.text}</p>
             <div className="lp-role-pills">

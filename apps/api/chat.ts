@@ -9,10 +9,13 @@ import { chatReady, firebase } from "./chat-firebase";
 import { hasTeacherFeature } from "./plan-engine";
 import { guardStudentLookup, invalidStudentLookup } from "./student-security";
 import { cabinetSession } from "./student-cabinet";
+import {teacherParentRooms} from "./parent-room-policy";
+import type {ParentChannel} from "./parent-policy";
+import {queueChatNotice} from "./parent-notifications";
 
 export const chatRoutes = new Hono<AppEnv>();
-export type ChatRoomMeta = { id: string; title: string; subtitle: string; type: "public" | "group"; canModerate: boolean };
-type ChatUser = { id: string; name: string; role: "student" | "guest" | "teacher" | "owner"; badge: string; code?: string };
+export type ChatRoomMeta = { id: string; title: string; subtitle: string; type: "public" | "group"; canModerate: boolean; channel?: ParentChannel };
+type ChatUser = { id: string; name: string; role: "student" | "guest" | "teacher" | "owner" | "parent"; badge: string; code?: string };
 type Access = { me: ChatUser; rooms: ChatRoomMeta[] };
 const PUBLIC: ChatRoomMeta = { id: "public_all", title: "Bilim UZ Umumiy Chat", subtitle: "Barcha o‘quvchi va o‘qituvchilar uchun ochiq guruh", type: "public", canModerate: false };
 const COOKIE = "bilimuz_chat";
@@ -41,6 +44,7 @@ async function studioAccess(c: Ctx, write = false): Promise<Access> {
   const groups = await groupChatAllowed(c,p.tenantId!) ? await rows(c.env.DB,"SELECT id,name FROM groups WHERE tenant_id=? ORDER BY name",p.tenantId) : [];
   const rooms: ChatRoomMeta[] = [];
   for (const g of groups) rooms.push({id:await groupRoomId(p.tenantId!,g.id),title:g.name,subtitle:"Yopiq guruh",type:"group",canModerate:true});
+  if(c.env.PARENT_APP_ENABLED==="true"&&await groupChatAllowed(c,p.tenantId!))rooms.push(...await teacherParentRooms(c.env,p.tenantId!));
   return {me:{id:"tch_"+p.userId,name:p.name || "O‘qituvchi",role:"teacher",badge:"O‘qituvchi"},rooms:[...rooms,{...PUBLIC}]};
 }
 async function claims(c: Ctx) {
@@ -117,22 +121,22 @@ async function authorize(c: Ctx, write = false) {
   else await rate(c,"chat-read-ip",600,60);
   return {me:access.me,room,path:["rooms",room.id]};
 }
-const messageSchema = z.object({senderId:keySchema,senderName:z.string().max(160),senderRole:z.enum(["student","guest","teacher","owner","legacy"]),senderBadge:z.string().max(160).optional().default(""),text:z.string().max(1000),ts:z.number().int().nonnegative().max(8640000000000000),replyTo:z.object({id:keySchema,senderName:z.string().max(160),text:z.string().max(120)}).nullish().transform(v=>v||null)});
-type Message = z.infer<typeof messageSchema>;
+const messageSchema = z.object({senderId:keySchema,senderName:z.string().max(160),senderRole:z.enum(["student","guest","teacher","owner","parent","legacy"]),senderBadge:z.string().max(160).optional().default(""),text:z.string().max(1000),announcement:z.boolean().optional(),ts:z.number().int().nonnegative().max(8640000000000000),replyTo:z.object({id:keySchema,senderName:z.string().max(160),text:z.string().max(120)}).nullish().transform(v=>v||null)});
+export type Message = z.infer<typeof messageSchema>;
 let messageKey: { secret: string; key: CryptoKey } | undefined;
-async function proof(c: Ctx, room: string, mid: string, m: Message) {
+export async function proof(c: Ctx, room: string, mid: string, m: Message) {
   const raw = c.env.CHAT_SESSION_SECRET || "";
   const key = messageKey && messageKey.secret === raw ? messageKey.key : await crypto.subtle.importKey("raw",secret(c),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
   messageKey = { secret:raw, key };
-  return b64url(new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(JSON.stringify(["message-v1",room,mid,m.senderId,m.senderName,m.senderRole,m.senderBadge,m.text,m.ts,m.replyTo ? [m.replyTo.id,m.replyTo.senderName,m.replyTo.text] : null])))));
+  return b64url(new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(JSON.stringify(["message-v1",room,mid,m.senderId,m.senderName,m.senderRole,m.senderBadge,m.text,m.ts,m.replyTo ? [m.replyTo.id,m.replyTo.senderName,m.replyTo.text] : null,...(m.announcement===true?["teacher-announcement-v1"]:[])])))));
 }
-async function readMessage(c: Ctx, room: string, mid: string, raw: unknown) {
+export async function readMessage(c: Ctx, room: string, mid: string, raw: unknown) {
   const parsed = messageSchema.safeParse(raw);
   if (!parsed.success) return null;
   const m = parsed.data;
   const verified = typeof (raw as {proof?:unknown}).proof === "string" && (raw as {proof:string}).proof === await proof(c,room,mid,m);
   // Old client-written messages remain visible, but are not trusted as staff messages.
-  return verified ? {...m,verified:true} : {...m,senderRole:"legacy" as const,senderBadge:"",verified:false};
+  return verified ? {...m,verified:true} : {...m,senderRole:"legacy" as const,senderBadge:"",announcement:false,verified:false};
 }
 chatRoutes.get("/rooms/:room",async c=>{
   const {me,room,path}=await authorize(c);
@@ -151,7 +155,8 @@ chatRoutes.get("/rooms/:room",async c=>{
 });
 chatRoutes.post("/rooms/:room/messages",async c=>{
   const {me,room,path}=await authorize(c,true);
-  const d=await body(c,z.object({text:z.string().trim().min(1).max(1000),guestName:z.string().trim().max(40).optional(),replyId:keySchema.optional()}).strict());
+  const d=await body(c,z.object({text:z.string().trim().min(1).max(1000),guestName:z.string().trim().max(40).optional(),replyId:keySchema.optional(),announcement:z.boolean().optional()}).strict());
+  if(d.announcement&&me.role!=="teacher")fail("Faqat o‘qituvchi e’lon yuborishi mumkin",403);
   if (me.role === "guest") { if (!d.guestName || d.guestName.length<2) fail("Mehmon ismini kiriting",422); me.name=d.guestName; }
   await rate(c,"chat-send",15,60,me.id);
   const mute=await firebase(c.env,[...path,"mutes",me.id]);
@@ -163,8 +168,9 @@ chatRoutes.post("/rooms/:room/messages",async c=>{
     replyTo={id:d.replyId,senderName:m.senderName,text:m.text.slice(0,120)};
   }
   const ts=Date.now(), mid=String(ts).padStart(13,"0")+"_"+id();
-  const m: Message={senderId:me.id,senderName:me.name.slice(0,160),senderRole:me.role,senderBadge:me.badge.slice(0,160),text:d.text,ts,replyTo};
+  const m: Message={senderId:me.id,senderName:me.name.slice(0,160),senderRole:me.role,senderBadge:me.badge.slice(0,160),text:d.text,ts,replyTo,...(me.role==="teacher"&&(room.channel==="announcements"||d.announcement)?{announcement:true}:{})};
   await firebase(c.env,[...path,"messages",mid],"PUT",{...m,proof:await proof(c,room.id,mid,m)});
+  if(me.role==="teacher"&&room.type==="group"&&c.get("principal")?.tenantId){const tenant=c.get("principal").tenantId!;c.executionCtx.waitUntil(queueChatNotice(c.env,tenant,room.id,mid,m.announcement===true).catch(()=>console.warn("PARENT_CHAT_NOTICE_FAILED")));}
   return c.json({ok:true,id:mid},201);
 });
 chatRoutes.delete("/rooms/:room/messages/:message",async c=>{
@@ -196,7 +202,7 @@ chatRoutes.put("/rooms/:room/mutes/:sender",async c=>{
   if (!room.canModerate) fail("Ruxsat yo‘q",403);
   const sender=keySchema.parse(c.req.param("sender"));
   const d=await body(c,z.object({minutes:z.number().int().min(1).max(60)}).strict());
-  if (!/^(stu_|gst_)/.test(sender)) fail("Faqat o‘quvchi yoki mehmon cheklanishi mumkin",403);
+  if (!/^(stu_|gst_|par_)/.test(sender)) fail("Faqat o‘quvchi, ota-ona yoki mehmon cheklanishi mumkin",403);
   await firebase(c.env,[...path,"mutes",sender],"PUT",Date.now()+d.minutes*60000);
   return c.json({ok:true});
 });

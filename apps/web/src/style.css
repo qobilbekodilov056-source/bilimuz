@@ -8294,3 +8294,8 @@ dialog::-webkit-scrollbar,
   .chat-page-cabinet .chat-shell { height:68dvh; min-height:320px; }
 }
 @media(max-width:780px) { .chat-page-cabinet .chat-shell { grid-template-columns:minmax(0,1fr); } }
+
+/* Teacher monthly tuition editor */
+.modal.tuition-modal{width:min(580px,calc(100vw - 24px))}.tuition-editor{display:grid;gap:11px}.tuition-summary{display:flex;flex-wrap:wrap;gap:12px;background:#edf4fa;border:1px solid #c8d5e1;border-radius:10px;padding:14px;color:#20354a}.tuition-summary>div{flex:1;min-width:140px;display:grid;gap:5px}.tuition-summary strong{font-size:20px}.tuition-check{display:flex;align-items:center;gap:9px;padding:10px;background:#eef8f1;border-radius:8px}.tuition-check input{width:18px;height:18px}.tuition-history{margin-top:20px;display:grid;gap:6px}.tuition-history-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #d0dae3;background:#fff;color:#26394b;padding:10px;border-radius:8px;text-align:left;flex-wrap:wrap}
+
+.lp-parent-download{border:1px solid #bcd5ce;border-radius:16px;padding:18px;margin-bottom:22px;background:#f2f8f5;color:#163e32}.lp-parent-download h3{margin:8px 0;font-size:23px}.lp-parent-download p{font-size:14px;line-height:1.6}.lp-parent-download .lp-apk-btn{display:inline-flex;gap:8px;align-items:center;background:#17694f;color:white;text-decoration:none;padding:10px 14px;border-radius:9px}.lp-parent-pending{display:inline-block;padding:7px 11px;background:#e0ebe7;border-radius:8px;font-size:13px;font-weight:600}

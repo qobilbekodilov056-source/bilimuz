@@ -35,17 +35,23 @@ try:
         "Unsupported backup format"
     )
 
-    pre_duels = [t for t in included if t != "student_duels"]
+    pre_notices = [t for t in included if t != "parent_notice_events"]
+    pre_notice_excluded = [t for t in excluded if t not in {"parent_push_tokens", "parent_notice_deliveries"}]
+    pre_tuition = [t for t in pre_notices if t != "parent_tuition"]
+    pre_photo = [t for t in pre_tuition if t != "student_profile_photos"]
+    pre_parent = [t for t in pre_photo if not t.startswith("parent_")]
+    pre_parent_excluded = [t for t in excluded if not t.startswith("parent_")]
+    pre_duels = [t for t in pre_parent if t != "student_duels"]
     pre_practice = [t for t in pre_duels if t != "student_practice_results"]
     pre_textbooks = [t for t in pre_practice if t not in {"teacher_textbooks", "teacher_textbook_groups"}]
     legacy_included = [t for t in pre_textbooks if t != "teacher_trials"]
     require(
-        backup["included_tables"] in [included, pre_duels, pre_practice, pre_textbooks, legacy_included],
+        backup["included_tables"] in [included, pre_notices, pre_tuition, pre_photo, pre_parent, pre_duels, pre_practice, pre_textbooks, legacy_included],
         "Included table mismatch"
     )
 
     require(
-        backup["excluded_tables"] in [excluded, [t for t in excluded if t not in {"game_sessions", "game_session_questions", "game_players", "game_answers"}]],
+        backup["excluded_tables"] in [excluded, pre_notice_excluded, pre_parent_excluded, [t for t in pre_parent_excluded if t not in {"game_sessions", "game_session_questions", "game_players", "game_answers"}]],
         "Excluded table mismatch"
     )
 
@@ -139,7 +145,7 @@ try:
             )
         ]
 
-        added_nullable = {"assignments": "target_student_id", "archived_results": "student_id"}.get(table)
+        added_nullable = {"assignments": "target_student_id", "archived_results": "student_id", "parent_accounts": "phone_number"}.get(table)
         for row in data[table]:
             if added_nullable and isinstance(row, dict) and set(row) == set(columns) - {added_nullable}:
                 row[added_nullable] = None

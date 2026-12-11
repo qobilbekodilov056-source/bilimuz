@@ -18,6 +18,7 @@ import { getTeacherPlans } from "./plan-engine";
 import { tgbotPublic } from "./tgbot";
 import { assignmentsPublic } from "./assignments";
 import { studentCabinetRoutes } from "./student-cabinet";
+import { parentApp } from "./parent-app";
 import { studentDuelRoutes } from "./student-duels";
 import {
   fail,
@@ -30,6 +31,7 @@ import {
   settings,
 } from "./core";
 import { runDailyMaintenance } from "./backup";
+import {runParentNotifications} from "./parent-notifications";
 const app = new Hono<AppEnv>();
 app.use("*", async (c, next) => {
   const reqUrl = new URL(c.req.url);
@@ -156,6 +158,7 @@ app.get("/api/v2/config", async (c) => {
     parent_enabled: s.parent_enabled !== false,
     practice_enabled: s.practice_enabled !== false,
     apk_enabled: s.apk_enabled !== false,
+    parent_apk_enabled: c.env.PARENT_APP_ENABLED === "true" && c.env.PARENT_APK_PUBLISHED === "true" && !!(await c.env.FILES.head("app/BilimUZ-Parent.apk")) ,
   });
 });
 app.get("/api/v2/templates/:file", async (c) => {
@@ -193,6 +196,7 @@ app.route("/api/v2/billing", billingWebhook);
 app.route("/api/v2/tgbot", tgbotPublic);
 app.route("/api/v2/public/assignments", assignmentsPublic);
 app.route("/api/v2/student-cabinet", studentCabinetRoutes);
+app.route("/api/v2/parent-app", parentApp);
 app.route("/api/v2/student-duels", studentDuelRoutes);
 app.get("/api/v2/app/bilimuz.apk", async (c) => {
   const obj = await c.env.FILES.get("app/BilimUZ.apk");
@@ -202,6 +206,12 @@ app.get("/api/v2/app/bilimuz.apk", async (c) => {
   headers.set("Content-Disposition", 'attachment; filename="BilimUZ.apk"');
   headers.set("Cache-Control", "public, max-age=3600");
   return new Response(obj.body, { headers });
+});
+app.get("/api/v2/app/bilimuz-parent.apk", async c=>{
+  if(c.env.PARENT_APP_ENABLED!=="true"||c.env.PARENT_APK_PUBLISHED!=="true")fail("Ota-ona ilovasi hali nashr qilinmagan",404);
+  const obj=await c.env.FILES.get("app/BilimUZ-Parent.apk");
+  if(!obj)fail("Ota-ona ilovasi hali yuklanmagan",404);
+  return new Response(obj.body,{headers:{"Content-Type":"application/vnd.android.package-archive","Content-Disposition":'attachment; filename="BilimUZ-Parent.apk"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 });
 app.get("/api/v2/media/*", serveMedia);
 app.get("/api/v2/public/teacher-plans", async (c) => c.json({ plans: await getTeacherPlans(c.env.DB) }));
@@ -545,6 +555,7 @@ export default {
     ctx.waitUntil(
       (async () => {
         await finalizeExpired(env);
+        await runParentNotifications(env).catch(()=>console.warn("PARENT_NOTIFICATION_CYCLE_FAILED"));
         if (event.cron === "17 2 * * *") {
           await runDailyMaintenance(env);
         }

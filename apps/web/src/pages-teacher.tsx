@@ -1,3 +1,5 @@
+import { TeacherTuitionDialog } from "./teacher-tuition";
+import {TeacherParentChatDialog} from "./teacher-parent-chat";
 import { RosterExportButton, JournalTextbooks } from "./private-textbooks";
 import { EducationStudio } from "./education-studio";
 import { teacherFeatureAllowed, type ConfigurableTeacherFeature } from "../../../packages/shared/teacher-plans";
@@ -1052,6 +1054,8 @@ export function Questions() {
 }
 export function GroupsStudents({ students = false }: { students?: boolean }) {
   const studentCodeId = useId();
+  const [parentChatTarget,setParentChatTarget]=useState<{id:string;name:string}|null>(null);
+  const [tuitionStudent,setTuitionStudent]=useState<{id:string;name:string}|null>(null);
   const [offset, setOffset] = useState(0),
     [edit, setEdit] = useState<any>(null),
     [error, setError] = useState<unknown>(null),
@@ -1189,6 +1193,8 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
                     </td>
                     <td>
                       <div className="row-actions">
+                        {students&&<button type="button" className="btn secondary tiny" onClick={()=>setTuitionStudent({id:r.id,name:r.name})}>To‘lovlar</button>}
+                        <button type="button" className="btn secondary tiny" onClick={()=>setParentChatTarget({id:r.id,name:r.name})}>Ota-ona chat</button>
                         {students && (
                           <button
                             className="btn secondary tiny"
@@ -1238,6 +1244,8 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
           />
         )}
       </div>
+      {parentChatTarget&&<TeacherParentChatDialog key={parentChatTarget.id} target={parentChatTarget} student={students} close={()=>setParentChatTarget(null)}/>}
+      {tuitionStudent&&<TeacherTuitionDialog key={tuitionStudent.id} student={tuitionStudent} close={()=>setTuitionStudent(null)}/>}
       {edit && (
         <Modal
           title={students ? "O‘quvchi ma’lumotlari" : "Guruh ma’lumotlari"}
