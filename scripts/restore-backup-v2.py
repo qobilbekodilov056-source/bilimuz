@@ -35,14 +35,15 @@ try:
         "Unsupported backup format"
     )
 
-    pre_parent = [t for t in included if not t.startswith("parent_")]
+    pre_photo = [t for t in included if t != "student_profile_photos"]
+    pre_parent = [t for t in pre_photo if not t.startswith("parent_")]
     pre_parent_excluded = [t for t in excluded if not t.startswith("parent_")]
     pre_duels = [t for t in pre_parent if t != "student_duels"]
     pre_practice = [t for t in pre_duels if t != "student_practice_results"]
     pre_textbooks = [t for t in pre_practice if t not in {"teacher_textbooks", "teacher_textbook_groups"}]
     legacy_included = [t for t in pre_textbooks if t != "teacher_trials"]
     require(
-        backup["included_tables"] in [included, pre_parent, pre_duels, pre_practice, pre_textbooks, legacy_included],
+        backup["included_tables"] in [included, pre_photo, pre_parent, pre_duels, pre_practice, pre_textbooks, legacy_included],
         "Included table mismatch"
     )
 

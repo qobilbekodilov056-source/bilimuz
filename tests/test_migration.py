@@ -97,8 +97,9 @@ def test_parent_identity_additive_migration_and_restore(tmp_path):
     def snapshot(tables,excluded):
         data={t:[dict(r) for r in db.execute(f'SELECT * FROM "{t}"')] for t in tables}
         return dict(format=config['format'],version=2,included_tables=tables,excluded_tables=excluded,data=data,table_counts={t:len(v) for t,v in data.items()})
-    before=snapshot([t for t in config['included'] if not t.startswith('parent_')],[t for t in config['excluded'] if not t.startswith('parent_')])
+    before=snapshot([t for t in config['included'] if t != 'student_profile_photos' and not t.startswith('parent_')],[t for t in config['excluded'] if t != 'student_profile_photos' and not t.startswith('parent_')])
     db.executescript((ROOT/'migrations/0044_parent_identity.sql').read_text())
+    db.executescript((ROOT/'migrations/0045_student_profile_photos.sql').read_text())
     assert before==snapshot(before['included_tables'],before['excluded_tables'])
     phone='a'*64
     db.execute("INSERT INTO parent_contacts(id,tenant_id,student_id,phone_hash,phone_last4,created_at) VALUES('c','a','as',?,'4567',1)",(phone,))

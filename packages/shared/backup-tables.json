@@ -56,7 +56,8 @@
     "parent_accounts",
     "parent_student_links",
     "parent_group_chat_permissions",
-    "parent_student_chat_permissions"
+    "parent_student_chat_permissions",
+    "student_profile_photos"
   ],
   "excluded": [
     "sessions",

@@ -13,7 +13,7 @@ for tid in ['a','b']:
     con.execute('INSERT INTO students(id,tenant_id,student_code,name,created_at) VALUES(?,?,?,?,1)',(tid+'1',tid,tid+'-code',tid))
 con.commit()
 config=json.loads((root/'packages/shared/backup-tables.json').read_text())
-old_tables=[t for t in config['included'] if not t.startswith('parent_') and t not in ('student_practice_results','student_duels')]
+old_tables=[t for t in config['included'] if t != 'student_profile_photos' and not t.startswith('parent_') and t not in ('student_practice_results','student_duels')]
 def snapshot(tables):
     data={t:[dict(r) for r in con.execute(f'SELECT * FROM "{t}"')] for t in tables}
     return dict(format=config['format'],version=2,included_tables=tables,excluded_tables=config['excluded'],data=data,table_counts={t:len(v) for t,v in data.items()})
@@ -38,6 +38,7 @@ assert con.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
 assert not con.execute('PRAGMA foreign_key_check').fetchall()
 con.executescript((root/'migrations/0043_student_duels.sql').read_text())
 con.executescript((root/'migrations/0044_parent_identity.sql').read_text())
+con.executescript((root/'migrations/0045_student_profile_photos.sql').read_text())
 for payload,n in [(old,0),(snapshot(config['included']),2)]:
     with tempfile.TemporaryDirectory() as directory:
         proc=subprocess.run([sys.executable,str(root/'scripts/restore-backup-v2.py'),directory],input=json.dumps(payload),text=True,capture_output=True)

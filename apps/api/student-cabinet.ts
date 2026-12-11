@@ -7,6 +7,7 @@ import { body, digest, fail, now, rate, rows, first, settings, turnstile } from 
 import { guardStudentLookup, invalidStudentLookup } from "./student-security";
 import { chatReady, firebase } from "./chat-firebase";
 import { hasTeacherFeature } from "./plan-engine";
+import { photoVersion,readPhoto,uploadPhoto,deletePhoto } from "./student-photo";
 
 export const studentCabinetRoutes = new Hono<AppEnv>();
 export const STUDENT_CABINET_TTL = 7200;
@@ -60,7 +61,7 @@ studentCabinetRoutes.post("/login",async c=>{
 studentCabinetRoutes.get("/session",async c=>{
   const s=await cabinetSession(c);
   if (!s) fail("O‘quvchi sessiyasi tugagan",401);
-  return c.json({student_id:s.student.id,code:normalize(s.student.student_code),expires_at:s.expires_at});
+  return c.json({student_id:s.student.id,code:normalize(s.student.student_code),expires_at:s.expires_at,photo_version:await photoVersion(c,{id:String(s.student.id),tenant_id:String(s.student.tenant_id)})});
 });
 studentCabinetRoutes.post("/logout",c=>{
   deleteCookie(c,COOKIE,cookieOptions(c));
@@ -96,3 +97,13 @@ studentCabinetRoutes.get("/notifications",async c=>{
   } catch { /* Chat outage must not hide homework and grade events. */ }
   return c.json({items:events.sort((a,b)=>b.ts-a.ts).slice(0,60),chat_available,expires_at:s.expires_at});
 });
+
+async function photoOwner(c:Ctx){
+  const s=await cabinetSession(c);
+  if(!s)fail("O‘quvchi sessiyasi tugagan",401);
+  if(s.student.id!==c.req.param("id"))fail("Profil rasmi topilmadi",404);
+  return {id:String(s.student.id),tenant_id:String(s.student.tenant_id)};
+}
+studentCabinetRoutes.get("/photo/:id",async c=>readPhoto(c,await photoOwner(c)));
+studentCabinetRoutes.post("/photo/:id",async c=>uploadPhoto(c,await photoOwner(c)));
+studentCabinetRoutes.delete("/photo/:id",async c=>deletePhoto(c,await photoOwner(c)));
