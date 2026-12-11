@@ -7,6 +7,7 @@ import { guardStudentLookup,invalidStudentLookup } from "./student-security";
 import { normalizeParentPhone,parentNameMatches,parentPhoneHash,PARENT_ACCESS_SECONDS,PARENT_REFRESH_IDLE_SECONDS,PARENT_OTP_SECONDS,PARENT_OTP_MAX_ATTEMPTS } from "./parent-policy";
 
 import { listTuition,saveTuition,tuitionInput,tuitionMonth } from "./parent-tuition";
+import { groupLadder } from "./student-ladder";
 
 export const parentApp=new Hono<AppEnv>();
 export const parentTeacher=new Hono<AppEnv>();
@@ -216,4 +217,32 @@ parentApp.get("/children/:id/tuition",async c=>{
  const s=await first(c.env.DB,"SELECT s.id FROM parent_student_links l JOIN parent_contacts pc ON pc.tenant_id=l.tenant_id AND pc.id=l.contact_id AND pc.student_id=l.student_id AND pc.phone_hash=l.phone_hash JOIN students s ON s.tenant_id=l.tenant_id AND s.id=l.student_id JOIN tenants t ON t.id=l.tenant_id WHERE l.tenant_id=? AND l.parent_id=? AND l.student_id=? AND l.revoked_at IS NULL AND "+contactLive,d.tenant_id,d.parent_id,sid);
  if(!s)fail("Farzand ma’lumoti topilmadi",404);
  return c.json(await listTuition(c,d.tenant_id,sid));
+});
+
+async function linkedChild(c:Ctx){
+ const d=await parentSession(c),sid=ID.parse(c.req.param("id"));
+ const s=await first<{id:string;tenant_id:string;group_id:string|null;name:string;group_name:string|null}>(c.env.DB,"SELECT s.id,s.tenant_id,s.group_id,s.name,g.name group_name FROM parent_student_links l JOIN parent_contacts pc ON pc.tenant_id=l.tenant_id AND pc.id=l.contact_id AND pc.student_id=l.student_id AND pc.phone_hash=l.phone_hash JOIN students s ON s.tenant_id=l.tenant_id AND s.id=l.student_id JOIN tenants t ON t.id=l.tenant_id LEFT JOIN groups g ON g.tenant_id=s.tenant_id AND g.id=s.group_id WHERE l.tenant_id=? AND l.parent_id=? AND l.student_id=? AND l.revoked_at IS NULL AND "+contactLive,d.tenant_id,d.parent_id,sid);
+ if(!s)fail("Farzand ma’lumoti topilmadi",404);
+ return s;
+}
+parentApp.get("/children/:id/overview",async c=>{
+ const s=await linkedChild(c);
+ const ladder=await groupLadder(c,s),mine=ladder.find(r=>r.id===s.id);
+ // Expose only the child's own rank. No classmate identities or answers.
+ const att=await rows(c.env.DB,"SELECT lesson_date,status FROM attendance_records WHERE tenant_id=? AND student_id=? ORDER BY lesson_date DESC LIMIT 200",s.tenant_id,s.id);
+ const duels=await rows(c.env.DB,"SELECT subject,topic,completed_ms,CASE WHEN left_id=? THEN left_correct ELSE right_correct END correct_count,CASE WHEN left_id=? THEN left_submitted_ms-started_ms ELSE right_submitted_ms-started_ms END duration_ms,CASE WHEN outcome='draw' THEN 'draw' WHEN (left_id=? AND outcome='left') OR (right_id=? AND outcome='right') THEN 'win' ELSE 'loss' END outcome FROM student_duels WHERE tenant_id=? AND (left_id=? OR right_id=?) AND status='completed' ORDER BY completed_ms DESC LIMIT 100",s.id,s.id,s.id,s.id,s.tenant_id,s.id,s.id);
+ return c.json({student:{id:s.id,name:s.name,group_name:s.group_name},ranking:mine?{xp:mine.xp,rank:mine.rank,rank_end:mine.rankEnd,champion:mine.champion,pending:mine.pending,group_count:ladder.length}:null,attendance:att,duels});
+});
+parentApp.get("/children/:id/results",async c=>{
+ const s=await linkedChild(c);
+ const formal=await rows(c.env.DB,"SELECT a.id,c.title,a.score,a.max_score,a.percentage,a.correct_count,a.incorrect_count,a.unanswered_count,a.submitted_at,MAX(0,a.submitted_at-a.started_at) duration_seconds,'test' kind FROM attempts a JOIN cards c ON c.tenant_id=a.tenant_id AND c.id=a.card_id WHERE a.tenant_id=? AND a.student_id=? AND a.status='submitted' AND CASE WHEN json_valid(c.settings_json) THEN json_extract(c.settings_json,'$.show_results')=1 ELSE 0 END ORDER BY a.submitted_at DESC LIMIT 200",s.tenant_id,s.id);
+ const practice=await rows(c.env.DB,"SELECT id,card_title title,score,max_score,percentage,correct_count,incorrect_count,unanswered_count,submitted_at,duration_seconds,'practice' kind FROM student_practice_results WHERE tenant_id=? AND student_id=? ORDER BY submitted_at DESC LIMIT 200",s.tenant_id,s.id);
+ // Older archived results may not preserve the original visibility policy; fail closed.
+ const items=[...formal,...practice].sort((a,b)=>Number(b.submitted_at)-Number(a.submitted_at)).slice(0,300);
+ return c.json({items});
+});
+parentApp.get("/children/:id/assignments",async c=>{
+ const s=await linkedChild(c);
+ const items=await rows(c.env.DB,"SELECT a.id,a.title,a.description,a.kind,a.status,a.due_at,a.max_score,sub.status submission_status,sub.score,sub.feedback,sub.submitted_at FROM assignments a LEFT JOIN assignment_submissions sub ON sub.tenant_id=a.tenant_id AND sub.assignment_id=a.id AND sub.student_id=? WHERE a.tenant_id=? AND a.status!='archived' AND (a.group_id IS NULL OR a.group_id=?) AND (a.target_student_id IS NULL OR a.target_student_id=?) ORDER BY a.created_at DESC LIMIT 100",s.id,s.tenant_id,s.group_id,s.id);
+ return c.json({items});
 });

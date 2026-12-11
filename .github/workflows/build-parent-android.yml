@@ -1,0 +1,87 @@
+name: Build BilimUZ Parent Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [development/0044-parent-android, development/0044-parent-connect, main]
+    paths:
+      - 'mobile/parent-android/**'
+      - '.github/workflows/build-parent-android.yml'
+permissions:
+  contents: read
+jobs:
+  build-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Android SDK
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Compile and lint native APK
+        working-directory: mobile/parent-android
+        run: gradle assembleDebug lintDebug --no-daemon
+      - name: Verify preview APK signature and checksum
+        run: |
+          cp mobile/parent-android/app/build/outputs/apk/debug/app-debug.apk BilimUZ-Parent-preview.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose BilimUZ-Parent-preview.apk
+          sha256sum BilimUZ-Parent-preview.apk > BilimUZ-Parent-preview.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BilimUZ-Parent-Android-Preview
+          path: |
+            BilimUZ-Parent-preview.apk
+            BilimUZ-Parent-preview.apk.sha256
+            mobile/parent-android/app/build/reports/lint-results-debug.html
+          if-no-files-found: error
+          retention-days: 30
+  build-signed-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: parent-release
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Build signed release
+        working-directory: mobile/parent-android
+        env:
+          PARENT_KEYSTORE_B64: ${{ secrets.PARENT_KEYSTORE_B64 }}
+          PARENT_KEYSTORE_PASSWORD: ${{ secrets.PARENT_KEYSTORE_PASSWORD }}
+          PARENT_KEY_ALIAS: ${{ secrets.PARENT_KEY_ALIAS }}
+          PARENT_KEY_PASSWORD: ${{ secrets.PARENT_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$PARENT_KEYSTORE_B64"
+          test -n "$PARENT_KEYSTORE_PASSWORD"
+          test -n "$PARENT_KEY_ALIAS"
+          test -n "$PARENT_KEY_PASSWORD"
+          export PARENT_KEYSTORE_FILE="$(mktemp)"
+          trap 'rm -f "$PARENT_KEYSTORE_FILE"' EXIT
+          printf '%s' "$PARENT_KEYSTORE_B64" | base64 -d > "$PARENT_KEYSTORE_FILE"
+          gradle assembleRelease lintRelease --no-daemon
+      - name: Verify release APK and checksum
+        run: |
+          cp mobile/parent-android/app/build/outputs/apk/release/app-release.apk BilimUZ-Parent.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose BilimUZ-Parent.apk
+          sha256sum BilimUZ-Parent.apk > BilimUZ-Parent.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BilimUZ-Parent-Android-Release
+          path: |
+            BilimUZ-Parent.apk
+            BilimUZ-Parent.apk.sha256
+          if-no-files-found: error

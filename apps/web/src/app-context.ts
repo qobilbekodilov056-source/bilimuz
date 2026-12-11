@@ -11,6 +11,7 @@ export const DEFAULT_FLAGS = {
   parent_enabled: true,
   practice_enabled: true,
   apk_enabled: true,
+  parent_apk_enabled: false,
 };
 export const ConfigContext = createContext<typeof DEFAULT_FLAGS>(DEFAULT_FLAGS);
 export const useConfig = () => useContext(ConfigContext);
