@@ -18,6 +18,7 @@ import { getTeacherPlans } from "./plan-engine";
 import { tgbotPublic } from "./tgbot";
 import { assignmentsPublic } from "./assignments";
 import { studentCabinetRoutes } from "./student-cabinet";
+import { parentApp } from "./parent-app";
 import { studentDuelRoutes } from "./student-duels";
 import {
   fail,
@@ -193,6 +194,7 @@ app.route("/api/v2/billing", billingWebhook);
 app.route("/api/v2/tgbot", tgbotPublic);
 app.route("/api/v2/public/assignments", assignmentsPublic);
 app.route("/api/v2/student-cabinet", studentCabinetRoutes);
+app.route("/api/v2/parent-app", parentApp);
 app.route("/api/v2/student-duels", studentDuelRoutes);
 app.get("/api/v2/app/bilimuz.apk", async (c) => {
   const obj = await c.env.FILES.get("app/BilimUZ.apk");

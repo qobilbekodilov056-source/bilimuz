@@ -140,6 +140,8 @@ export async function retention(env: Bindings) {
   await env.DB.batch([
     stmt(env.DB, "DELETE FROM student_game_grants WHERE id IN (SELECT id FROM student_game_grants WHERE expires_at<=? LIMIT 500)", tick),
     stmt(env.DB, "DELETE FROM game_sessions WHERE id IN (SELECT id FROM game_sessions WHERE expires_at<=? LIMIT 500)", tick),
+    stmt(env.DB, "DELETE FROM parent_registration_challenges WHERE id IN (SELECT id FROM parent_registration_challenges WHERE expires_at<? LIMIT 500)", tick-86400),
+    stmt(env.DB, "DELETE FROM parent_devices WHERE id IN (SELECT id FROM parent_devices WHERE expires_at<? OR revoked_at<? LIMIT 500)", tick-86400,tick-86400),
     stmt(env.DB, "DELETE FROM rate_limits WHERE expires_at<?", tick),
     stmt(env.DB, "DELETE FROM auth_tokens WHERE expires_at<?", tick),
     stmt(env.DB, "DELETE FROM oidc_flows WHERE expires_at<?", tick),

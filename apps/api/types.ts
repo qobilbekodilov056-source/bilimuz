@@ -23,6 +23,12 @@ export interface Bindings extends Omit<
   BILLING_WEBHOOK_SECRET?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_BOT_WEBHOOK_SECRET?: string;
+  PARENT_APP_ENABLED?: string;
+  PARENT_PHONE_HMAC_KEY?: string;
+  PARENT_OTP_HMAC_KEY?: string;
+  PARENT_SESSION_HMAC_KEY?: string;
+  PARENT_SMS_GATEWAY_URL?: string;
+  PARENT_SMS_GATEWAY_TOKEN?: string;
   GAME_ROOMS?: DurableObjectNamespace;
 }
 export type Principal = {

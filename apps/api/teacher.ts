@@ -39,6 +39,7 @@ import { imports, purgeTenantImportFiles } from "./imports";
 import { educationStudio } from "./education-studio";
 import { rosterExport } from "./roster-export";
 import { textbooksTeacher } from "./textbooks";
+import { parentTeacher } from "./parent-app";
 export const teacher = new Hono<AppEnv>();
 teacher.use("*", async (c, next) => {
   const p = await authenticate(c);
@@ -56,6 +57,7 @@ teacher.use("*", async (c, next) => {
 teacher.route("/education", educationStudio);
 teacher.route("/roster-export", rosterExport);
 teacher.route("/textbooks", textbooksTeacher);
+teacher.route("/parent-center", parentTeacher);
 teacher.route("/library", libraryTeacher);
 teacher.route("/assignments", assignmentsTeacher);
 teacher.get("/referral", async (c) => {

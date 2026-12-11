@@ -19,7 +19,9 @@ export async function harness({
   origin = "https://app.test",
   persist = false,
   chat = false,
+  parent = false,
 } = {}) {
+  const sms = [];
   const mails = [],
     telegram = {
       nonce: "",
@@ -66,6 +68,7 @@ export async function harness({
       r2Persist: persist,
       bindings: {
         ...chatBindings,
+        ...(parent ? {PARENT_APP_ENABLED:'true',PARENT_PHONE_HMAC_KEY:Buffer.alloc(32,3).toString('base64'),PARENT_OTP_HMAC_KEY:Buffer.alloc(32,4).toString('base64'),PARENT_SESSION_HMAC_KEY:Buffer.alloc(32,5).toString('base64'),PARENT_SMS_GATEWAY_URL:'https://sms.test/parent',PARENT_SMS_GATEWAY_TOKEN:'fixture-sms-token'} : {}),
         ENVIRONMENT: "development",
         APP_ORIGIN: origin,
         REGISTRATION_OPEN: "true",
@@ -106,6 +109,10 @@ export async function harness({
       },
       outboundService: async (request) => {
         const url = new URL(request.url);
+        if(parent && url.href==='https://sms.test/parent'){
+          if(request.headers.get('authorization')!=='Bearer fixture-sms-token')return new Response('Denied',{status:403});
+          sms.push(await request.json());return Response.json({accepted:true});
+        }
         if (chat && url.href === "https://oauth2.googleapis.com/token") {
           console.log("RC06_MOCK_OAUTH_REQUEST");
 
@@ -303,6 +310,7 @@ export async function harness({
     mf,
     db,
     mails,
+    sms,
     telegram,
     firebaseData, firebaseCalls, firebaseOrigin,
     request,

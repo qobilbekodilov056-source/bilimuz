@@ -82,6 +82,7 @@ CREATE TABLE parent_registration_challenges (
  created_at INTEGER NOT NULL,
  expires_at INTEGER NOT NULL CHECK(expires_at>created_at),
  attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 5),
+ sent_at INTEGER,
  consumed_at INTEGER,
  FOREIGN KEY(tenant_id,contact_id,student_id,phone_hash) REFERENCES parent_contacts(tenant_id,id,student_id,phone_hash) ON DELETE CASCADE
 );
