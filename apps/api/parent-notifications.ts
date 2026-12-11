@@ -1,6 +1,9 @@
-import {digest,first,now,rows,stmt} from "./core";
+import {digest,first,now,rows,stmt,settings} from "./core";
+import {chatReady} from "./chat-firebase";
+import {hasTeacherFeature} from "./plan-engine";
 import type {Bindings} from "./types";
-import {parentRooms} from "./parent-room-policy";
+import {parentRooms,parentRoomId,channels} from "./parent-room-policy";
+import type {ParentChannel,ParentChatMode} from "./parent-policy";
 import {sendParentPush} from "./parent-fcm";
 import {tashkentDate,tuitionView,type TuitionRecord} from "./parent-tuition";
 type Event={id:string;tenant_id:string;student_id:string;kind:"tuition"|"chat";source_id:string;stage:string;due_date:string;room_id:string;announcement:number;actor_parent:string;created_at:number;expires_at:number};
@@ -8,16 +11,20 @@ const live="l.revoked_at IS NULL AND pc.revoked_at IS NULL AND s.status='active'
 const joins="parent_student_links l JOIN parent_contacts pc ON pc.tenant_id=l.tenant_id AND pc.id=l.contact_id AND pc.student_id=l.student_id AND pc.phone_hash=l.phone_hash JOIN parent_accounts p ON p.tenant_id=l.tenant_id AND p.id=l.parent_id JOIN students s ON s.tenant_id=l.tenant_id AND s.id=l.student_id JOIN tenants t ON t.id=l.tenant_id";
 export async function queueChatNotice(env:Bindings,tenant:string,room:string,mid:string,announcement:boolean,actorParent=""){
  if(env.PARENT_APP_ENABLED!=="true")return;
- const candidates=await rows<{id:string;group_id:string|null}>(env.DB,"SELECT DISTINCT s.id,s.group_id FROM "+joins+" WHERE l.tenant_id=? AND "+live,tenant);
- const ts=now();
- // Firebase and D1 are separate stores. The caller queues only after a confirmed chat write.
- // Rechecking the policy here and at delivery prevents unauthorized notice content.
+ if(!chatReady(env,await settings(env))||!await hasTeacherFeature(env.DB,tenant,"group_chat"))return;
+ const candidates=await rows<{id:string;group_id:string|null;channel:ParentChannel;mode:ParentChatMode}>(env.DB,`WITH linked AS (SELECT DISTINCT s.id,s.group_id FROM ${joins} WHERE l.tenant_id=? AND ${live}), ch(channel) AS (VALUES ('group'),('announcements'),('parents'),('teacher_direct'))
+ SELECT s.id,s.group_id,ch.channel,COALESCE(i.mode,g.mode,'hidden') mode FROM linked s CROSS JOIN ch
+ LEFT JOIN parent_student_chat_permissions i ON i.tenant_id=? AND i.student_id=s.id AND i.channel=ch.channel
+ LEFT JOIN parent_group_chat_permissions g ON g.tenant_id=? AND g.group_id=s.group_id AND g.channel=ch.channel
+ WHERE COALESCE(i.mode,g.mode,'hidden')<>'hidden'`,tenant,tenant,tenant);
+ const ts=now(),writes=[];
  for(const s of candidates){
-  const match=(await parentRooms(env,tenant,s.id,s.group_id)).find(r=>r.id===room);
-  if(!match||((match.mode==="announcements"||match.channel==="announcements")&&!announcement))continue;
+  if(!channels.includes(s.channel)||((s.mode==="announcements"||s.channel==="announcements")&&!announcement))continue;
+  if(await parentRoomId(tenant,s.group_id,s.id,s.channel)!==room)continue;
   const event=await digest(JSON.stringify(["chat",tenant,s.id,room,mid]));
-  await stmt(env.DB,"INSERT OR IGNORE INTO parent_notice_events(id,tenant_id,student_id,kind,source_id,room_id,announcement,actor_parent,created_at,expires_at) VALUES(?,?,?,'chat',?,?,?,?,?,?)",event,tenant,s.id,mid,room,announcement?1:0,actorParent,ts,ts+86400).run();
+  writes.push(stmt(env.DB,"INSERT OR IGNORE INTO parent_notice_events(id,tenant_id,student_id,kind,source_id,room_id,announcement,actor_parent,created_at,expires_at) VALUES(?,?,?,'chat',?,?,?,?,?,?)",event,tenant,s.id,mid,room,announcement?1:0,actorParent,ts,ts+86400));
  }
+ for(let i=0;i<writes.length;i+=50)await env.DB.batch(writes.slice(i,i+50));
 }
 export async function collectTuitionNotices(env:Bindings){
  const today=tashkentDate(),ts=now();
@@ -39,6 +46,7 @@ async function currentNotice(env:Bindings,e:Event){
   if(!v.reminder||v.reminder.stage!==e.stage)return null;
   return {id:e.id,kind:e.kind,title:v.reminder.title,body:"Qolgan to‘lov: "+v.balance_uzs+" so‘m · "+v.due_date,created_at:e.created_at};
  }
+ if(!chatReady(env,await settings(env)))return null;
  const s=await first<{group_id:string|null}>(env.DB,"SELECT group_id FROM students WHERE id=? AND tenant_id=? AND status='active'",e.student_id,e.tenant_id);
  if(!s)return null;
  const room=(await parentRooms(env,e.tenant_id,e.student_id,s.group_id)).find(r=>r.id===e.room_id);

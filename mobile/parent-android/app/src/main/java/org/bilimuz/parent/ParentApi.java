@@ -54,6 +54,9 @@ final class ParentApi {
   if(session.optLong("expires_at")<System.currentTimeMillis()/1000+45)refresh();
   return request(path,input,session.getString("access_token"));
  }
+ void registerFreshPushToken(String value)throws Exception{
+  if(session!=null&&session.optLong("expires_at")>System.currentTimeMillis()/1000+45)request("/devices/push",obj("token",value),session.getString("access_token"));
+ }
  void logout()throws Exception{
   if(session!=null)request("/logout",obj("device_id",session.getString("device_id"),"refresh_token",session.getString("refresh_token")),null);
   forget();

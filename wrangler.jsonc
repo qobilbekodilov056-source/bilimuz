@@ -77,7 +77,13 @@
           }
         ]
       },
-      "preview_urls": false
+      "preview_urls": false,
+      "triggers": {
+        "crons": [
+          "*/5 * * * *",
+          "17 2 * * *"
+        ]
+      }
     },
     "production": {
       "name": "sysone-testlab",

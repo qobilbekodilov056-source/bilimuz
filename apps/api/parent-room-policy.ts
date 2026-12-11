@@ -19,9 +19,10 @@ export async function roomMode(env:Bindings,tenant:string,student:string,group:s
 }
 export async function parentRooms(env:Bindings,tenant:string,student:string,group:string|null){
  if(!await hasTeacherFeature(env.DB,tenant,"group_chat"))return [];
+ const rules=await rows<{channel:ParentChannel;mode:ParentChatMode;individual:number}>(env.DB,"SELECT channel,mode,0 individual FROM parent_group_chat_permissions WHERE tenant_id=? AND group_id=? UNION ALL SELECT channel,mode,1 individual FROM parent_student_chat_permissions WHERE tenant_id=? AND student_id=?",tenant,group,tenant,student);
  const rooms=[];
  for(const channel of channels){
-  const mode=await roomMode(env,tenant,student,group,channel);
+  const mode=parentChatMode(rules.find(r=>r.channel===channel&&r.individual===0)?.mode??null,rules.find(r=>r.channel===channel&&r.individual===1)?.mode??null);
   const id=await parentRoomId(tenant,group,student,channel);
   if(id&&mode!=="hidden")rooms.push({id,channel,title:labels[channel],mode,canWrite:mode==="write"&&channel!=="announcements"});
  }

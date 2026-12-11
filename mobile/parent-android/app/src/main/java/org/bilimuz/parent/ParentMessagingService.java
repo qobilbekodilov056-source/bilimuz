@@ -16,6 +16,9 @@ public final class ParentMessagingService extends FirebaseMessagingService {
  static void channel(Context c){
   if(Build.VERSION.SDK_INT>=26){NotificationChannel ch=new NotificationChannel(CHANNEL,"BilimUZ bildirishnomalari",NotificationManager.IMPORTANCE_DEFAULT);ch.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);c.getSystemService(NotificationManager.class).createNotificationChannel(ch);}
  }
+ @Override public void onNewToken(String token){
+  try{ParentApi api=new ParentApi(new SecureSession(this));if(api.restore())api.registerFreshPushToken(token);}catch(Exception ignored){}
+ }
  @Override public void onMessageReceived(RemoteMessage message){
   try{
    if(!"bilimuz_parent".equals(message.getData().get("kind")))return;

@@ -13,6 +13,12 @@ def previewFirebase=firebaseFields('org.bilimuz.parent.preview')
 def releaseFirebase=firebaseFields('org.bilimuz.parent')
 def addFirebaseFields={ config, values ->
  values.each { k,v -> config.buildConfigField('String','FCM_'+k.toUpperCase(java.util.Locale.ROOT),groovy.json.JsonOutput.toJson(v)) }
+ if(values.appId){
+  config.resValue('string','google_app_id',values.appId)
+  config.resValue('string','google_api_key',values.apiKey)
+  config.resValue('string','gcm_defaultSenderId',values.senderId)
+  config.resValue('string','project_id',values.projectId)
+ }
 }
 
 android {

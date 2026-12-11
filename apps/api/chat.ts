@@ -44,7 +44,7 @@ async function studioAccess(c: Ctx, write = false): Promise<Access> {
   const groups = await groupChatAllowed(c,p.tenantId!) ? await rows(c.env.DB,"SELECT id,name FROM groups WHERE tenant_id=? ORDER BY name",p.tenantId) : [];
   const rooms: ChatRoomMeta[] = [];
   for (const g of groups) rooms.push({id:await groupRoomId(p.tenantId!,g.id),title:g.name,subtitle:"Yopiq guruh",type:"group",canModerate:true});
-  if(await groupChatAllowed(c,p.tenantId!))rooms.push(...await teacherParentRooms(c.env,p.tenantId!));
+  if(c.env.PARENT_APP_ENABLED==="true"&&await groupChatAllowed(c,p.tenantId!))rooms.push(...await teacherParentRooms(c.env,p.tenantId!));
   return {me:{id:"tch_"+p.userId,name:p.name || "O‘qituvchi",role:"teacher",badge:"O‘qituvchi"},rooms:[...rooms,{...PUBLIC}]};
 }
 async function claims(c: Ctx) {
