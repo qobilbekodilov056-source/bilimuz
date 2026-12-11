@@ -48,7 +48,8 @@ jobs:
   build-signed-release:
     if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/development/0044-parent-connect')
     runs-on: ubuntu-latest
-    environment: parent-release
+    # Repository Actions secrets support private repositories on GitHub Free.
+    # Release remains restricted to manual dispatch on the approved branches.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
