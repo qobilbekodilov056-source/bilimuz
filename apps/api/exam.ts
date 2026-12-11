@@ -436,14 +436,24 @@ exam.put("/attempts/:id/answers", async (c) => {
   const r = await c.env.DB.batch([
     stmt(
       c.env.DB,
-      `UPDATE attempt_answers SET
-  selected_json=(SELECT json_extract(value,'$.selected') FROM json_each(?) WHERE json_extract(value,'$.position')=attempt_answers.position),
-  active_time_ms=MAX(active_time_ms,(SELECT json_extract(value,'$.active_time_ms') FROM json_each(?) WHERE json_extract(value,'$.position')=attempt_answers.position)),
-  revision=(SELECT json_extract(value,'$.revision') FROM json_each(?) WHERE json_extract(value,'$.position')=attempt_answers.position),saved_at=?
-  WHERE tenant_id=? AND attempt_id=? AND EXISTS(SELECT 1 FROM attempts a WHERE a.tenant_id=? AND a.id=? AND a.status='active' AND a.expires_at>?)
-  AND EXISTS(SELECT 1 FROM json_each(?) WHERE json_extract(value,'$.position')=attempt_answers.position AND json_extract(value,'$.revision')>=attempt_answers.revision)`,
-      json(d.answers),
-      json(d.answers),
+      // Materialize the validated batch once instead of scanning the same
+      // JSON array four times for every answer. Keep the active/expiry and
+      // revision guards in the atomic write, not just in the earlier read.
+      `WITH incoming AS MATERIALIZED (
+        SELECT CAST(json_extract(value,'$.position') AS INTEGER) AS position,
+          json_extract(value,'$.selected') AS selected_json,
+          CAST(json_extract(value,'$.active_time_ms') AS INTEGER) AS active_time_ms,
+          CAST(json_extract(value,'$.revision') AS INTEGER) AS revision
+        FROM json_each(?)
+      )
+      UPDATE attempt_answers AS aa SET
+        selected_json=incoming.selected_json,
+        active_time_ms=MAX(aa.active_time_ms,incoming.active_time_ms),
+        revision=incoming.revision,saved_at=?
+      FROM incoming
+      WHERE aa.tenant_id=? AND aa.attempt_id=? AND aa.position=incoming.position
+        AND incoming.revision>=aa.revision
+        AND EXISTS(SELECT 1 FROM attempts a WHERE a.tenant_id=? AND a.id=? AND a.status='active' AND a.expires_at>?)`,
       json(d.answers),
       now(),
       a.tenant_id,
@@ -451,7 +461,6 @@ exam.put("/attempts/:id/answers", async (c) => {
       a.tenant_id,
       a.id,
       now(),
-      json(d.answers),
     ),
     stmt(
       c.env.DB,

@@ -16,6 +16,7 @@ async function measured(path, options) {
   const r = await h.request(path, options);
   timings.push({
     path: path.replace(/[0-9a-f-]{36}/g, ":id"),
+    method: options?.method || "GET",
     ms: performance.now() - start,
     status: r.status,
   });
@@ -107,6 +108,13 @@ try {
   if (!exactDatabase) failures.push({phase:"database_totals"});
   const ordered = timings.map((r) => r.ms).sort((a, b) => a - b);
   const p95 = ordered[Math.ceil(ordered.length * 0.95) - 1];
+  // Report per-endpoint latency without changing workload or acceptance criteria.
+  const phases = {};
+  for (const t of timings) (phases[t.method+" "+t.path] ??= []).push(t.ms);
+  const endpoint_latency = Object.fromEntries(Object.entries(phases).map(([key, samples]) => {
+    samples.sort((a,b)=>a-b);
+    return [key,{requests:samples.length,p95_ms:+samples[Math.ceil(samples.length*.95)-1].toFixed(2),max_ms:+samples.at(-1).toFixed(2)}];
+  }));
   const report = {
     environment:
       "local workerd + SQLite-backed D1 + R2 emulation; external auth mocked; cloud CPU/network NOT measured",
@@ -129,6 +137,7 @@ try {
     lost_answers: lost,
     duplicate_results: duplicate,
     cross_tenant_leaks: leaks,
+    endpoint_latency,
     target_p95_ms: 800,
     passed: exactDatabase && !failures.length && !lost && !duplicate && !leaks && p95 < 800,
   };
