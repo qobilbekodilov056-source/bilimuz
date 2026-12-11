@@ -22,6 +22,8 @@ jobs:
         with:
           gradle-version: '8.7'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
       - name: Android SDK
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
       - name: Compile and lint native APK
@@ -56,6 +58,8 @@ jobs:
         with:
           gradle-version: '8.7'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
       - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
       - name: Build signed release
         working-directory: mobile/parent-android
