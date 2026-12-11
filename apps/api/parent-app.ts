@@ -55,13 +55,14 @@ async function sendOtp(c:Ctx,phone:string,otp:string,cid:string){
   const controller=new AbortController();
   const timeout=setTimeout(()=>controller.abort(),10000);
   try{
-    const r=await fetch(url,{method:"POST",redirect:"error",signal:controller.signal,
+    const request=new Request(url,{method:"POST",redirect:"error",signal:controller.signal,
       headers:{"Content-Type":"application/json",Authorization:"Bearer "+apiKey},
       body:JSON.stringify({to:phone,message:"BilimUZ tasdiqlash kodi: "+otp+". 5 daqiqa amal qiladi. Kodni boshqalarga bermang.",idempotency_key:cid})});
-    if(!r.ok)return false;
+    const r=c.env.PARENT_SMS_GATEWAY ? await c.env.PARENT_SMS_GATEWAY.fetch(request) : await fetch(request);
+    if(!r.ok){console.warn("PARENT_ENROLLMENT_GATEWAY_HTTP",r.status);return false;}
     const response=await r.json() as {accepted?:boolean};
     return response.accepted===true;
-  }catch{return false;}finally{clearTimeout(timeout);}
+  }catch(e){console.warn("PARENT_ENROLLMENT_GATEWAY_ERROR",e instanceof Error?e.name:"unknown");return false;}finally{clearTimeout(timeout);}
 }
 // All mobile mutations use the existing first-party Origin / X-Requested-With gate.
 // Parent authentication never accepts cookies or a raw student code.

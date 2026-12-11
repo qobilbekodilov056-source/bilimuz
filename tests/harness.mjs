@@ -84,6 +84,10 @@ export async function harness({
         BILLING_WEBHOOK_SECRET: "test-only-billing-secret",
       },
       serviceBindings: {
+        ...(parent ? {PARENT_SMS_GATEWAY:async request=>{
+          if(request.method!=="POST"||request.headers.get("authorization")!=="Bearer fixture-sms-token")return new Response("Denied",{status:403});
+          sms.push(await request.json());return Response.json({accepted:true});
+        }} : {}),
         ASSETS: async (request) => {
           const path = new URL(request.url).pathname;
           const ext = /\.[a-z]+$/.exec(path)?.[0];

@@ -28,6 +28,7 @@ export interface Bindings extends Omit<
   PARENT_PHONE_HMAC_KEY?: string;
   PARENT_OTP_HMAC_KEY?: string;
   PARENT_SESSION_HMAC_KEY?: string;
+  PARENT_SMS_GATEWAY?: Fetcher;
   PARENT_SMS_GATEWAY_URL?: string;
   PARENT_SMS_GATEWAY_TOKEN?: string;
   GAME_ROOMS?: DurableObjectNamespace;

@@ -21,6 +21,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
       - name: Android SDK
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
       - name: Compile and lint native APK
@@ -41,7 +42,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   build-signed-release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/development/0044-parent-connect')
     runs-on: ubuntu-latest
     environment: parent-release
     timeout-minutes: 20
@@ -54,6 +55,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - uses: android-actions/setup-android@v3
       - run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
       - name: Build signed release
         working-directory: mobile/parent-android
