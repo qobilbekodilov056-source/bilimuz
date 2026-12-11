@@ -77,6 +77,10 @@ studentCabinetRoutes.get("/notifications",async c=>{
     ...assignments.map(a=>({id:"assignment:"+a.id,kind:"assignment",title:"Yangi vazifa",detail:String(a.title),ts:Number(a.created_at)})),
     ...grades.map(g=>({id:"grade:"+g.id+":"+g.graded_at,kind:"grade",title:g.status==="returned"?"Vazifa qaytarildi":"Vazifa baholandi",detail:String(g.title),ts:Number(g.graded_at)}))
   ];
+  const duels=st.group_id ? await rows(c.env.DB,`SELECT d.id,d.subject,d.topic,d.status,d.created_ms,d.completed_ms,d.challenger_id,CASE WHEN d.left_id=? THEN r.name ELSE l.name END opponent_name FROM student_duels d JOIN students l ON l.tenant_id=d.tenant_id AND l.id=d.left_id JOIN students r ON r.tenant_id=d.tenant_id AND r.id=d.right_id WHERE d.tenant_id=? AND d.group_id=? AND (d.left_id=? OR d.right_id=?) AND ((d.status='invited' AND d.challenger_id!=? AND d.expires_ms>?) OR (d.status IN ('ready','running') AND d.expires_ms>?) OR (d.status='completed' AND d.completed_ms>=?)) ORDER BY d.created_ms DESC LIMIT 20`,st.id,st.tenant_id,st.group_id,st.id,st.id,st.id,Date.now(),Date.now(),since*1000) : [];
+  for(const d of duels){
+    events.push({id:"duel:"+d.id+":"+d.status,kind:"duel",title:d.status==="invited"?"Duel taklifi":d.status==="completed"?"Duel yakunlandi":d.status==="ready"?"Duelga tayyorlaning":"Duel boshlandi",detail:String(d.opponent_name)+" · "+String(d.topic||d.subject),ts:Math.floor(Number(d.completed_ms||d.created_ms)/1000)});
+  }
   let chat_available=false;
   try {
     if (st.group_id && chatReady(c.env,await settings(c.env)) && await hasTeacherFeature(c.env.DB,st.tenant_id,"group_chat")) {

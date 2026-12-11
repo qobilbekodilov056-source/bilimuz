@@ -1,0 +1,152 @@
+import type { Ctx } from "./types";
+import { digest, rows } from "./core";
+import { studentXp, homeworkGradeBonus } from "./student-progress";
+import { duelStandings, type OfficialDuel, type DuelOutcome } from "./student-duel-rules";
+
+export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_id:string|null}) {
+  const peers = await rows(
+    c.env.DB,
+    `SELECT id, name, COALESCE(note,'') note
+     FROM students
+     WHERE tenant_id=? AND status='active' AND group_id IS ?`,
+    st.tenant_id,
+    st.group_id,
+  );
+
+  if (!peers.length) return [];
+
+  const attStats = await rows(
+    c.env.DB,
+    `SELECT student_id,
+      COUNT(*) total_days,
+      SUM(CASE WHEN status IN ('present','late') THEN 1 ELSE 0 END) good_days
+     FROM attendance_records
+     WHERE tenant_id=?
+     GROUP BY student_id`,
+    st.tenant_id,
+  );
+  const attMap = new Map<string, { total: number; good: number }>();
+  for (const r of attStats) {
+    attMap.set(r.student_id, { total: Number(r.total_days || 0), good: Number(r.good_days || 0) });
+  }
+
+  const testStats = await rows(
+    c.env.DB,
+    `SELECT student_id,
+      COUNT(*) tests_taken,
+      ROUND(AVG(percentage), 1) avg_pct
+     FROM attempts WHERE tenant_id=? AND status='submitted' AND student_id IS NOT NULL
+     GROUP BY student_id`,
+    st.tenant_id,
+  );
+  const testMap = new Map<string, { taken: number; avg: number }>();
+  for (const r of testStats) {
+    testMap.set(r.student_id, { taken: Number(r.tests_taken || 0), avg: Number(r.avg_pct || 0) });
+  }
+
+  const practiceStats = await rows(c.env.DB, `SELECT student_id,COUNT(*) taken,COALESCE(SUM(percentage),0) pct_sum,COALESCE(SUM(10+ROUND(percentage*0.5)),0) bonus FROM student_practice_results WHERE tenant_id=? GROUP BY student_id`,st.tenant_id);
+  const practiceMap = new Map(practiceStats.map(r=>[r.student_id,{taken:Number(r.taken),sum:Number(r.pct_sum),bonus:Number(r.bonus)}]));
+
+  const hwStats = await rows(
+    c.env.DB,
+    `SELECT s.student_id, COUNT(*) hw_done, ${homeworkGradeBonus} grade_bonus
+     FROM assignment_submissions s JOIN assignments a ON a.id=s.assignment_id AND a.tenant_id=s.tenant_id
+     WHERE s.tenant_id=?
+     GROUP BY s.student_id`,
+    st.tenant_id,
+  );
+  const hwMap = new Map<string, {done:number; bonus:number}>();
+  for (const r of hwStats) {
+    hwMap.set(r.student_id, {done:Number(r.hw_done || 0),bonus:Number(r.grade_bonus || 0)});
+  }
+
+  const cosMap = new Map<string, { banner: string; frame: string; avatar: string; title: string }>();
+  try {
+    const cosRows = await rows(
+      c.env.DB,
+      `SELECT sc.student_id, sc.equipped_banner, sc.equipped_frame, sc.equipped_avatar, sc.equipped_title
+       FROM student_cosmetics sc
+       JOIN students s ON s.id = sc.student_id
+       WHERE s.tenant_id=?`,
+      st.tenant_id,
+    );
+    for (const r of cosRows) {
+      cosMap.set(r.student_id, {
+        banner: r.equipped_banner || "default_navy",
+        frame: r.equipped_frame || "none",
+        avatar: r.equipped_avatar || "initials",
+        title: r.equipped_title || "",
+      });
+    }
+  } catch { /* Optional cosmetic decorations unavailable; keep default peer display. */ }
+
+  return peers.map((p: any) => {
+      const a = attMap.get(p.id) || { total: 0, good: 0 };
+      const t = testMap.get(p.id) || { taken: 0, avg: 0 };
+      const hw = hwMap.get(p.id) || {done:0,bonus:0};
+      const attPct = a.total ? Math.round((a.good / a.total) * 100) : 0;
+      const practice = practiceMap.get(p.id) || {taken:0,sum:0,bonus:0};
+      const totalTests = t.taken + practice.taken;
+      const avgAll = totalTests ? Math.round((t.avg * t.taken + practice.sum) / totalTests * 10) / 10 : null;
+      const xp = studentXp(t.avg,t.taken,attPct,hw.done,hw.bonus,practice.bonus);
+      return {
+        id: p.id,
+        name: p.name,
+        note: p.note,
+        is_me: p.id === st.id,
+        avg_test: avgAll,
+        tests_taken: totalTests,
+        att_pct: a.total ? attPct : null,
+        hw_done: hw.done,
+        xp,
+        cosmetics: cosMap.get(p.id) || { banner: "default_navy", frame: "none", avatar: "initials", title: "" },
+      };
+    });
+
+
+}
+type Progress = Awaited<ReturnType<typeof groupProgress>>[number];
+export type LadderRow = Progress & {rank:number;rankEnd:number;pending:boolean;champion:boolean;stage_key:string|null;played_ids:string[]};
+type Completed = {stage_key:string;left_id:string;right_id:string;xp:number;outcome:DuelOutcome};
+export async function groupLadder(c:Ctx,st:{id:string;tenant_id:string;group_id:string|null}):Promise<LadderRow[]> {
+  const peers=await groupProgress(c,st);
+  const sorted=peers.sort((a,b)=>b.xp-a.xp || String(a.id).localeCompare(String(b.id)));
+  const completed=st.group_id ? await rows<Completed>(c.env.DB,"SELECT stage_key,left_id,right_id,xp,outcome FROM student_duels WHERE tenant_id=? AND group_id=? AND status='completed'",st.tenant_id,st.group_id) : [];
+  const byStage=new Map<string,Completed[]>();
+  for(const match of completed){const list=byStage.get(match.stage_key)||[];list.push(match);byStage.set(match.stage_key,list);}
+  const result:LadderRow[]=[];
+  async function stage(group:Progress[], offset:number, parent:string, depth:number):Promise<void>{
+    if(group.length===1){
+      result.push({...group[0],rank:offset+1,rankEnd:offset+1,pending:false,champion:offset===0&&group[0].xp>0,stage_key:null,played_ids:[]});
+      return;
+    }
+    // Bind official results to this cohort and its activity snapshot, not the XP number alone.
+    const ordered=[...group].sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+    const key=await digest(JSON.stringify([st.tenant_id,st.group_id,parent,ordered.map(p=>[p.id,p.xp,p.avg_test,p.tests_taken,p.att_pct,p.hw_done])]));
+    const matches=byStage.get(key)||[];
+    const official:OfficialDuel[]=matches.map(m=>({leftId:m.left_id,rightId:m.right_id,xp:m.xp,outcome:m.outcome}));
+    const ids=new Set(group.map(p=>p.id));
+    const valid=official.filter(m=>ids.has(m.leftId)&&ids.has(m.rightId)&&m.xp===group[0].xp);
+    const complete=valid.length===group.length*(group.length-1)/2;
+    const ranked=duelStandings(group,valid);
+    if(complete && depth<32){
+      for(let i=0;i<ranked.length;){
+        let j=i+1;
+        while(j<ranked.length&&ranked[j].rank===ranked[i].rank)j++;
+        await stage(ranked.slice(i,j),offset+i,key,depth+1);
+        i=j;
+      }
+      return;
+    }
+    for(const p of ranked){
+      result.push({...p,rank:p.rank+offset,rankEnd:p.rankEnd+offset,champion:offset===0&&p.champion,
+        stage_key:st.group_id && p.pending && !complete ? key : null,
+        played_ids:valid.flatMap(m=>m.leftId===p.id?[m.rightId]:m.rightId===p.id?[m.leftId]:[])});
+    }
+  }
+  for(let i=0;i<sorted.length;){
+    let j=i+1;while(j<sorted.length&&sorted[j].xp===sorted[i].xp)j++;
+    await stage(sorted.slice(i,j),i,"root",0);i=j;
+  }
+  return result;
+}

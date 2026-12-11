@@ -5,6 +5,7 @@ import type { AppEnv, Ctx } from "./types";
 import { guardStudentLookup, invalidStudentLookup } from "./student-security";
 import { body, fail, first, id, now, rate, rows, stmt } from "./core";
 import { studentXp, homeworkGradeBonus } from "./student-progress";
+import { groupLadder } from "./student-ladder";
 
 export const assignmentsTeacher = new Hono<AppEnv>();
 export const assignmentsPublic = new Hono<AppEnv>();
@@ -506,112 +507,7 @@ assignmentsPublic.get("/leaderboard/:code", async (c) => {
   const st = await findStudentByCode(c, rawCode);
   if (!st) fail("O‘quvchi kodi topilmadi", 404);
 
-  const peers = await rows(
-    c.env.DB,
-    `SELECT id, name, COALESCE(note,'') note
-     FROM students
-     WHERE tenant_id=? AND status='active' AND (? IS NULL OR group_id=?)
-     LIMIT 120`,
-    st.tenant_id,
-    st.group_id,
-    st.group_id,
-  );
-
-  const peerIds = peers.map((p: any) => p.id);
-  if (!peerIds.length) {
-    return c.json({ group_name: st.group_name || "Umumiy", my_rank: 1, total_students: 0, top10: [], me: null });
-  }
-
-  const attStats = await rows(
-    c.env.DB,
-    `SELECT student_id,
-      COUNT(*) total_days,
-      SUM(CASE WHEN status IN ('present','late') THEN 1 ELSE 0 END) good_days
-     FROM attendance_records
-     WHERE tenant_id=?
-     GROUP BY student_id`,
-    st.tenant_id,
-  );
-  const attMap = new Map<string, { total: number; good: number }>();
-  for (const r of attStats) {
-    attMap.set(r.student_id, { total: Number(r.total_days || 0), good: Number(r.good_days || 0) });
-  }
-
-  const testStats = await rows(
-    c.env.DB,
-    `SELECT student_id,
-      COUNT(*) tests_taken,
-      ROUND(AVG(percentage), 1) avg_pct
-     FROM attempts WHERE tenant_id=? AND status='submitted' AND student_id IS NOT NULL
-     GROUP BY student_id`,
-    st.tenant_id,
-  );
-  const testMap = new Map<string, { taken: number; avg: number }>();
-  for (const r of testStats) {
-    testMap.set(r.student_id, { taken: Number(r.tests_taken || 0), avg: Number(r.avg_pct || 0) });
-  }
-
-  const practiceStats = await rows(c.env.DB, `SELECT student_id,COUNT(*) taken,COALESCE(SUM(percentage),0) pct_sum,COALESCE(SUM(10+ROUND(percentage*0.5)),0) bonus FROM student_practice_results WHERE tenant_id=? GROUP BY student_id`,st.tenant_id);
-  const practiceMap = new Map(practiceStats.map(r=>[r.student_id,{taken:Number(r.taken),sum:Number(r.pct_sum),bonus:Number(r.bonus)}]));
-
-  const hwStats = await rows(
-    c.env.DB,
-    `SELECT s.student_id, COUNT(*) hw_done, ${homeworkGradeBonus} grade_bonus
-     FROM assignment_submissions s JOIN assignments a ON a.id=s.assignment_id AND a.tenant_id=s.tenant_id
-     WHERE s.tenant_id=?
-     GROUP BY s.student_id`,
-    st.tenant_id,
-  );
-  const hwMap = new Map<string, {done:number; bonus:number}>();
-  for (const r of hwStats) {
-    hwMap.set(r.student_id, {done:Number(r.hw_done || 0),bonus:Number(r.grade_bonus || 0)});
-  }
-
-  const cosMap = new Map<string, { banner: string; frame: string; avatar: string; title: string }>();
-  try {
-    const cosRows = await rows(
-      c.env.DB,
-      `SELECT sc.student_id, sc.equipped_banner, sc.equipped_frame, sc.equipped_avatar, sc.equipped_title
-       FROM student_cosmetics sc
-       JOIN students s ON s.id = sc.student_id
-       WHERE s.tenant_id=?`,
-      st.tenant_id,
-    );
-    for (const r of cosRows) {
-      cosMap.set(r.student_id, {
-        banner: r.equipped_banner || "default_navy",
-        frame: r.equipped_frame || "none",
-        avatar: r.equipped_avatar || "initials",
-        title: r.equipped_title || "",
-      });
-    }
-  } catch { /* Optional cosmetic decorations unavailable; keep default peer display. */ }
-
-  const ranked = peers
-    .map((p: any) => {
-      const a = attMap.get(p.id) || { total: 0, good: 0 };
-      const t = testMap.get(p.id) || { taken: 0, avg: 0 };
-      const hw = hwMap.get(p.id) || {done:0,bonus:0};
-      const attPct = a.total ? Math.round((a.good / a.total) * 100) : 0;
-      const practice = practiceMap.get(p.id) || {taken:0,sum:0,bonus:0};
-      const totalTests = t.taken + practice.taken;
-      const avgAll = totalTests ? Math.round((t.avg * t.taken + practice.sum) / totalTests * 10) / 10 : null;
-      const xp = studentXp(t.avg,t.taken,attPct,hw.done,hw.bonus,practice.bonus);
-      return {
-        id: p.id,
-        name: p.name,
-        note: p.note,
-        is_me: p.id === st.id,
-        avg_test: avgAll,
-        tests_taken: totalTests,
-        att_pct: a.total ? attPct : null,
-        hw_done: hw.done,
-        xp,
-        cosmetics: cosMap.get(p.id) || { banner: "default_navy", frame: "none", avatar: "initials", title: "" },
-      };
-    })
-    .sort((a: any, b: any) => b.xp - a.xp || (b.avg_test || 0) - (a.avg_test || 0) || a.name.localeCompare(b.name))
-    .map((row: any, idx: number) => ({ ...row, rank: idx + 1 }));
+  const ranked = await groupLadder(c,{id:String(st.id),tenant_id:String(st.tenant_id),group_id:st.group_id==null?null:String(st.group_id)});
 
   const me = ranked.find((r: any) => r.is_me) || null;
   const custom_items = await loadCustomShopItems(c.env.DB);
@@ -620,7 +516,10 @@ assignmentsPublic.get("/leaderboard/:code", async (c) => {
     group_name: st.group_name || "Umumiy",
     my_rank: me?.rank || null,
     total_students: ranked.length,
-    top10: ranked.slice(0, 10),
+    top10: ranked.filter(row=>row.rank<=10),
+    my_rank_end: me?.rankEnd ?? null,
+    xp_to_next_rank: me ? (ranked.filter(r=>r.xp>me.xp).at(-1)?.xp ?? me.xp)-me.xp || null : null,
+    champion_id: ranked.find(row=>row.champion)?.id ?? null,
     me,
   });
 });

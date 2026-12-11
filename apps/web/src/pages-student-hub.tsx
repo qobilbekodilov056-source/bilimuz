@@ -20,17 +20,22 @@ import {
   MessageCircle,
   ShoppingBag,
   Trophy,
+  Swords,
   Upload,
   ExternalLink,
   Maximize2,
   Play,
   Search,
   Bell,
+  Volume2,
+  VolumeX,
   UserRound,
 } from "lucide-react";
 import { api, ApiError } from "./api";
 import { Challenge } from "./pages-auth";
 import { ChatPage } from "./pages-chat";
+import { StudentDuelPanel } from "./student-duel-panel";
+import { useStudentNoticeSound } from "./student-notice-sound";
 import "./student-workspace.css";
 import { Busy, Empty, ErrorBox, Field, Modal, Pill, useData, useToast } from "./ui";
 import { openCertificatePrint } from "./cert-pdf";
@@ -146,8 +151,8 @@ function computeBadges(pData: any, hwSum: any, lb: any): StudentBadge[] {
     { id: "excel", icon: "⭐", title: "A’lochi", desc: "O‘rtacha test natijasi 85%+", unlocked: testsCount >= 1 && avgTest >= 85 },
     { id: "hw3", icon: "📚", title: "Vazifa ustasi", desc: "Kamida 3 ta vazifa topshirish", unlocked: hwDone >= 3 },
     { id: "att90", icon: "✅", title: "Intizomli", desc: "Davomat 90%+ (kamida 3 dars)", unlocked: attTotal >= 3 && attPct >= 90 },
-    { id: "leader", icon: "🏆", title: "Guruh lideri", desc: "Guruh reytingida 1-o‘rin", unlocked: rank === 1 && xp > 0 },
-    { id: "top3", icon: "🥉", title: "Top-3 ishtirokchi", desc: "Guruh reytingida Top-3 ga kirish", unlocked: rank > 0 && rank <= 3 && xp > 0 },
+    { id: "leader", icon: "🏆", title: "Guruh lideri", desc: "Yagona Oliy daraja — hal qilingan 1-o‘rin", unlocked: lb?.me?.champion === true && xp > 0 },
+    { id: "top3", icon: "🥉", title: "Top-3 ishtirokchi", desc: "Guruh reytingida Top-3 ga kirish", unlocked: rank > 0 && Number(lb?.my_rank_end ?? rank) <= 3 && xp > 0 },
     { id: "xp500", icon: "💎", title: "Bilimdon (500+ XP)", desc: "500 va undan yuqori XP to‘plash", unlocked: xp >= 500 },
   ];
 }
@@ -185,7 +190,7 @@ function ActivitySparkline({ tests, avg }: { tests: any[]; avg: number | null })
   );
 }
 
-type NavTab = "textbooks" | "dashboard" | "hw" | "tests" | "attendance" | "rating" | "shop" | "games" | "chat";
+type NavTab = "textbooks" | "dashboard" | "hw" | "tests" | "attendance" | "rating" | "shop" | "games" | "chat" | "duel";
 
 const SESSION_KEY = "bilimuz_student_session";
 type CabinetSession = { student_id: string; code: string; expires_at: number };
@@ -211,6 +216,7 @@ export function StudentCabinetPage() {
   const navigate = useNavigate();
   const toast = useToast();
   const [session,setSession] = useState<CabinetSession|null>(null);
+  const sound=useStudentNoticeSound(session?.student_id??null);
   const [checkingSession,setCheckingSession] = useState(true);
   const [loginBusy,setLoginBusy] = useState(false);
   const [inputCode,setInputCode] = useState(code);
@@ -248,7 +254,7 @@ export function StudentCabinetPage() {
       const controller=new AbortController();request=controller;
       try{
         const d=await api<{items:StudentNotice[];chat_available:boolean}>("/api/v2/student-cabinet/notifications",{signal:controller.signal});
-        if(!stopped){setNotices(d.items);setChatAvailable(d.chat_available);setNoticeError(false);}
+        if(!stopped){sound.onNotices(session!.student_id,d.items);setNotices(d.items);setChatAvailable(d.chat_available);setNoticeError(false);}
       }catch(e){if(!stopped){if(e instanceof ApiError&&e.status===401){stopped=true;expire();}else setNoticeError(true);}}
       finally{request=null;}
     }
@@ -258,7 +264,7 @@ export function StudentCabinetPage() {
     const visible=()=>{if(document.visibilityState==="visible"){tick();void poll();}};
     document.addEventListener("visibilitychange",visible);
     return ()=>{stopped=true;request?.abort();clearInterval(timer);clearInterval(polling);document.removeEventListener("visibilitychange",visible);};
-  },[session,navigate,toast]);
+  },[session,navigate,toast,sound.onNotices]);
   function markNotices(ids:string[]){
     const next=Array.from(new Set([...ids,...readIds])).slice(0,200);
     setReadIds(next);
@@ -267,6 +273,8 @@ export function StudentCabinetPage() {
   const secondsLeft=session?Math.max(0,Math.ceil((session.expires_at*1000-clock)/1000)):0;
   const sessionClock=String(Math.floor(secondsLeft/3600)).padStart(2,"0")+":"+String(Math.floor(secondsLeft%3600/60)).padStart(2,"0")+":"+String(secondsLeft%60).padStart(2,"0");
   const [tab, setTab] = useState<NavTab>("dashboard");
+  const [duelOpponent,setDuelOpponent]=useState("");
+  const [duelId,setDuelId]=useState("");
   const [activeGame, setActiveGame] = useState<any>(null);
   useEffect(() => {
     if (typeof window !== "undefined" && window.location.hash === "#daily-quests") {
@@ -496,6 +504,7 @@ export function StudentCabinetPage() {
     { id: "tests", label: "Natijalarim", Icon: Award, badge: pData?.tests?.items?.length || 0 },
     { id: "attendance", label: "Davomatim", Icon: CalendarDays },
     { id: "rating", label: "Reyting", Icon: Trophy },
+    { id: "duel", label: "Bilim Duel", Icon: Swords, badge:notices.filter(n=>n.kind==="duel"&&!readIds.includes(n.id)).length },
     { id: "shop", label: "Do‘kon", Icon: ShoppingBag },
     { id: "chat", label: "Guruh chati", Icon: MessageCircle, badge: notices.filter(n=>n.kind==="chat"&&!readIds.includes(n.id)).length },
   ];
@@ -520,7 +529,7 @@ export function StudentCabinetPage() {
                   key={id}
                   type="button"
                   className={active ? "mg-nav-item is-active" : "mg-nav-item"}
-                  onClick={() => setTab(id)}
+                  onClick={() => {if(id==="duel"){setDuelOpponent("");setDuelId("");} if(id==="rating")lbData.reload();setTab(id);}}
                 >
                   <span className="mg-nav-orb">
                     <Icon size={17} />
@@ -581,6 +590,7 @@ export function StudentCabinetPage() {
 
             <div className="mg-topbar-right">
               <span className="student-session-clock" title="Sessiya tugashiga qolgan vaqt"><Clock size={14}/> {sessionClock}</span>
+              <button type="button" className="student-sound-button" aria-label={sound.enabled?"Bildirishnoma ovozini o‘chirish":"Bildirishnoma ovozini yoqish"} aria-pressed={sound.enabled} title={sound.enabled?(sound.ready?"Ovoz yoqilgan":"Ovoz uchun sahifada bir marta bosing"):"Ovoz o‘chirilgan"} onClick={()=>void sound.toggle()}>{sound.enabled?<Volume2 size={18}/>:<VolumeX size={18}/>}</button>
               <button type="button" className="student-notice-button" aria-label={unread ? `${unread} ta o‘qilmagan bildirishnoma` : "Bildirishnomalar"} aria-expanded={noticeOpen} onClick={()=>setNoticeOpen(true)}><Bell size={19}/>{unread>0&&<span>{unread>99?"99+":unread}</span>}</button>
               {lb?.top10?.length > 0 && (
                 <button
@@ -621,7 +631,9 @@ export function StudentCabinetPage() {
             </div>
           </header>
 
-          {tab === "chat" ? (
+          {tab === "duel" ? (
+            <main className="student-duel-workspace"><StudentDuelPanel key={session?.student_id+":"+duelOpponent+":"+duelId} studentId={session?.student_id||""} initialOpponent={duelOpponent} initialDuel={duelId} onRankChange={()=>lbData.reload()}/></main>
+          ) : tab === "chat" ? (
             <main className="student-chat-workspace" aria-label="Kabinetdagi guruh chati">
               <ChatPage key={session?.student_id} cabinetMode />
             </main>
@@ -656,7 +668,7 @@ export function StudentCabinetPage() {
                         <div><small>Test natijasi</small><strong>{pData?.tests?.avg_percent ?? "—"}%</strong></div>
                         <div><small>Vazifalar</small><strong>{hwSum ? hwSum.submitted+"/"+hwSum.total : "0/0"}</strong></div>
                         <div><small>Davomat</small><strong>{pData?.attendance?.percent ?? "—"}%</strong></div>
-                        <div><small>Guruhdagi o‘rin</small><strong>{lb?.my_rank ? "#"+lb.my_rank : "—"}</strong></div>
+                        <div><small>Guruhdagi o‘rin</small><strong>{lb?.my_rank ? "#"+lb.my_rank+(lb.my_rank_end>lb.my_rank?"–"+lb.my_rank_end:"") : "—"}</strong></div>
                       </div>
                       <div className="student-progress-meta"><span>{myXp} XP · {myLevel}-daraja</span><span>{coinBalance} Bilim Coin</span></div>
                       <div className="student-progress-track" role="progressbar" aria-label="Keyingi darajaga progress" aria-valuenow={levelPct} aria-valuemin={0} aria-valuemax={100}><span style={{width:levelPct+"%"}}/></div>
@@ -885,9 +897,10 @@ export function StudentCabinetPage() {
                       <div className="mg-card-top-row" style={{ marginBottom: 14 }}>
                         <div>
                           <strong style={{ color: "var(--ink)", fontSize: 16 }}>{lb.group_name} — Top-10 reyting</strong>
-                          <small className="mg-muted" style={{ display: "block" }}>Test, davomat va vazifalar asosida jonli reyting</small>
+                          <small className="mg-muted" style={{ display: "block" }}>XP asosida · teng o‘rinlar Bilim Duel orqali aniqlanadi</small>
                         </div>
                       </div>
+                      <div className="duel-rank-info"><Trophy size={19}/><span>{lb.champion_id?"Oliy daraja: yagona 1-o‘rin egasi.":"Oliy daraja: natija hali hal qilinmagan yoki XP to‘planmagan."}{lb.xp_to_next_rank>0&&<small>Keyingi XP bosqichigacha: {lb.xp_to_next_rank} XP</small>}</span></div>
                       <div className="table-scroll">
                         <table className="mg-table">
                           <thead>
@@ -901,7 +914,8 @@ export function StudentCabinetPage() {
                           </thead>
                           <tbody>
                             {lb.top10.map((r: any) => {
-                              const medal = r.rank === 1 ? "🥇" : r.rank === 2 ? "🥈" : r.rank === 3 ? "🥉" : `#${r.rank}`;
+                              const medal = r.pending ? `${r.rank}–${r.rankEnd}` : r.rank === 1 ? "🥇" : r.rank === 2 ? "🥈" : r.rank === 3 ? "🥉" : `#${r.rank}`;
+                              const canDuel=!r.is_me&&!!lb.me?.stage_key&&r.stage_key===lb.me.stage_key&&!lb.me?.played_ids?.includes(r.id);
                               return (
                                 <tr key={r.id} className={r.is_me ? "mg-row-me" : ""}>
                                   <td><strong>{medal}</strong></td>
@@ -919,6 +933,9 @@ export function StudentCabinetPage() {
                                             <span className="mini-title-pill">{titleDisplay(r.cosmetics.title)}</span>
                                           )}
                                           {r.is_me && <span className="mg-mini-badge is-green">Siz</span>}
+                                          {r.champion && <span className="duel-champion"><Trophy size={12}/> Oliy daraja</span>}
+                                          {r.pending && <span className="duel-status">Teng XP</span>}
+                                          {canDuel&&<button type="button" className="btn secondary tiny" onClick={()=>{setDuelId("");setDuelOpponent(r.id);setTab("duel");}}><Swords size={14}/> Duel</button>}
                                         </div>
                                       </div>
                                     </div>
@@ -1173,10 +1190,11 @@ export function StudentCabinetPage() {
 
       {noticeOpen && <Modal title="Bildirishnomalar" close={()=>setNoticeOpen(false)} className="student-notice-modal">
         <div className="student-notice-tools"><span className="muted">{unread} ta o‘qilmagan · 7 kunlik tarix</span><button type="button" className="btn secondary tiny" onClick={()=>markNotices(notices.map(n=>n.id))}>Barchasini o‘qilgan qilish</button></div>
+        <div className="student-sound-settings"><span>{sound.enabled?(sound.ready?"Ovoz yoqilgan":"Ovoz yoqilgan · brauzer ruxsati uchun sinov tugmasini bosing."):"Ovoz o‘chirilgan"}</span><button type="button" className="btn secondary tiny" disabled={!sound.enabled} onClick={()=>void sound.preview()}><Volume2 size={14}/> Ovozni sinash</button></div>
         {noticeError && <p className="muted" role="status">Yangilashda xatolik. Aloqa tiklanganda qayta uriniladi.</p>}
         {!chatAvailable && <p className="muted">Guruh chati bildirishnomalari hozir mavjud emas.</p>}
-        {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")setTab("chat");else setTab("hw");}}>
-          {n.kind==="chat"?<MessageCircle size={19}/>:n.kind==="grade"?<CheckCircle2 size={19}/>:<ClipboardList size={19}/>}<span><strong>{n.title}</strong><small>{n.detail}</small><small>{fmtDateTime(n.ts)}</small></span>{!readIds.includes(n.id)&&<span className="student-notice-dot" aria-label="O‘qilmagan"/>}</button>)}</div>}
+        {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")setTab("chat");else if(n.kind==="duel"){setDuelOpponent("");setDuelId(n.id.split(":")[1]||"");setTab("duel");}else setTab("hw");}}>
+          {n.kind==="chat"?<MessageCircle size={19}/>:n.kind==="duel"?<Swords size={19}/>:n.kind==="grade"?<CheckCircle2 size={19}/>:<ClipboardList size={19}/>}<span><strong>{n.title}</strong><small>{n.detail}</small><small>{fmtDateTime(n.ts)}</small></span>{!readIds.includes(n.id)&&<span className="student-notice-dot" aria-label="O‘qilmagan"/>}</button>)}</div>}
       </Modal>}
       {/* Code Switcher Modal */}
       {showCodeModal && (

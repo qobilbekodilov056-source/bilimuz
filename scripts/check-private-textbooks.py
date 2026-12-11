@@ -13,13 +13,14 @@ for tid,g in [('a','g1'),('a','g2'),('b','g3')]:
     db.execute('INSERT INTO groups VALUES(?,?,?,?,?,1)',(g,tid,g,g,''))
 for sid,tid,g in [('s1','a','g1'),('s2','a','g2'),('s3','b','g3')]:
     db.execute('INSERT INTO students(id,tenant_id,group_id,student_code,name,created_at) VALUES(?,?,?,?,?,1)',(sid,tid,g,sid,sid))
-config=json.loads((root/'packages/shared/backup-tables.json').read_text()); previous=[t for t in config['included'] if t not in ('teacher_textbooks','teacher_textbook_groups','student_practice_results')]
+config=json.loads((root/'packages/shared/backup-tables.json').read_text()); previous=[t for t in config['included'] if t not in ('teacher_textbooks','teacher_textbook_groups','student_practice_results','student_duels')]
 def payload(tables):
     data={t:[dict(r) for r in db.execute(f'SELECT * FROM "{t}"')] for t in tables}
     return dict(format=config['format'],version=2,included_tables=tables,excluded_tables=config['excluded'],data=data,table_counts={t:len(v) for t,v in data.items()})
 old=payload(previous)
 db.executescript((root/'migrations/0041_private_textbooks.sql').read_text())
 db.executescript((root/'migrations/0042_student_practice_results.sql').read_text())
+db.executescript((root/'migrations/0043_student_duels.sql').read_text())
 assert payload(previous)==old
 for bid,status,audience in [('private','published','groups'),('draft','draft','all'),('all','published','all')]:
     db.execute('INSERT INTO teacher_textbooks(id,tenant_id,title,subject,lesson_date,audience,status,pdf_key,pdf_name,pdf_size,created_at,updated_at) VALUES(?,\'a\',\'Book\',\'IT\',\'2026-12-02\',?,?,?,\'book.pdf\',10,1,1)',(bid,audience,status,f'textbooks/a/{bid}.pdf'))
