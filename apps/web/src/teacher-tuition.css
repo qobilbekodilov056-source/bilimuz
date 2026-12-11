@@ -1,0 +1,21 @@
+/* Compact, browser-independent tuition form. Only affects this dialog. */
+.modal.tuition-modal{width:min(720px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:20px;overflow-y:auto}
+.tuition-modal .modal-head{margin-bottom:12px;gap:10px}
+.tuition-modal .modal-head h2{font-size:18px}
+.tuition-modal .field{gap:4px;margin-bottom:0}
+.tuition-modal .field input,.tuition-modal .field select{min-height:38px;padding:8px 10px;box-sizing:border-box;width:100%}
+.tuition-modal .tuition-period{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:12px}
+.tuition-modal .tuition-editor{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;align-items:start}
+.tuition-modal .tuition-editor>:not(.field){grid-column:1/-1}
+.tuition-modal .tuition-editor .error-box{margin:0;padding:10px}
+.tuition-modal .tuition-summary{padding:10px 12px;gap:8px}
+.tuition-modal .tuition-summary strong{font-size:18px}
+.tuition-modal .tuition-check{padding:8px 10px;margin:0;min-height:38px}
+.tuition-modal .tuition-editor .btn{min-height:38px}
+.tuition-modal .tuition-history{margin-top:14px}
+.tuition-modal .tuition-history summary{font-weight:600;cursor:pointer;padding:8px 0}
+.tuition-modal .tuition-history-row{width:100%;margin-top:6px}
+@media(max-width:540px){
+ .modal.tuition-modal{padding:14px;max-height:calc(100dvh - 16px)}
+ .tuition-modal .tuition-editor{grid-template-columns:minmax(0,1fr)}
+}
