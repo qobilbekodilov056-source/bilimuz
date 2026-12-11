@@ -77,7 +77,6 @@
           }
         ]
       },
-      "keep_vars": true,
       "preview_urls": false
     },
     "production": {
@@ -127,5 +126,7 @@
         "GameRoom"
       ]
     }
-  ]
+  ],
+  "account_id": "c70fe8898cd70d754d0c61ff466ed76b",
+  "keep_vars": true
 }
