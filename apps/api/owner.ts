@@ -17,6 +17,7 @@ import {
   stmt,
 } from "./core";
 import { authenticate, csrf } from "./auth";
+import { educationKey, educationRevision } from "./student-education";
 import { questionSchema } from "../../packages/shared/schema";
 import { validateImport } from "./imports";
 import { parseCsv, parseXlsx, type Cell } from "./spreadsheet";
@@ -25,6 +26,22 @@ import { gamesOwner } from "./games";
 import { billingOwner } from "./billing";
 import { tgbotOwner } from "./tgbot";
 export const owner = new Hono<AppEnv>();
+const ADMIN_PERMISSION_SCHEMA = z.enum([
+  "moderation",
+  "store",
+  "library",
+  "support",
+  "billing",
+  "games",
+  "shop",
+  "reports",
+  "teachers",
+]);
+
+const ADMIN_PERMISSIONS_SCHEMA = z.array(
+  ADMIN_PERMISSION_SCHEMA
+).min(1).max(12);
+
 const ROUTE_PERM_MAP: Array<[string, string]> = [
   ["/admins", "__super__"],
   ["/settings", "__super__"],
@@ -44,27 +61,72 @@ const ROUTE_PERM_MAP: Array<[string, string]> = [
   ["/support", "support"],
   ["/teachers", "teachers"],
   ["/referrals", "teachers"],
-  ["/tgbot", "teachers"],
+  ["/tgbot", "__super__"],
+  ["/sessions", "__super__"],
+  ["/audit", "__super__"],
+  ["/backups", "__super__"],
+  ["/readiness", "__super__"],
+  ["/test-orders", "billing"],
+  ["/library-orders", "billing"],
+  ["/shop-items", "shop"],
 ];
 
 owner.use("*", async (c, next) => {
   const p = await authenticate(c);
   if (p.scope !== "owner") {
-    let perms: string[] | null = null;
+    const adm = await first(
+      c.env.DB,
+      "SELECT permissions_json FROM platform_admins WHERE user_id=?",
+      p.userId,
+    );
+
+    if (!adm)
+      fail("Owner yoki Admin ruxsati kerak", 403);
+
+    let rawPermissions: unknown;
+
     try {
-      const adm: any = await first(
-        c.env.DB,
-        "SELECT permissions_json FROM platform_admins WHERE user_id=?",
-        p.userId,
+      rawPermissions = JSON.parse(String(adm.permissions_json));
+    } catch {
+      fail("Admin vakolatlari noto‘g‘ri sozlangan", 403);
+    }
+
+    const parsed = ADMIN_PERMISSIONS_SCHEMA.safeParse(rawPermissions);
+
+    if (!parsed.success)
+      fail("Admin vakolatlari noto‘g‘ri sozlangan", 403);
+
+    const perms = new Set<string>(parsed.data);
+    const prefix = "/api/v2/owner";
+
+    if (
+      c.req.path !== prefix &&
+      !c.req.path.startsWith(prefix + "/")
+    ) {
+      fail("Endpoint ruxsati aniqlanmadi", 403);
+    }
+
+    const subPath = c.req.path.slice(prefix.length) || "/";
+
+    const sharedOverview =
+      subPath === "/overview" &&
+      ["GET", "HEAD"].includes(c.req.method);
+
+    if (!sharedOverview) {
+      const matched = ROUTE_PERM_MAP.find(
+        ([route]) =>
+          subPath === route ||
+          subPath.startsWith(route + "/"),
       );
-      if (adm) perms = JSON.parse(String(adm.permissions_json || "[]"));
-    } catch {}
-    if (!perms) fail("Owner yoki Admin ruxsati kerak", 403);
-    const subPath = c.req.path.replace(/^\/api\/v2\/owner/, "") || "/";
-    const matched = ROUTE_PERM_MAP.find(([prefix]) => subPath.startsWith(prefix));
-    if (matched) {
-      if (matched[1] === "__super__") fail("Bu bo‘lim faqat asosiy Owner uchun", 403);
-      if (!perms.includes(matched[1])) fail("Sizda bu bo‘lim uchun admin ruxsati yo‘q", 403);
+
+      if (!matched)
+        fail("Endpoint uchun ruxsat belgilanmagan", 403);
+
+      if (matched[1] === "__super__")
+        fail("Bu bo‘lim faqat asosiy Owner uchun", 403);
+
+      if (!perms.has(matched[1]))
+        fail("Sizda bu bo‘lim uchun admin ruxsati yo‘q", 403);
     }
   }
   if (!["GET", "HEAD"].includes(c.req.method)) await csrf(c);
@@ -129,7 +191,7 @@ owner.get("/overview", async (c) => {
       if (!listed.truncated || !listed.cursor) break;
       cursor = listed.cursor;
     }
-  } catch {}
+  } catch { console.warn("QA09_OWNER_R2_INVENTORY_READ"); }
 
   return c.json({
     stats,
@@ -231,7 +293,7 @@ owner.post("/admins", async (c) => {
     c,
     z.object({
       email: z.string().trim().email().transform((v) => v.toLowerCase()),
-      permissions: z.array(z.string().min(1)).min(1).max(12),
+      permissions: ADMIN_PERMISSIONS_SCHEMA,
       note: z.string().trim().max(180).optional().default(""),
     }).strict(),
   );
@@ -276,7 +338,7 @@ owner.get("/referrals", async (c) => {
        LEFT JOIN users u ON u.id=r.referrer_user_id
        ORDER BY r.created_at DESC LIMIT 100`,
     );
-  } catch {}
+  } catch { console.warn("QA09_OWNER_REFERRAL_LIST"); }
   const rewarded = items.filter((x) => x.status === "rewarded");
   return c.json({
     total: items.length,
@@ -293,7 +355,18 @@ owner.get("/store-items", async (c) => {
   const level = (c.req.query("level") || "").trim();
   const all = await rows(
     c.env.DB,
-    `SELECT id, submission_id, public_content_json, category, level, published_at
+    `SELECT id, submission_id, public_content_json,
+       category, level, published_at, publication_version,
+       EXISTS(
+         SELECT 1 FROM store_submissions s
+         WHERE s.id=store_items.submission_id
+           AND s.tenant_id='tenant_bilimuz_official'
+           AND s.consent_source='official'
+           AND s.consent_actor_id IS NOT NULL
+           AND s.consent_at>0
+           AND s.license='CC-BY-4.0'
+           AND s.moderation_status='approved'
+       ) AS editable
      FROM store_items
      WHERE status='approved'
        AND (?='' OR COALESCE(NULLIF(TRIM(category),''),'Umumiy')=?)
@@ -315,6 +388,8 @@ owner.get("/store-items", async (c) => {
         return {
           id: r.id,
           submission_id: r.submission_id,
+          publication_version: r.publication_version,
+          editable: Boolean(r.editable),
           category: r.category,
           level: r.level,
           published_at: r.published_at,
@@ -333,6 +408,19 @@ owner.post("/store-items/import", async (c) => {
   const form = await c.req.formData();
   const file = form.get("file");
   const mode = String(form.get("mode") || "preview");
+
+  if (!["preview", "commit"].includes(mode))
+    fail("Import rejimi noto‘g‘ri", 422);
+
+  if (
+    mode === "commit" &&
+    (
+      form.get("publication_rights") !== "true" ||
+      form.get("license") !== "CC-BY-4.0"
+    )
+  ) {
+    fail("Rasmiy nashr huquqini tasdiqlang", 422);
+  }
   if (!(file instanceof File)) fail("Excel (.xlsx) yoki CSV faylni tanlang");
   if (file.size > 10 * 1024 * 1024) fail("Fayl 10 MB dan oshmasin", 413);
   const ext = file.name.toLowerCase().split(".").pop();
@@ -363,7 +451,12 @@ owner.post("/store-items/import", async (c) => {
     const slice = fps.slice(i, i + 200);
     const existing = await rows(
       c.env.DB,
-      "SELECT fingerprint FROM store_items WHERE status='approved' AND fingerprint IN (SELECT value FROM json_each(?))",
+      `SELECT fingerprint FROM (
+         SELECT fingerprint FROM store_items WHERE status='approved'
+         UNION
+         SELECT fingerprint FROM questions
+         WHERE tenant_id='tenant_bilimuz_official'
+       ) WHERE fingerprint IN (SELECT value FROM json_each(?))`,
       json(slice),
     );
     for (const r of existing) hashes.add(String(r.fingerprint));
@@ -406,84 +499,172 @@ owner.post("/store-items/import", async (c) => {
 
   const t = now();
   const tid = "tenant_bilimuz_official";
-  await stmt(
-    c.env.DB,
-    `INSERT OR IGNORE INTO tenants(id, owner_user_id, slug, name, status, quotas_json, created_at)
-     VALUES(?, ?, 'bilimuz-official', 'Bilim UZ Rasmiy Bazasi', 'active', '{"questions":50000,"students":50000}', ?)`,
-    tid,
-    p.userId,
-    t,
-  ).run();
 
-  let inserted = 0;
-  // Batch 15 questions (45 statements) per D1 batch to stay fast and safe
-  for (let i = 0; i < validRows.length; i += 15) {
-    const chunk = validRows.slice(i, i + 15);
-    const stmts: D1PreparedStatement[] = [];
-    for (const r of chunk) {
-      const q = r.question!;
-      const qJson = json(q);
-      const fp = r.fingerprint!;
-      const qid = "q_imp_" + id().slice(0, 12);
-      const subId = "sub_imp_" + id().slice(0, 12);
-      const itemId = "st_imp_" + id().slice(0, 12);
-      const pubContent = json({
+  const data = validRows.map((r) => {
+    const q = r.question!;
+
+    return {
+      id: "q_imp_" + id(),
+      version_id: id(),
+      submission_id: "sub_imp_" + id(),
+      item_id: "st_imp_" + id(),
+      title: q.title,
+      category: q.category,
+      topic: q.topic,
+      level: q.level,
+      kind: q.kind,
+      fingerprint: r.fingerprint!,
+      content_json: json(q),
+      public_content_json: json({
         question: q,
         license: "CC-BY-4.0",
         attribution: "Bilim UZ Rasmiy Bazasi",
         source_version: 1,
-      });
-      stmts.push(
-        stmt(
-          c.env.DB,
-          "INSERT OR IGNORE INTO questions(id,tenant_id,title,category,topic,level,kind,content_json,fingerprint,provenance_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-          qid,
-          tid,
-          q.title,
-          q.category,
-          q.topic,
-          q.level,
-          q.kind,
-          qJson,
-          fp,
-          "{}",
-          t,
-          t,
-        ),
-        stmt(
-          c.env.DB,
-          "INSERT OR IGNORE INTO store_submissions(id,tenant_id,question_id,source_version,content_json,fingerprint,consent_at,license,attribution,moderation_status,reviewer_id,reviewed_at,reason) VALUES(?,?,?,1,?,?,?,'CC-BY-4.0','Bilim UZ Rasmiy Bazasi','approved',?,?,'Owner/Admin import')",
-          subId,
-          tid,
-          qid,
-          pubContent,
-          fp,
-          t,
-          p.userId,
-          t,
-        ),
-        stmt(
-          c.env.DB,
-          "INSERT OR IGNORE INTO store_items(id,submission_id,publication_version,public_content_json,category,level,fingerprint,status,published_at) VALUES(?,?,1,?,?,?,?,'approved',?)",
-          itemId,
-          subId,
-          pubContent,
-          q.category,
-          q.level,
-          fp,
-          t,
-        ),
-      );
-      inserted++;
+      }),
+    };
+  });
+
+  const statements: D1PreparedStatement[] = [
+    stmt(c.env.DB, `
+      INSERT INTO tenants(
+        id,owner_user_id,slug,name,status,quotas_json,created_at
+      )
+      VALUES(?,?,'bilimuz-official','Bilim UZ Rasmiy Bazasi',
+             'active','{"questions":50000,"students":50000}',?)
+      ON CONFLICT(id) DO NOTHING
+    `, tid,p.userId,t),
+  ];
+
+  const blocks: string[][] = [];
+  const encoder = new TextEncoder();
+
+  let chunk: string[] = [];
+  let chunkBytes = 2;
+
+  for (const record of data) {
+    const serialized = json(record);
+    const bytes = encoder.encode(serialized).length + 1;
+
+    if (
+      chunk.length &&
+      (chunk.length >= 100 || chunkBytes + bytes > 256 * 1024)
+    ) {
+      blocks.push(chunk);
+      chunk = [];
+      chunkBytes = 2;
     }
-    await c.env.DB.batch(stmts);
+
+    chunk.push(serialized);
+    chunkBytes += bytes;
   }
+
+  if (chunk.length) blocks.push(chunk);
+
+  const publicationIndexes: number[] = [];
+
+  for (const records of blocks) {
+    const payload = "[" + records.join(",") + "]";
+
+    statements.push(
+      stmt(c.env.DB, `
+        INSERT INTO questions(
+          id,tenant_id,title,category,topic,level,kind,
+          content_json,fingerprint,created_at,updated_at
+        )
+        SELECT
+          json_extract(j.value,'$.id'),?,
+          json_extract(j.value,'$.title'),
+          json_extract(j.value,'$.category'),
+          json_extract(j.value,'$.topic'),
+          json_extract(j.value,'$.level'),
+          json_extract(j.value,'$.kind'),
+          json_extract(j.value,'$.content_json'),
+          json_extract(j.value,'$.fingerprint'),?,?
+        FROM json_each(?) j
+        WHERE NOT EXISTS (
+          SELECT 1 FROM store_items i
+          WHERE i.status='approved'
+            AND i.fingerprint=json_extract(j.value,'$.fingerprint')
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM questions q
+          WHERE q.tenant_id=?
+            AND q.fingerprint=json_extract(j.value,'$.fingerprint')
+        )
+        ON CONFLICT(tenant_id,fingerprint) DO NOTHING
+      `,tid,t,t,payload,tid),
+
+      stmt(c.env.DB, `
+        INSERT INTO question_versions(
+          id,tenant_id,question_id,version,content_json,created_at
+        )
+        SELECT
+          json_extract(j.value,'$.version_id'),
+          q.tenant_id,q.id,1,q.content_json,?
+        FROM json_each(?) j
+        JOIN questions q
+          ON q.id=json_extract(j.value,'$.id')
+          AND q.tenant_id=?
+      `,t,payload,tid),
+
+      stmt(c.env.DB, `
+        INSERT INTO store_submissions(
+          id,tenant_id,question_id,source_version,
+          content_json,fingerprint,consent_at,license,
+          attribution,moderation_status,reviewer_id,
+          reviewed_at,reason,consent_source,consent_actor_id
+        )
+        SELECT
+          json_extract(j.value,'$.submission_id'),
+          q.tenant_id,q.id,1,q.content_json,q.fingerprint,
+          ?,'CC-BY-4.0','Bilim UZ Rasmiy Bazasi',
+          'approved',?,?,'Owner/Admin import','official',?
+        FROM json_each(?) j
+        JOIN questions q
+          ON q.id=json_extract(j.value,'$.id')
+          AND q.tenant_id=?
+      `,t,p.userId,t,p.userId,payload,tid),
+
+      stmt(c.env.DB, `
+        INSERT INTO store_items(
+          id,submission_id,publication_version,public_content_json,
+          category,level,fingerprint,status,published_at
+        )
+        SELECT
+          json_extract(j.value,'$.item_id'),
+          s.id,1,
+          json_extract(j.value,'$.public_content_json'),
+          q.category,q.level,q.fingerprint,'approved',?
+        FROM json_each(?) j
+        JOIN questions q
+          ON q.id=json_extract(j.value,'$.id')
+          AND q.tenant_id=?
+        JOIN store_submissions s
+          ON s.id=json_extract(j.value,'$.submission_id')
+          AND s.tenant_id=q.tenant_id
+          AND s.question_id=q.id
+          AND s.source_version=1
+      `,t,payload,tid),
+    );
+
+    publicationIndexes.push(statements.length - 1);
+  }
+
+  const results = await c.env.DB.batch(statements);
+
+  const inserted = publicationIndexes.reduce(
+    (total,index) => total + results[index].meta.changes,
+    0
+  );
+
+  if (!inserted)
+    fail("Yangi yaroqli savol topilmadi", 400);
 
   return c.json(
     {
       ok: true,
       inserted,
-      duplicate: duplicateRows.length,
+      duplicate: duplicateRows.length + validRows.length - inserted,
       invalid: invalidRows.length,
     },
     201,
@@ -492,7 +673,13 @@ owner.post("/store-items/import", async (c) => {
 
 owner.post("/store-items", async (c) => {
   const p = c.get("principal");
-  const d = await body(c, questionSchema);
+  const publication = await body(c, z.object({
+    question: questionSchema,
+    publication_rights: z.literal(true),
+    license: z.literal("CC-BY-4.0"),
+  }).strict());
+
+  const d = publication.question;
   const qJson = json(d);
   const fp = await digest(qJson);
   const t = now();
@@ -519,7 +706,7 @@ owner.post("/store-items", async (c) => {
   await c.env.DB.batch([
     stmt(
       c.env.DB,
-      "INSERT OR IGNORE INTO questions(id,tenant_id,title,category,topic,level,kind,content_json,fingerprint,provenance_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO questions(id,tenant_id,title,category,topic,level,kind,content_json,fingerprint,provenance_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
       qid,
       tid,
       d.title,
@@ -535,15 +722,25 @@ owner.post("/store-items", async (c) => {
     ),
     stmt(
       c.env.DB,
-      "INSERT OR IGNORE INTO store_submissions(id,tenant_id,question_id,source_version,content_json,fingerprint,consent_at,license,attribution,moderation_status,reviewer_id,reviewed_at,reason) VALUES(?,?,?,1,?,?,?,'CC-BY-4.0','Bilim UZ Rasmiy Bazasi','approved',?,?,'Owner qo‘shdi')",
+      "INSERT INTO question_versions(id,tenant_id,question_id,version,content_json,created_at) VALUES(?,?,?,1,?,?)",
+      id(),
+      tid,
+      qid,
+      qJson,
+      t,
+    ),
+    stmt(
+      c.env.DB,
+      "INSERT INTO store_submissions(id,tenant_id,question_id,source_version,content_json,fingerprint,consent_at,license,attribution,moderation_status,reviewer_id,reviewed_at,reason,consent_source,consent_actor_id) VALUES(?,?,?,1,?,?,?,'CC-BY-4.0','Bilim UZ Rasmiy Bazasi','approved',?,?,'Owner qo‘shdi','official',?)",
       subId,
       tid,
       qid,
-      pubContent,
+      qJson,
       fp,
       t,
       p.userId,
       t,
+      p.userId,
     ),
     stmt(
       c.env.DB,
@@ -562,26 +759,174 @@ owner.post("/store-items", async (c) => {
 
 owner.put("/store-items/:id", async (c) => {
   const itemId = c.req.param("id");
-  const cur: any = await first(c.env.DB, "SELECT * FROM store_items WHERE id=?", itemId);
+  const p = c.get("principal");
+
+  const publication = await body(c, z.object({
+    question: questionSchema,
+    publication_version: z.number().int().positive(),
+    publication_rights: z.literal(true),
+    license: z.literal("CC-BY-4.0"),
+  }).strict());
+
+  const cur = await first(c.env.DB, `
+    SELECT i.id,i.submission_id,i.publication_version,i.status,
+           s.tenant_id,s.question_id,s.source_version,
+           s.consent_source,s.consent_actor_id,s.consent_at,
+           s.license,s.moderation_status,
+           s.content_json AS submission_json,
+           q.content_version,q.archived,
+           q.content_json AS question_json,
+           v.content_json AS version_json
+    FROM store_items i
+    JOIN store_submissions s ON s.id=i.submission_id
+    JOIN questions q
+      ON q.id=s.question_id AND q.tenant_id=s.tenant_id
+    LEFT JOIN question_versions v
+      ON v.question_id=q.id AND v.tenant_id=q.tenant_id
+      AND v.version=s.source_version
+    WHERE i.id=?
+  `, itemId);
+
   if (!cur) fail("Savol topilmadi", 404);
-  const d = await body(c, questionSchema);
-  const prev = JSON.parse(cur.public_content_json || "{}");
+
+  if (cur.tenant_id !== "tenant_bilimuz_official")
+    fail("O‘qituvchi nashrini bevosita tahrirlash mumkin emas", 403);
+
+  if (
+    cur.consent_source !== "official" ||
+    !cur.consent_actor_id ||
+    Number(cur.consent_at) <= 0 ||
+    cur.license !== "CC-BY-4.0"
+  ) fail("Eski nashr alohida tekshiruv talab qiladi", 409);
+
+  if (
+    cur.status !== "approved" ||
+    cur.moderation_status !== "approved" ||
+    cur.archived ||
+    Number(cur.publication_version) !== publication.publication_version ||
+    cur.source_version !== cur.content_version ||
+    cur.version_json !== cur.question_json ||
+    cur.submission_json !== cur.question_json
+  ) fail("Nashr versiyasi o‘zgargan yoki nomuvofiq", 409);
+
+  const d = publication.question;
+  const qJson = json(d);
+  const fp = await digest(qJson);
+
+  if (qJson === cur.question_json)
+    return c.json({
+      ok: true,
+      id: itemId,
+      publication_version: cur.publication_version,
+    });
+
+  const version = Number(cur.content_version) + 1;
+  const nextPublication = Number(cur.publication_version) + 1;
+  const subId = id();
+  const t = now();
+
   const pubContent = json({
-    ...prev,
     question: d,
-    source_version: Number(prev.source_version || 1) + 1,
+    license: "CC-BY-4.0",
+    attribution: "Bilim UZ Rasmiy Bazasi",
+    source_version: version,
   });
-  const fp = await digest(json(d));
-  await stmt(
-    c.env.DB,
-    "UPDATE store_items SET public_content_json=?, category=?, level=?, fingerprint=? WHERE id=?",
-    pubContent,
-    d.category,
-    d.level,
-    fp,
-    itemId,
-  ).run();
-  return c.json({ ok: true });
+
+  try {
+    await c.env.DB.batch([
+      stmt(c.env.DB, `
+        INSERT INTO question_versions(
+          id,tenant_id,question_id,version,content_json,created_at
+        ) VALUES(
+          ?,?,
+          (
+            SELECT q.id FROM questions q
+            JOIN store_submissions s
+              ON s.question_id=q.id AND s.tenant_id=q.tenant_id
+            JOIN store_items i ON i.submission_id=s.id
+            WHERE i.id=? AND i.submission_id=?
+              AND i.publication_version=? AND i.status='approved'
+              AND q.content_version=? AND q.archived=0
+              AND s.moderation_status='approved'
+          ),
+          ?,?,?
+        )
+      `,
+        id(),cur.tenant_id,itemId,cur.submission_id,
+        cur.publication_version,cur.content_version,
+        version,qJson,t
+      ),
+
+      stmt(c.env.DB, `
+        UPDATE questions
+        SET title=?,category=?,topic=?,level=?,kind=?,
+            content_json=?,fingerprint=?,content_version=?,updated_at=?
+        WHERE tenant_id=? AND id=? AND content_version=?
+      `,
+        d.title,d.category,d.topic,d.level,d.kind,
+        qJson,fp,version,t,
+        cur.tenant_id,cur.question_id,cur.content_version
+      ),
+
+      stmt(c.env.DB, `
+        INSERT INTO store_submissions(
+          id,tenant_id,question_id,source_version,
+          content_json,fingerprint,consent_at,license,
+          attribution,moderation_status,reviewer_id,
+          reviewed_at,reason,consent_source,consent_actor_id
+        ) VALUES(
+          ?,?,?,?,?,?,?,'CC-BY-4.0',
+          'Bilim UZ Rasmiy Bazasi','approved',?,?,
+          'Rasmiy tahrir','official',?
+        )
+      `,
+        subId,cur.tenant_id,cur.question_id,version,
+        qJson,fp,t,p.userId,t,p.userId
+      ),
+
+      stmt(c.env.DB,
+        "UPDATE store_submissions SET moderation_status='revoked' WHERE id=?",
+        cur.submission_id
+      ),
+
+      stmt(c.env.DB, `
+        UPDATE store_items
+        SET submission_id=?,publication_version=?,
+            public_content_json=?,category=?,level=?,
+            fingerprint=?,published_at=?
+        WHERE id=? AND submission_id=? AND publication_version=?
+      `,
+        subId,nextPublication,pubContent,d.category,d.level,
+        fp,t,itemId,cur.submission_id,cur.publication_version
+      ),
+
+      stmt(c.env.DB,
+        "INSERT INTO owner_audit_logs VALUES(?,?,?,?,?,?,?)",
+        id(),p.userId,"official_publication_update","store_item",
+        itemId,"Rasmiy nashr versiyasi: "+nextPublication,t
+      ),
+    ]);
+  } catch (error) {
+    const latest = await first(c.env.DB,
+      "SELECT submission_id,publication_version,status FROM store_items WHERE id=?",
+      itemId
+    );
+
+    if (
+      !latest ||
+      latest.submission_id !== cur.submission_id ||
+      latest.publication_version !== cur.publication_version ||
+      latest.status !== cur.status
+    ) fail("Nashr o‘zgargan. Sahifani yangilang.", 409);
+
+    throw error;
+  }
+
+  return c.json({
+    ok: true,
+    id: itemId,
+    publication_version: nextPublication,
+  });
 });
 
 owner.delete("/store-items/:id", async (c) => {
@@ -665,9 +1010,37 @@ owner.post("/moderation/bulk", async (c) => {
       continue;
     }
     if (d.decision === "approved") {
-      if (!s.consent_at || s.license !== "CC-BY-4.0") {
+      if (
+      !s.consent_at ||
+      s.license !== "CC-BY-4.0" ||
+      (
+        s.consent_source !== "teacher_explicit" &&
+        !(
+          s.consent_source === "official" &&
+          s.tenant_id === "tenant_bilimuz_official"
+        )
+      ) ||
+      !s.consent_actor_id
+    ) {
         skipped++;
         continue;
+      }
+      if (s.tenant_id === "tenant_bilimuz_official") {
+        const current = await first(
+          c.env.DB,
+          "SELECT content_version,archived FROM questions WHERE tenant_id=? AND id=?",
+          s.tenant_id,
+          s.question_id,
+        );
+
+        if (
+          !current ||
+          current.archived ||
+          Number(current.content_version) !== Number(s.source_version)
+        ) {
+          skipped++;
+          continue;
+        }
       }
       const q = questionSchema.parse(JSON.parse(s.content_json));
       const publicContent = {
@@ -756,9 +1129,36 @@ owner.post("/moderation/:id", async (c) => {
   if (!s) fail("Taklif topilmadi", 404);
   const batches = [];
   if (d.decision === "approved") {
-    if (!s.consent_at || s.license !== "CC-BY-4.0")
+    if (
+      !s.consent_at ||
+      s.license !== "CC-BY-4.0" ||
+      (
+        s.consent_source !== "teacher_explicit" &&
+        !(
+          s.consent_source === "official" &&
+          s.tenant_id === "tenant_bilimuz_official"
+        )
+      ) ||
+      !s.consent_actor_id
+    )
       fail("Muallif roziligi mavjud emas", 403);
-    const q = questionSchema.parse(JSON.parse(s.content_json));
+    if (s.tenant_id === "tenant_bilimuz_official") {
+        const current = await first(
+          c.env.DB,
+          "SELECT content_version,archived FROM questions WHERE tenant_id=? AND id=?",
+          s.tenant_id,
+          s.question_id,
+        );
+
+        if (
+          !current ||
+          current.archived ||
+          Number(current.content_version) !== Number(s.source_version)
+        ) {
+          fail("Nashrning eski versiyasini tasdiqlash mumkin emas", 409);
+        }
+      }
+      const q = questionSchema.parse(JSON.parse(s.content_json));
     const publicContent = {
       question: q,
       license: s.license,
@@ -888,6 +1288,7 @@ owner.get("/library-catalog", async (c) => {
   const items = await rows(
     c.env.DB,
     `SELECT b.*, t.name tenant_name,
+      EXISTS(SELECT 1 FROM system_settings es WHERE es.key='education_access:book:'||b.id) education_granted,
       (SELECT COUNT(*) FROM library_chapters ch WHERE ch.book_id=b.id) chapter_count,
       (SELECT COUNT(*) FROM library_book_orders o WHERE o.book_id=b.id AND o.status='paid') sales_count
      FROM library_books b
@@ -945,8 +1346,8 @@ owner.post("/library-books/create", async (c) => {
   if (d.chapter_title && d.chapter_content) {
     await stmt(
       c.env.DB,
-      `INSERT INTO library_chapters(id,book_id,position,title,summary,content,created_at,updated_at)
-       VALUES(?,?,1,?,'',?,?,?)`,
+      `INSERT INTO library_chapters(id,tenant_id,book_id,position,title,summary,content,created_at,updated_at)
+       VALUES(?,'tenant_bilimuz_official',?,1,?,'',?,?,?)`,
       id(),
       bid,
       d.chapter_title,
@@ -968,12 +1369,15 @@ owner.post("/library-books/:id/chapters", async (c) => {
       content: z.string().trim().min(5).max(50000),
     }).strict(),
   );
+  const book = await first(c.env.DB,"SELECT tenant_id FROM library_books WHERE id=?",bid);
+  if (!book) fail("Kitob topilmadi",404);
   const mx: any = await first(c.env.DB, "SELECT COALESCE(MAX(position),0) m FROM library_chapters WHERE book_id=?", bid);
   const t = now();
   await stmt(
     c.env.DB,
-    "INSERT INTO library_chapters(id,book_id,position,title,summary,content,created_at,updated_at) VALUES(?,?,?,?, '', ?, ?, ?)",
+    "INSERT INTO library_chapters(id,tenant_id,book_id,position,title,summary,content,created_at,updated_at) VALUES(?,?,?,?,?, '', ?, ?, ?)",
     id(),
+    book.tenant_id,
     bid,
     Number(mx?.m || 0) + 1,
     d.title,
@@ -1009,7 +1413,7 @@ owner.delete("/library-books/:id/cover", async (c) => {
   const bid = c.req.param("id");
   const b: any = await first(c.env.DB, "SELECT cover_key FROM library_books WHERE id=?", bid);
   if (b?.cover_key) {
-    try { await c.env.FILES.delete(String(b.cover_key)); } catch {}
+    try { await c.env.FILES.delete(String(b.cover_key)); } catch { console.warn("QA09_OWNER_COVER_DELETE"); }
   }
   await stmt(c.env.DB, "UPDATE library_books SET cover_key='', updated_at=? WHERE id=?", now(), bid).run();
   return c.json({ ok: true });
@@ -1021,6 +1425,7 @@ owner.post("/library-books/:id/cover", async (c) => {
   const file = fd.get("file");
   if (!(file instanceof File)) fail("Muqova rasmi tanlanmadi", 400);
   if (file.size > 350 * 1024) fail("Muqova hajmi 350 KB dan oshmasligi kerak", 400);
+  if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) fail("Rasm formati noto‘g‘ri", 400);
   const key = `library/covers/${bid}.webp`;
   await c.env.FILES.put(key, await file.arrayBuffer(), {
     httpMetadata: { contentType: file.type || "image/webp" },
@@ -1034,7 +1439,8 @@ owner.post("/library-books/:id/cover", async (c) => {
 owner.get("/paid-tests", async (c) => {
   const cards = await rows(
     c.env.DB,
-    `SELECT c.id, c.slug, c.title, c.price_uzs, c.market_solves, c.updated_at, t.name tenant_name,
+    `SELECT c.id, c.slug, c.title, c.price_uzs, c.market_solves, c.updated_at, c.tenant_id, t.name tenant_name,
+      EXISTS(SELECT 1 FROM system_settings es WHERE es.key='education_access:test:'||c.id) education_granted,
       (SELECT COUNT(*) FROM test_card_orders o WHERE o.card_id=c.id AND o.status='paid') sales_count
      FROM cards c
      JOIN tenants t ON t.id=c.tenant_id
@@ -1211,6 +1617,29 @@ owner.post("/paid-tests/create", async (c) => {
   return c.json({ ok: true, id: cardId, slug, question_count: versionIds.length }, 201);
 });
 
+// Explicit educational distribution rights; no automatic grants for legacy material.
+for (const [path, kind, table] of [["/library-books/:id/education-access", "book", "library_books"], ["/paid-tests/:id/education-access", "test", "cards"]] as const) {
+  owner.put(path, async (c) => {
+    const principal = c.get("principal");
+    if (principal.scope !== "owner") fail("Faqat asosiy Owner ta’lim litsenziyasini tasdiqlaydi", 403);
+    const d = await body(c, z.object({ enabled: z.boolean(), publication_rights: z.boolean(), reason: z.string().trim().min(8).max(500) }).strict());
+    const target = c.req.param("id");
+    const item = await first(c.env.DB, `SELECT * FROM ${table} WHERE id=?`, target);
+    if (!item) fail("Kontent topilmadi", 404);
+    if (item.tenant_id !== "tenant_bilimuz_official") fail("Faqat rasmiy kontentga ta’lim ruxsati beriladi", 403);
+    const revision = d.enabled ? await educationRevision(c.env,kind,item) : null;
+    if (d.enabled && (!d.publication_rights || !revision)) fail("Kontent huquqi yoki tasdiqlangan versiyasi yetarli emas", 422);
+    const key = educationKey(kind,target);
+    await c.env.DB.batch([
+      d.enabled
+        ? stmt(c.env.DB,"INSERT INTO system_settings(key,value_json) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",key,json({enabled:true,revision,actor:principal.userId,at:now(),reason:d.reason}))
+        : stmt(c.env.DB,"DELETE FROM system_settings WHERE key=?",key),
+      stmt(c.env.DB,"INSERT INTO owner_audit_logs VALUES(?,?,?,?,?,?,?)",id(),principal.userId,d.enabled ? "education_grant" : "education_revoke",kind,target,d.reason,now()),
+    ]);
+    return c.json({ ok:true, enabled:d.enabled });
+  });
+}
+
 owner.post("/paid-tests/:cardId/pricing", async (c) => {
   const cid = c.req.param("cardId");
   const d = await body(c, z.object({ price_uzs: z.coerce.number().int().min(0).max(5000000) }).strict());
@@ -1276,33 +1705,18 @@ owner.delete("/promo-codes/:pid", async (c) => {
   return c.json({ ok: true });
 });
 
-owner.post("/test-orders/:oid/decision", async (c) => {
-  const oid = c.req.param("oid");
-  const d = await body(c, z.object({ status: z.enum(["paid", "rejected"]) }).strict());
-  await stmt(
-    c.env.DB,
-    "UPDATE test_card_orders SET status=?, paid_at=?, tx_note=? WHERE id=?",
-    d.status,
-    d.status === "paid" ? now() : null,
-    d.status === "paid" ? "Owner tasdiqladi" : "Owner rad etdi",
-    oid,
-  ).run();
-  return c.json({ ok: true });
-});
-
-owner.post("/library-orders/:oid/decision", async (c) => {
-  const oid = c.req.param("oid");
-  const d = await body(c, z.object({ status: z.enum(["paid", "rejected"]) }).strict());
-  await stmt(
-    c.env.DB,
-    "UPDATE library_book_orders SET status=?, paid_at=?, tx_note=? WHERE id=?",
-    d.status,
-    d.status === "paid" ? now() : null,
-    d.status === "paid" ? "Owner tasdiqladi" : "Owner rad etdi",
-    oid,
-  ).run();
-  return c.json({ ok: true });
-});
+// Legacy decisions may only reject pending orders. Paid decisions must use the bank ledger.
+for (const [path, table] of [["test-orders", "test_card_orders"], ["library-orders", "library_book_orders"]] as const) {
+  owner.post(`/${path}/:oid/decision`, async c => {
+    const d=await body(c,z.object({status:z.enum(["paid","rejected"])}).strict());
+    if (d.status === "paid") fail("Bank tranzaksiyasi bilan Billing bo‘limida tasdiqlang",409);
+    const oid=c.req.param("oid");
+    const result=await stmt(c.env.DB,`UPDATE ${table} SET status='rejected',tx_note='Owner rad etdi' WHERE id=? AND status='pending'`,oid).run();
+    if (result.meta.changes!==1) fail("Buyurtma faol emas",409);
+    await audit(c,"billing_reject",table,oid,"To‘lov rad etildi");
+    return c.json({ok:true});
+  });
+}
 
 owner.post("/library-books/:id", async (c) => {
   const d = await body(c, z.object({ decision: z.enum(["approved", "rejected"]) }));
@@ -1550,7 +1964,7 @@ owner.delete("/shop-items/:id", async (c) => {
   const row = await first(c.env.DB, "SELECT image_key FROM shop_items_custom WHERE id=?", itemId);
   if (!row) fail("Pack topilmadi", 404);
   if (row.image_key) {
-    try { await c.env.FILES.delete(row.image_key); } catch {}
+    try { await c.env.FILES.delete(row.image_key); } catch { console.warn("QA09_OWNER_SHOP_IMAGE_DELETE"); }
   }
   await stmt(c.env.DB, "DELETE FROM shop_items_custom WHERE id=?", itemId).run();
   return c.json({ ok: true });

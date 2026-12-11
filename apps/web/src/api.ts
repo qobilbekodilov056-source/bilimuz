@@ -1,3 +1,13 @@
+export function studentEducationHeaders(): Record<string,string> {
+  try {
+    const session = JSON.parse(localStorage.getItem("bilimuz_student_session") || "null");
+    if (typeof session?.code === "string" && session.code.length <= 64 && Number(session.exp) > Date.now()) {
+      const code = session.code.trim().toUpperCase().replace(/[\s-]+/g, "");
+      if (/^(?:[A-F0-9]{32}|[A-Z0-9]{6})$/.test(code)) return { "X-Student-Code": code };
+    }
+  } catch { /* Missing or expired student session. */ }
+  return {};
+}
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -23,6 +33,10 @@ export async function api<T = any>(
       .split("; ")
       .find((x) => x.startsWith("testlab_csrf="))
       ?.split("=")[1] || "";
+  const pathname = path.split("?")[0];
+  const method = options.method || "GET";
+  const education = (method === "GET" && /^\/api\/v2\/(?:library|public\/practice)\/[^/]+$/.test(pathname))
+    || (method === "POST" && /^\/api\/v2\/public\/practice\/[^/]+\/grade$/.test(pathname));
   const response = await fetch(path, {
     method: options.method || "GET",
     signal: options.signal,
@@ -36,6 +50,7 @@ export async function api<T = any>(
           ? { "Content-Type": "application/json" }
           : {}),
       ...(options.token ? { "X-Attempt-Token": options.token } : {}),
+      ...(education ? studentEducationHeaders() : {}),
       ...options.headers,
     },
     body:

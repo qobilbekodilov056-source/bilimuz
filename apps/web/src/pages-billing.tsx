@@ -10,6 +10,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "./api";
+import { CONFIGURABLE_TEACHER_FEATURES, TEACHER_FEATURE_LABELS, teacherFeatureAllowed } from "../../../packages/shared/teacher-plans";
 import { Busy, ErrorBox, Pill, useData, useToast } from "./ui";
 
 async function compressReceipt(file: File): Promise<File> {
@@ -49,9 +50,6 @@ const PLAN_FEATURES: Record<string, { tagline: string; features: string[] }> = {
   free: {
     tagline: "Platformani sinab ko‘rish va kichik guruhlar uchun qulay start.",
     features: [
-      "2 tagacha guruh",
-      "30 tagacha faol o‘quvchi",
-      "60 tagacha savollar bazasi",
       "Onlayn testlar va natijalar",
       "O‘quvchi va ota-ona kabineti",
     ],
@@ -59,24 +57,16 @@ const PLAN_FEATURES: Record<string, { tagline: string; features: string[] }> = {
   pro: {
     tagline: "Faol ustozlar va repetitorlar uchun to‘liq avtomatlashtirilgan studio.",
     features: [
-      "20 tagacha guruh",
-      "300 tagacha faol o‘quvchi",
-      "1 000 tagacha savollar bazasi",
       "1–4 variantli oflayn A4 PDF + kalit",
-      "QR-kodli rasmiy PDF sertifikatlar",
-      "Kurs jurnali, vazifalar va jonli chat",
-      "Anti-Cheat nazorat va chuqur tahlil",
+      "Kurs jurnali va umumiy vazifalar",
+      "Anti-Cheat nazorat",
     ],
   },
   center: {
     tagline: "O‘quv markazlari va maktablar uchun kengaytirilgan professional quvvat.",
     features: [
-      "200 tagacha guruh",
-      "2 500 tagacha faol o‘quvchi",
-      "5 000 tagacha savollar bazasi",
-      "Barcha Ustoz Pro imkoniyatlari",
-      "Katta hajmli R2 vazifa va PDF kutubxona",
-      "Ustuvor texnik yordam (Support)",
+      "Kurs jurnali va umumiy vazifalar",
+      "Anti-Cheat nazorat",
     ],
   },
 };
@@ -96,7 +86,6 @@ export function TeacherBillingPage() {
     if (!activeOrder || activeOrder.status === "paid") return;
     const t = setInterval(() => data.reload(), 5000);
     return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeOrder?.id, activeOrder?.status]);
 
   useEffect(() => {
@@ -177,7 +166,7 @@ export function TeacherBillingPage() {
   if (data.error && !data.data) return <ErrorBox error={data.error} retry={data.reload} />;
 
   const d = data.data;
-  const plan = d?.plan || { id: "free", name: "Start (Bepul)", max_groups: 2, max_students: 30, max_questions: 60, expires_at: 0 };
+  const plan = d?.plan || { id: "free", name: "Start (Bepul)", max_groups: 2, max_students: 50, max_questions: 300, expires_at: 0 };
   const usage = d?.usage || { groups: 0, students: 0, questions: 0 };
   const card = d?.card || { number: "", holder: "" };
   const exp = Number(plan.expires_at || 0);
@@ -194,14 +183,14 @@ export function TeacherBillingPage() {
         <div className="bp-status-top">
           <div className="bp-status-left">
             <span className={"bp-plan-chip is-" + plan.id}>
-              <Sparkles size={14} /> {plan.name}
+              <Sparkles size={14} /> {plan.name}{plan.source === "trial" ? " — 7 kunlik sinov" : ""}
             </span>
             {exp > 0 ? (
               <span className="bp-exp-text">
                 Faol: <strong>{new Date(exp * 1000).toLocaleDateString("uz-UZ")}</strong> gacha ({daysLeft} kun qoldi)
               </span>
             ) : (
-              <span className="bp-exp-text">Bepul boshlang‘ich rejim</span>
+              <span className="bp-exp-text">{plan.id === "free" ? "Bepul boshlang‘ich rejim" : "Muddatsiz faol tarif"}</span>
             )}
           </div>
           <div className="bp-status-right">
@@ -347,7 +336,7 @@ export function TeacherBillingPage() {
       <div className="bp-cards-grid">
         {(d?.plans || []).map((pl: any) => {
           const isPro = pl.id === "pro";
-          const isCurrent = plan.id === pl.id;
+          const isCurrent = plan.id === pl.id && plan.source !== "trial";
           const meta = PLAN_FEATURES[pl.id] || PLAN_FEATURES.free;
           const total = pl.price * months;
           return (
@@ -390,7 +379,10 @@ export function TeacherBillingPage() {
                 )}
 
                 <ul className="bp-feat-list">
-                  {meta.features.map((ft) => (
+                  {[`${Number(pl.max_groups).toLocaleString("uz-UZ")} tagacha guruh`,
+                    `${Number(pl.max_students).toLocaleString("uz-UZ")} tagacha faol o‘quvchi`,
+                    `${Number(pl.max_questions).toLocaleString("uz-UZ")} tagacha savol`,
+                    ...meta.features, ...CONFIGURABLE_TEACHER_FEATURES.filter(f=>teacherFeatureAllowed(pl.id,f,pl.disabled_features)).map(f=>TEACHER_FEATURE_LABELS[f])].map((ft) => (
                     <li key={ft}>
                       <CheckCircle2 size={15} />
                       <span>{ft}</span>

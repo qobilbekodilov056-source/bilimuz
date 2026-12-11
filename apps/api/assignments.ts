@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import { notifyParentNewAssignment, notifyParentHomeworkGraded } from "./tgbot";
 import { z } from "zod";
-import type { AppEnv } from "./types";
+import type { AppEnv, Ctx } from "./types";
+import { guardStudentLookup, invalidStudentLookup } from "./student-security";
 import { body, fail, first, id, now, rate, rows, stmt } from "./core";
+import { studentXp, homeworkGradeBonus } from "./student-progress";
 
 export const assignmentsTeacher = new Hono<AppEnv>();
 export const assignmentsPublic = new Hono<AppEnv>();
@@ -40,7 +42,8 @@ assignmentsTeacher.get("/", async (c) => {
     c.env.DB,
     `SELECT a.*,
       g.name group_name,
-      (SELECT COUNT(*) FROM students s WHERE s.tenant_id=a.tenant_id AND s.status='active' AND (a.group_id IS NULL OR s.group_id=a.group_id)) student_count,
+      (SELECT name FROM students s WHERE s.tenant_id=a.tenant_id AND s.id=a.target_student_id) target_student_name,
+      (SELECT COUNT(*) FROM students s WHERE s.tenant_id=a.tenant_id AND s.status='active' AND (a.group_id IS NULL OR s.group_id=a.group_id) AND (a.target_student_id IS NULL OR a.target_student_id=s.id)) student_count,
       (SELECT COUNT(*) FROM assignment_submissions sub WHERE sub.assignment_id=a.id) submitted_count,
       (SELECT COUNT(*) FROM assignment_submissions sub WHERE sub.assignment_id=a.id AND sub.status='graded') graded_count
      FROM assignments a
@@ -66,6 +69,10 @@ assignmentsTeacher.get("/", async (c) => {
 assignmentsTeacher.post("/", async (c) => {
   const tid = c.get("principal").tenantId!;
   const d = await body(c, assignmentSchema);
+  if (d.kind === "test") {
+    const card = await first(c.env.DB, "SELECT id FROM cards WHERE tenant_id=? AND slug=? AND status='active'", tid, d.linked_card_slug);
+    if (!card) fail("Faol test topilmadi", 404);
+  }
   if (d.group_id) {
     const g = await first(c.env.DB, "SELECT id FROM groups WHERE tenant_id=? AND id=?", tid, d.group_id);
     if (!g) fail("Guruh topilmadi", 404);
@@ -96,9 +103,14 @@ assignmentsTeacher.post("/", async (c) => {
 assignmentsTeacher.put("/:id", async (c) => {
   const tid = c.get("principal").tenantId!;
   const aid = c.req.param("id");
-  const cur = await first(c.env.DB, "SELECT id FROM assignments WHERE tenant_id=? AND id=?", tid, aid);
+  const cur = await first(c.env.DB, "SELECT id,target_student_id FROM assignments WHERE tenant_id=? AND id=?", tid, aid);
   if (!cur) fail("Vazifa topilmadi", 404);
   const d = await body(c, assignmentSchema);
+  if (cur.target_student_id && (d.group_id || d.kind === "test")) fail("Individual vazifani guruh yoki test vazifasiga aylantirib bo‘lmaydi",422);
+  if (d.kind === "test") {
+    const card = await first(c.env.DB, "SELECT id FROM cards WHERE tenant_id=? AND slug=? AND status='active'", tid, d.linked_card_slug);
+    if (!card) fail("Faol test topilmadi", 404);
+  }
   if (d.group_id) {
     const g = await first(c.env.DB, "SELECT id FROM groups WHERE tenant_id=? AND id=?", tid, d.group_id);
     if (!g) fail("Guruh topilmadi", 404);
@@ -135,7 +147,7 @@ assignmentsTeacher.delete("/:id", async (c) => {
   );
   for (const f of files) {
     if (f.file_key && String(f.file_key).startsWith(`hw/${tid}/`)) {
-      try { await c.env.FILES.delete(f.file_key); } catch {}
+      try { await c.env.FILES.delete(f.file_key); } catch { console.warn("QA09_HOMEWORK_DELETE_FILE"); }
     }
   }
   await stmt(c.env.DB, "DELETE FROM assignments WHERE tenant_id=? AND id=?", tid, aid).run();
@@ -160,11 +172,13 @@ assignmentsTeacher.get("/:id/submissions", async (c) => {
     c.env.DB,
     `SELECT id, name, student_code, COALESCE(note,'') note
      FROM students
-     WHERE tenant_id=? AND status='active' AND (? IS NULL OR group_id=?)
+     WHERE tenant_id=? AND status='active' AND (? IS NULL OR group_id=?) AND (? IS NULL OR id=?)
      ORDER BY name`,
     tid,
     a.group_id,
     a.group_id,
+    a.target_student_id,
+    a.target_student_id,
   );
   const subs = await rows(
     c.env.DB,
@@ -207,27 +221,32 @@ assignmentsTeacher.put("/:id/submissions/:subId/grade", async (c) => {
   if (!a) fail("Vazifa topilmadi", 404);
   const sub = await first(
     c.env.DB,
-    "SELECT id, student_id FROM assignment_submissions WHERE tenant_id=? AND assignment_id=? AND id=?",
+    "SELECT * FROM assignment_submissions WHERE tenant_id=? AND assignment_id=? AND id=?",
     tid,
     aid,
     subId,
   );
   if (!sub) fail("Topshiriq topilmadi", 404);
   const d = await body(c, gradeSchema);
+  if (d.status === "graded" && d.score === null) fail("Baholash uchun ball kiriting", 422);
   if (d.score !== null && d.score > a.max_score) {
     fail(`Ball maksimal balldan (${a.max_score}) oshmasligi kerak`, 400);
   }
-  await stmt(
+  const graded = await stmt(
     c.env.DB,
     `UPDATE assignment_submissions SET score=?, feedback=?, status=?, graded_at=?
-     WHERE tenant_id=? AND id=?`,
+     WHERE tenant_id=? AND assignment_id=? AND id=? AND status=? AND submitted_at=?
+       AND answer_text=? AND answer_link=? AND file_key=? AND file_name=? AND file_size=?
+       AND score IS ? AND graded_at IS ? AND feedback=?
+       AND EXISTS(SELECT 1 FROM assignments a WHERE a.tenant_id=assignment_submissions.tenant_id AND a.id=assignment_submissions.assignment_id AND a.max_score=?)`,
     d.score,
     d.feedback,
     d.status,
     now(),
     tid,
-    subId,
+    aid, subId, sub.status, sub.submitted_at, sub.answer_text, sub.answer_link, sub.file_key, sub.file_name, sub.file_size, sub.score, sub.graded_at, sub.feedback, a.max_score,
   ).run();
+  if (graded.meta.changes !== 1) fail("Topshiriq o‘zgargan. Sahifani yangilang", 409);
   notifyParentHomeworkGraded(c, tid, sub.student_id, a.title || "Vazifa", d.score, Number(a.max_score || 100), d.feedback || "");
   return c.json({ ok: true });
 });
@@ -246,7 +265,7 @@ assignmentsTeacher.post("/cleanup-files", async (c) => {
   let cleaned = 0;
   for (const r of old) {
     if (String(r.file_key).startsWith(`hw/${tid}/`)) {
-      try { await c.env.FILES.delete(r.file_key); } catch {}
+      try { await c.env.FILES.delete(r.file_key); } catch { console.warn("QA09_HOMEWORK_CLEANUP_FILE"); }
     }
     await stmt(
       c.env.DB,
@@ -261,25 +280,29 @@ assignmentsTeacher.post("/cleanup-files", async (c) => {
 
 // --- O'QUVCHI API (/api/v2/public/assignments) ---
 
-async function findStudentByCode(db: D1Database, rawCode: string) {
+async function findStudentByCode(c: Ctx, rawCode: string) {
   const code = rawCode.trim().toUpperCase().replace(/[\s-]+/g, "");
   if (!code || code === "__EMPTY__") return null;
-  return first(
-    db,
+  await guardStudentLookup(c);
+  const matches = await rows(
+    c.env.DB,
     `SELECT s.id, s.tenant_id, s.group_id, s.name, s.student_code, COALESCE(s.note,'') note, g.name group_name
      FROM students s
      LEFT JOIN groups g ON g.tenant_id=s.tenant_id AND g.id=s.group_id
-     WHERE UPPER(REPLACE(s.student_code, '-', ''))=? AND s.status='active'
-     LIMIT 1`,
+     JOIN tenants t ON t.id=s.tenant_id
+     WHERE UPPER(REPLACE(REPLACE(s.student_code, '-', ''), ' ', ''))=? AND s.status='active' AND t.status='active'
+     LIMIT 2`,
     code,
   );
+  if (matches.length !== 1) { await invalidStudentLookup(c); return null; }
+  return matches[0];
 }
 
 assignmentsPublic.get("/student/:code", async (c) => {
   const rawCode = c.req.param("code") || "";
   if (rawCode === "__empty__") return c.json({ student: null, items: [], summary: null });
   await rate(c, "student-hw", 240, 60);
-  const st = await findStudentByCode(c.env.DB, rawCode);
+  const st = await findStudentByCode(c, rawCode);
   if (!st) fail("Bunday o‘quvchi kodi topilmadi. O‘qituvchingizdan aniq kodingizni so‘rang.", 404);
 
   const list = await rows(
@@ -287,11 +310,12 @@ assignmentsPublic.get("/student/:code", async (c) => {
     `SELECT a.*, g.name group_name
      FROM assignments a
      LEFT JOIN groups g ON g.tenant_id=a.tenant_id AND g.id=a.group_id
-     WHERE a.tenant_id=? AND a.status != 'archived' AND (a.group_id IS NULL OR a.group_id=?)
+     WHERE a.tenant_id=? AND a.status != 'archived' AND (a.group_id IS NULL OR a.group_id=?) AND (a.target_student_id IS NULL OR a.target_student_id=?)
      ORDER BY CASE WHEN a.status='active' THEN 0 ELSE 1 END, COALESCE(a.due_at, 9999999999) ASC, a.created_at DESC
      LIMIT 100`,
     st.tenant_id,
     st.group_id,
+    st.id,
   );
 
   const subs = await rows(
@@ -361,7 +385,7 @@ assignmentsPublic.get("/student/:code", async (c) => {
 
 assignmentsPublic.post("/student/:code/upload", async (c) => {
   await rate(c, "hw-upload", 20, 600);
-  const st = await findStudentByCode(c.env.DB, c.req.param("code") || "");
+  const st = await findStudentByCode(c, c.req.param("code") || "");
   if (!st) fail("O‘quvchi kodi topilmadi", 404);
 
   const form = await c.req.formData().catch(() => null);
@@ -394,6 +418,7 @@ assignmentsPublic.post("/student/:code/upload", async (c) => {
   const key = `hw/${st.tenant_id}/${id()}.${ext}`;
   await c.env.FILES.put(key, await f.arrayBuffer(), {
     httpMetadata: { contentType: allowed[ext] },
+    customMetadata: { student_id: String(st.id), tenant_id: String(st.tenant_id) },
   });
 
   return c.json({
@@ -406,39 +431,56 @@ assignmentsPublic.post("/student/:code/upload", async (c) => {
 
 assignmentsPublic.post("/student/:code/:assignmentId/submit", async (c) => {
   await rate(c, "hw-submit", 30, 600);
-  const st = await findStudentByCode(c.env.DB, c.req.param("code") || "");
+  const st = await findStudentByCode(c, c.req.param("code") || "");
   if (!st) fail("O‘quvchi kodi topilmadi", 404);
   const aid = c.req.param("assignmentId");
   const a = await first(
     c.env.DB,
-    "SELECT * FROM assignments WHERE tenant_id=? AND id=? AND (group_id IS NULL OR group_id=?)",
+    "SELECT * FROM assignments WHERE tenant_id=? AND id=? AND (group_id IS NULL OR group_id=?) AND (target_student_id IS NULL OR target_student_id=?)",
     st.tenant_id,
     aid,
     st.group_id,
+    st.id,
   );
   if (!a) fail("Vazifa topilmadi", 404);
   if (a.status !== "active") fail("Ushbu vazifa yopilgan — topshirib bo‘lmaydi", 403);
+  if (a.due_at !== null && Number(a.due_at) <= now()) fail("Vazifa muddati tugagan", 409);
+  if (a.kind === "test") fail("Vazifani bog‘langan test orqali bajaring", 400);
 
   const d = await body(c, submitSchema);
   if (a.kind === "text" && !d.answer_text) fail("Javob matnini kiriting", 400);
   if (a.kind === "link" && !/^https?:\/\//i.test(d.answer_link)) fail("To‘g‘ri havola kiriting (https://...)", 400);
   if ((a.kind === "image" || a.kind === "file") && !d.file_key) fail("Avval fayl yoki rasm yuklang", 400);
-  if (d.file_key && !d.file_key.startsWith(`hw/${st.tenant_id}/`)) fail("Noto‘g‘ri fayl manzili", 400);
+  if (d.file_key) {
+    if (!d.file_key.startsWith(`hw/${st.tenant_id}/`)) fail("Noto‘g‘ri fayl manzili", 400);
+    const object = await c.env.FILES.head(d.file_key);
+    const previous = await first(c.env.DB,
+      "SELECT id FROM assignment_submissions WHERE tenant_id=? AND student_id=? AND assignment_id=? AND file_key=?",
+      st.tenant_id, st.id, aid, d.file_key);
+    if (!object || (!previous && (object.customMetadata?.student_id !== String(st.id) || object.customMetadata?.tenant_id !== String(st.tenant_id))))
+      fail("Fayl ushbu o‘quvchiga tegishli emas", 403);
+    if (Number(d.file_size) !== object.size) fail("Fayl hajmi mos kelmadi", 400);
+    if (a.kind === "image" && !["image/png", "image/jpeg", "image/webp"].includes(object.httpMetadata?.contentType || "")) fail("Rasm fayli talab qilinadi", 400);
+  }
 
   const ts = now();
   const subId = id();
-  await stmt(
+  const submitted = await stmt(
     c.env.DB,
     `INSERT INTO assignment_submissions(id,tenant_id,assignment_id,student_id,answer_text,answer_link,file_key,file_name,file_size,status,submitted_at)
-     VALUES(?,?,?,?,?,?,?,?,?,'submitted',?)
+     SELECT ?,?,?,?,?,?,?,?,?,'submitted',?
+     WHERE EXISTS(SELECT 1 FROM assignments a JOIN students s ON s.tenant_id=a.tenant_id JOIN tenants t ON t.id=a.tenant_id
+       WHERE a.id=? AND a.tenant_id=? AND s.id=? AND s.status='active' AND t.status='active'
+       AND (a.group_id IS NULL OR a.group_id=s.group_id) AND (a.target_student_id IS NULL OR a.target_student_id=s.id) AND a.status='active' AND a.kind=? AND (a.due_at IS NULL OR a.due_at>?))
      ON CONFLICT(assignment_id, student_id) DO UPDATE SET
        answer_text=excluded.answer_text,
        answer_link=excluded.answer_link,
        file_key=CASE WHEN excluded.file_key != '' THEN excluded.file_key ELSE assignment_submissions.file_key END,
        file_name=CASE WHEN excluded.file_name != '' THEN excluded.file_name ELSE assignment_submissions.file_name END,
        file_size=CASE WHEN excluded.file_size > 0 THEN excluded.file_size ELSE assignment_submissions.file_size END,
-       status='submitted',
-       submitted_at=excluded.submitted_at`,
+       status='submitted', score=NULL, feedback='', graded_at=NULL,
+       submitted_at=excluded.submitted_at
+     WHERE assignment_submissions.tenant_id=excluded.tenant_id AND assignment_submissions.status!='graded'`,
     subId,
     st.tenant_id,
     aid,
@@ -449,7 +491,9 @@ assignmentsPublic.post("/student/:code/:assignmentId/submit", async (c) => {
     d.file_name,
     d.file_size,
     ts,
+    aid, st.tenant_id, st.id, a.kind, ts,
   ).run();
+  if (submitted.meta.changes !== 1) fail("Vazifa baholangan yoki topshirish shartlari o‘zgargan", 409);
 
   return c.json({ ok: true });
 });
@@ -459,7 +503,7 @@ assignmentsPublic.get("/leaderboard/:code", async (c) => {
   const rawCode = c.req.param("code") || "";
   if (rawCode === "__empty__") return c.json({ group_name: "", my_rank: null, total_students: 0, top10: [], me: null });
   await rate(c, "student-lb", 240, 60);
-  const st = await findStudentByCode(c.env.DB, rawCode);
+  const st = await findStudentByCode(c, rawCode);
   if (!st) fail("O‘quvchi kodi topilmadi", 404);
 
   const peers = await rows(
@@ -498,8 +542,7 @@ assignmentsPublic.get("/leaderboard/:code", async (c) => {
     `SELECT student_id,
       COUNT(*) tests_taken,
       ROUND(AVG(percentage), 1) avg_pct
-     FROM attempts
-     WHERE tenant_id=? AND status='submitted' AND student_id IS NOT NULL
+     FROM attempts WHERE tenant_id=? AND status='submitted' AND student_id IS NOT NULL
      GROUP BY student_id`,
     st.tenant_id,
   );
@@ -508,17 +551,20 @@ assignmentsPublic.get("/leaderboard/:code", async (c) => {
     testMap.set(r.student_id, { taken: Number(r.tests_taken || 0), avg: Number(r.avg_pct || 0) });
   }
 
+  const practiceStats = await rows(c.env.DB, `SELECT student_id,COUNT(*) taken,COALESCE(SUM(percentage),0) pct_sum,COALESCE(SUM(10+ROUND(percentage*0.5)),0) bonus FROM student_practice_results WHERE tenant_id=? GROUP BY student_id`,st.tenant_id);
+  const practiceMap = new Map(practiceStats.map(r=>[r.student_id,{taken:Number(r.taken),sum:Number(r.pct_sum),bonus:Number(r.bonus)}]));
+
   const hwStats = await rows(
     c.env.DB,
-    `SELECT student_id, COUNT(*) hw_done
-     FROM assignment_submissions
-     WHERE tenant_id=?
-     GROUP BY student_id`,
+    `SELECT s.student_id, COUNT(*) hw_done, ${homeworkGradeBonus} grade_bonus
+     FROM assignment_submissions s JOIN assignments a ON a.id=s.assignment_id AND a.tenant_id=s.tenant_id
+     WHERE s.tenant_id=?
+     GROUP BY s.student_id`,
     st.tenant_id,
   );
-  const hwMap = new Map<string, number>();
+  const hwMap = new Map<string, {done:number; bonus:number}>();
   for (const r of hwStats) {
-    hwMap.set(r.student_id, Number(r.hw_done || 0));
+    hwMap.set(r.student_id, {done:Number(r.hw_done || 0),bonus:Number(r.grade_bonus || 0)});
   }
 
   const cosMap = new Map<string, { banner: string; frame: string; avatar: string; title: string }>();
@@ -539,24 +585,27 @@ assignmentsPublic.get("/leaderboard/:code", async (c) => {
         title: r.equipped_title || "",
       });
     }
-  } catch {}
+  } catch { /* Optional cosmetic decorations unavailable; keep default peer display. */ }
 
   const ranked = peers
     .map((p: any) => {
       const a = attMap.get(p.id) || { total: 0, good: 0 };
       const t = testMap.get(p.id) || { taken: 0, avg: 0 };
-      const hw = hwMap.get(p.id) || 0;
+      const hw = hwMap.get(p.id) || {done:0,bonus:0};
       const attPct = a.total ? Math.round((a.good / a.total) * 100) : 0;
-      const xp = Math.round(t.avg * 5 + attPct * 2 + hw * 30 + t.taken * 10);
+      const practice = practiceMap.get(p.id) || {taken:0,sum:0,bonus:0};
+      const totalTests = t.taken + practice.taken;
+      const avgAll = totalTests ? Math.round((t.avg * t.taken + practice.sum) / totalTests * 10) / 10 : null;
+      const xp = studentXp(t.avg,t.taken,attPct,hw.done,hw.bonus,practice.bonus);
       return {
         id: p.id,
         name: p.name,
         note: p.note,
         is_me: p.id === st.id,
-        avg_test: t.taken ? t.avg : null,
-        tests_taken: t.taken,
+        avg_test: avgAll,
+        tests_taken: totalTests,
         att_pct: a.total ? attPct : null,
-        hw_done: hw,
+        hw_done: hw.done,
         xp,
         cosmetics: cosMap.get(p.id) || { banner: "default_navy", frame: "none", avatar: "initials", title: "" },
       };
@@ -646,15 +695,15 @@ async function loadCustomShopItems(db: any) {
 }
 
 async function resolveShopItem(db: any, itemId: string): Promise<{ slot: "banner" | "frame" | "avatar" | "title"; price: number } | null> {
-  if (SHOP_ITEMS[itemId]) return SHOP_ITEMS[itemId];
+  if (Object.prototype.hasOwnProperty.call(SHOP_ITEMS, itemId)) return SHOP_ITEMS[itemId];
   try {
     const r = await first(
       db,
       "SELECT slot, price FROM shop_items_custom WHERE id=? AND active=1",
       itemId,
     );
-    if (r) return { slot: r.slot, price: Number(r.price || 0) };
-  } catch {}
+    if (r && ["banner", "frame", "avatar", "title"].includes(r.slot) && Number.isSafeInteger(r.price) && r.price >= 0) return { slot: r.slot, price: Number(r.price) };
+  } catch { console.warn("QA09_CUSTOM_SHOP_LOOKUP"); }
   return null;
 }
 
@@ -670,7 +719,7 @@ async function computeEarnedCoins(db: any, st: any) {
   const attemptRows = await rows(
     db,
     `SELECT a.percentage, c.settings_json
-     FROM attempts a LEFT JOIN cards c ON c.id = a.card_id
+     FROM attempts a JOIN card_releases c ON c.tenant_id=a.tenant_id AND c.card_id=a.card_id AND c.version=a.card_version
      WHERE a.tenant_id=? AND a.student_id=? AND a.status='submitted'`,
     st.tenant_id,
     st.id,
@@ -681,7 +730,7 @@ async function computeEarnedCoins(db: any, st: any) {
     const pct = Number(ar.percentage || 0);
     pctSum += pct;
     let cfg: any = {};
-    try { cfg = JSON.parse(ar.settings_json || "{}"); } catch {}
+    try { cfg = JSON.parse(ar.settings_json || "{}"); } catch { /* Keep default scoring configuration for an unreadable historical release. */ }
     const passed = pct >= Number(cfg.pass_percent ?? 70);
     const custom = Number(cfg.reward_coins || 0);
     if (passed && custom > 0) {
@@ -692,17 +741,20 @@ async function computeEarnedCoins(db: any, st: any) {
       testCoinsSum += Math.round(base * mult);
     }
   }
+  const practice = await first(db, `SELECT COUNT(*) taken,COALESCE(SUM(percentage),0) pct_sum,COALESCE(SUM(earned_coins),0) coins,COALESCE(SUM(10+ROUND(percentage*0.5)),0) bonus FROM student_practice_results WHERE tenant_id=? AND student_id=?`,st.tenant_id,st.id);
+  const totalTaken = attemptRows.length + Number(practice?.taken || 0);
   const tst = {
-    tests_taken: attemptRows.length,
-    avg_pct: attemptRows.length ? Math.round((pctSum / attemptRows.length) * 10) / 10 : 0,
-    test_coins: testCoinsSum,
+    tests_taken: totalTaken,
+    avg_pct: totalTaken ? Math.round(((pctSum + Number(practice?.pct_sum || 0)) / totalTaken) * 10) / 10 : 0,
+    test_coins: testCoinsSum + Number(practice?.coins || 0),
   };
   const hw = await first(
     db,
     `SELECT COUNT(*) hw_done,
-            SUM(CASE WHEN s.status='graded' AND a.max_score > 0 AND (s.score * 100.0 / a.max_score) >= 80 THEN 35 ELSE 20 END) hw_coins
+            SUM(CASE WHEN s.status='graded' AND a.max_score > 0 AND (s.score * 100.0 / a.max_score) >= 80 THEN 35 ELSE 20 END) hw_coins,
+            ${homeworkGradeBonus} grade_bonus
      FROM assignment_submissions s
-     LEFT JOIN assignments a ON a.id = s.assignment_id
+     JOIN assignments a ON a.id=s.assignment_id AND a.tenant_id=s.tenant_id
      WHERE s.tenant_id=? AND s.student_id=?`,
     st.tenant_id,
     st.id,
@@ -710,10 +762,8 @@ async function computeEarnedCoins(db: any, st: any) {
   const totalDays = Number(att?.total_days || 0);
   const goodDays = Number(att?.good_days || 0);
   const attPct = totalDays ? Math.round((goodDays / totalDays) * 100) : 0;
-  const taken = Number(tst?.tests_taken || 0);
-  const avg = Number(tst?.avg_pct || 0);
   const hwDone = Number(hw?.hw_done || 0);
-  const xp = Math.round(avg * 5 + attPct * 2 + hwDone * 30 + taken * 10);
+  const xp = studentXp(attemptRows.length ? Math.round(pctSum/attemptRows.length*10)/10 : 0,attemptRows.length,attPct,hwDone,Number(hw?.grade_bonus || 0),Number(practice?.bonus || 0));
   // Strictly merit-based: 0 coins if student hasn't completed tests or homework!
   const testCoins = Number(tst?.test_coins || 0);
   const hwCoins = Number(hw?.hw_coins || 0);
@@ -731,9 +781,10 @@ async function getCosmeticsRow(db: any, studentId: string) {
     if (r) {
       let owned: string[] = [];
       let dq: { date?: string; claimed?: string[]; practice_done_date?: string; book_done_date?: string; game_done_date?: string } = {};
-      try { owned = JSON.parse(r.owned_json || "[]"); } catch {}
-      try { dq = JSON.parse(r.daily_quests_json || "{}"); } catch {}
+      try { owned = JSON.parse(r.owned_json || "[]"); } catch { console.warn("QA09_COSMETIC_OWNED_PARSE"); }
+      try { dq = JSON.parse(r.daily_quests_json || "{}"); } catch { console.warn("QA09_DAILY_QUEST_PARSE"); }
       return {
+        snapshot: r,
         equipped: {
           banner: r.equipped_banner || "default_navy",
           frame: r.equipped_frame || "none",
@@ -748,8 +799,9 @@ async function getCosmeticsRow(db: any, studentId: string) {
         daily_quests: dq,
       };
     }
-  } catch {}
+  } catch { console.warn("QA09_COSMETIC_SNAPSHOT_READ"); }
   return {
+    snapshot: null,
     equipped: { banner: "default_navy", frame: "none", avatar: "initials", title: "" },
     owned: [] as string[],
     spent_coins: 0,
@@ -758,6 +810,22 @@ async function getCosmeticsRow(db: any, studentId: string) {
     last_checkin_date: "",
     daily_quests: {} as { date?: string; claimed?: string[]; practice_done_date?: string; book_done_date?: string; game_done_date?: string },
   };
+}
+
+// Compare the exact stored snapshot, not second-resolution updated_at.
+// A concurrent mutation returns 409 rather than overwriting newer state.
+const cosmeticsGuard = ` WHERE ?=1 AND student_cosmetics.owned_json=?
+  AND student_cosmetics.spent_coins=? AND student_cosmetics.bonus_coins=?
+  AND student_cosmetics.streak_days=? AND student_cosmetics.last_checkin_date=?
+  AND student_cosmetics.daily_quests_json=? AND student_cosmetics.equipped_banner=?
+  AND student_cosmetics.equipped_frame=? AND student_cosmetics.equipped_avatar=?
+  AND student_cosmetics.equipped_title=?`;
+function cosmeticsSnapshot(cos: any) {
+  const r = cos.snapshot;
+  return [r ? 1 : 0, r?.owned_json ?? "[]", r?.spent_coins ?? 0,
+    r?.bonus_coins ?? 0, r?.streak_days ?? 0, r?.last_checkin_date ?? "",
+    r?.daily_quests_json ?? "{}", r?.equipped_banner ?? "default_navy",
+    r?.equipped_frame ?? "none", r?.equipped_avatar ?? "initials", r?.equipped_title ?? ""];
 }
 
 // Build 3 personalized daily random quests based on student's teacher/group direction + global DB
@@ -777,20 +845,18 @@ async function buildDailyQuests(db: any, st: any, cos: any) {
       st.tenant_id,
     );
     topCat = String(catRow?.category || "");
-  } catch {}
+  } catch { console.warn("QA09_QUEST_CATEGORY_READ"); }
 
   // Check if student completed a test today
   let testsToday = 0;
   try {
     const tRow = await first(
       db,
-      `SELECT COUNT(*) cnt FROM attempts WHERE tenant_id=? AND student_id=? AND status='submitted' AND submitted_at>=?`,
-      st.tenant_id,
-      st.id,
-      todayStart,
+      `SELECT COUNT(*) cnt FROM (SELECT id FROM attempts WHERE tenant_id=? AND student_id=? AND status='submitted' AND submitted_at>=? UNION ALL SELECT id FROM student_practice_results WHERE tenant_id=? AND student_id=? AND submitted_at>=?)`,
+      st.tenant_id,st.id,todayStart,st.tenant_id,st.id,todayStart,
     );
     testsToday = Number(tRow?.cnt || 0);
-  } catch {}
+  } catch { console.warn("QA09_QUEST_TEST_COUNT_READ"); }
 
   // Pick a relevant active test card (teacher's active cards first, else public practice)
   let pickedCard: any = null;
@@ -803,15 +869,14 @@ async function buildDailyQuests(db: any, st: any, cos: any) {
     if (teacherCards.length) {
       pickedCard = teacherCards[seed % teacherCards.length];
     }
-  } catch {}
+  } catch { console.warn("QA09_QUEST_CARD_READ"); }
 
   // Pick a relevant library book matching teacher/group direction or random approved book
   let pickedBook: any = null;
   try {
     const books = await rows(
       db,
-      `SELECT id, title, subject FROM library_books WHERE status='approved' OR tenant_id=? ORDER BY created_at DESC LIMIT 20`,
-      st.tenant_id,
+      `SELECT b.id, b.title, b.subject FROM library_books b JOIN tenants t ON t.id=b.tenant_id WHERE b.moderation_status='approved' AND b.published=1 AND t.status='active' AND b.price_uzs=0 ORDER BY b.created_at DESC LIMIT 20`,
     );
     if (books.length) {
       const matched = books.filter((b: any) => {
@@ -824,19 +889,19 @@ async function buildDailyQuests(db: any, st: any, cos: any) {
       const pool = matched.length ? matched : books;
       pickedBook = pool[(seed >>> 3) % pool.length];
     }
-  } catch {}
+  } catch { console.warn("QA09_QUEST_BOOK_READ"); }
 
   // Pick a game from games hub (if any published)
   let pickedGame: any = null;
   try {
     const games = await rows(
       db,
-      `SELECT id, title FROM games WHERE status='published' ORDER BY sort_order ASC, created_at DESC LIMIT 12`,
+      `SELECT id, title FROM games WHERE active=1 ORDER BY created_at DESC LIMIT 12`,
     );
     if (games.length) {
       pickedGame = games[(seed >>> 5) % games.length];
     }
-  } catch {}
+  } catch { console.warn("QA09_QUEST_GAME_READ"); }
 
   const subjectLabel = topCat || st.group_name || "Yo‘nalishingiz";
   const quests = [
@@ -844,15 +909,15 @@ async function buildDailyQuests(db: any, st: any, cos: any) {
       id: "q_test",
       icon: "🎯",
       title: pickedCard
-        ? `«${pickedCard.title}» testini yeching`
-        : `${subjectLabel} bo‘yicha kamida 5 ta test yeching`,
+        ? `Bugungi test: ${pickedCard.title} (yoki boshqa test)`
+        : `${subjectLabel} bo‘yicha kamida 1 ta testni yakunlang`,
       desc: pickedCard
         ? "O‘qituvchingiz bazasidan bugungi tanlangan test"
         : "Ochiq mashq testlaridan yo‘nalishingizga mos savollar",
       reward: 25,
       link: pickedCard ? `/t/${encodeURIComponent(pickedCard.slug)}` : "/practice",
       link_label: "Testga o‘tish",
-      auto_done: testsToday > 0 || cos.daily_quests?.practice_done_date === today,
+      auto_done: testsToday > 0,
       claimed: claimed.includes("q_test"),
     },
     {
@@ -904,7 +969,7 @@ assignmentsPublic.get("/shop/:code", async (c) => {
     });
   }
   await rate(c, "student-shop", 240, 60);
-  const st = await findStudentByCode(c.env.DB, rawCode);
+  const st = await findStudentByCode(c, rawCode);
   if (!st) fail("O‘quvchi kodi topilmadi", 404);
   const { xp, baseEarned } = await computeEarnedCoins(c.env.DB, st);
   const cos = await getCosmeticsRow(c.env.DB, st.id);
@@ -936,7 +1001,7 @@ assignmentsPublic.get("/shop/:code", async (c) => {
 
 assignmentsPublic.post("/shop/:code/checkin", async (c) => {
   await rate(c, "student-checkin", 120, 60);
-  const st = await findStudentByCode(c.env.DB, c.req.param("code") || "");
+  const st = await findStudentByCode(c, c.req.param("code") || "");
   if (!st) fail("O‘quvchi kodi topilmadi", 404);
   const cos = await getCosmeticsRow(c.env.DB, st.id);
   const today = uzTodayDate();
@@ -949,7 +1014,7 @@ assignmentsPublic.post("/shop/:code/checkin", async (c) => {
   const reward = WEEKLY_REWARDS[dayIdx];
   const nextBonus = cos.bonus_coins + reward;
 
-  await stmt(
+  const changed = await stmt(
     c.env.DB,
     `INSERT INTO student_cosmetics
       (student_id, equipped_banner, equipped_frame, equipped_avatar, equipped_title, owned_json, spent_coins, bonus_coins, streak_days, last_checkin_date, daily_quests_json, updated_at)
@@ -958,7 +1023,7 @@ assignmentsPublic.post("/shop/:code/checkin", async (c) => {
       bonus_coins=excluded.bonus_coins,
       streak_days=excluded.streak_days,
       last_checkin_date=excluded.last_checkin_date,
-      updated_at=excluded.updated_at`,
+      updated_at=excluded.updated_at${cosmeticsGuard}`,
     st.id,
     cos.equipped.banner,
     cos.equipped.frame,
@@ -971,14 +1036,16 @@ assignmentsPublic.post("/shop/:code/checkin", async (c) => {
     today,
     JSON.stringify(cos.daily_quests || {}),
     now(),
+    ...cosmeticsSnapshot(cos),
   ).run();
+  if (changed.meta.changes !== 1) fail("Ma’lumot yangilandi. Qayta urinib ko‘ring", 409);
 
   return c.json({ ok: true, reward, streak_days: nextStreak });
 });
 
 assignmentsPublic.post("/shop/:code/quest-visit", async (c) => {
   await rate(c, "student-quest", 180, 60);
-  const st = await findStudentByCode(c.env.DB, c.req.param("code") || "");
+  const st = await findStudentByCode(c, c.req.param("code") || "");
   if (!st) fail("O‘quvchi kodi topilmadi", 404);
   const d = await body(c, z.object({ quest_id: z.enum(["q_book", "q_game"]) }).strict());
   const cos = await getCosmeticsRow(c.env.DB, st.id);
@@ -986,12 +1053,12 @@ assignmentsPublic.post("/shop/:code/quest-visit", async (c) => {
   const nextDq: any = { ...(cos.daily_quests || {}) };
   if (d.quest_id === "q_book") nextDq.book_done_date = today;
   if (d.quest_id === "q_game") nextDq.game_done_date = today;
-  await stmt(
+  const changed = await stmt(
     c.env.DB,
     `INSERT INTO student_cosmetics
       (student_id, equipped_banner, equipped_frame, equipped_avatar, equipped_title, owned_json, spent_coins, bonus_coins, streak_days, last_checkin_date, daily_quests_json, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(student_id) DO UPDATE SET daily_quests_json=excluded.daily_quests_json, updated_at=excluded.updated_at`,
+     ON CONFLICT(student_id) DO UPDATE SET daily_quests_json=excluded.daily_quests_json, updated_at=excluded.updated_at${cosmeticsGuard}`,
     st.id,
     cos.equipped.banner,
     cos.equipped.frame,
@@ -1004,13 +1071,15 @@ assignmentsPublic.post("/shop/:code/quest-visit", async (c) => {
     cos.last_checkin_date,
     JSON.stringify(nextDq),
     now(),
+    ...cosmeticsSnapshot(cos),
   ).run();
+  if (changed.meta.changes !== 1) fail("Ma’lumot yangilandi. Qayta urinib ko‘ring", 409);
   return c.json({ ok: true });
 });
 
 assignmentsPublic.post("/shop/:code/quest-claim", async (c) => {
   await rate(c, "student-quest", 120, 60);
-  const st = await findStudentByCode(c.env.DB, c.req.param("code") || "");
+  const st = await findStudentByCode(c, c.req.param("code") || "");
   if (!st) fail("O‘quvchi kodi topilmadi", 404);
   const d = await body(c, z.object({ quest_id: z.enum(["q_test", "q_book", "q_game"]) }).strict());
   const cos = await getCosmeticsRow(c.env.DB, st.id);
@@ -1022,13 +1091,10 @@ assignmentsPublic.post("/shop/:code/quest-claim", async (c) => {
   if (d.quest_id === "q_test") {
     const tRow = await first(
       c.env.DB,
-      `SELECT COUNT(*) cnt FROM attempts WHERE tenant_id=? AND student_id=? AND status='submitted' AND submitted_at>=?`,
-      st.tenant_id,
-      st.id,
-      uzTodayStartSec(),
+      `SELECT COUNT(*) cnt FROM (SELECT id FROM attempts WHERE tenant_id=? AND student_id=? AND status='submitted' AND submitted_at>=? UNION ALL SELECT id FROM student_practice_results WHERE tenant_id=? AND student_id=? AND submitted_at>=?)`,
+      st.tenant_id,st.id,uzTodayStartSec(),st.tenant_id,st.id,uzTodayStartSec(),
     );
-    const practicedToday = cos.daily_quests?.practice_done_date === today;
-    if (!Number(tRow?.cnt || 0) && !practicedToday) {
+    if (!Number(tRow?.cnt || 0)) {
       fail("Avval bugun kamida 1 ta test yechib yakunlang!", 400);
     }
   }
@@ -1040,10 +1106,10 @@ assignmentsPublic.post("/shop/:code/quest-claim", async (c) => {
   }
   const rewardsMap: Record<string, number> = { q_test: 25, q_book: 10, q_game: 15 };
   const reward = rewardsMap[d.quest_id] || 30;
-  const nextDq = { date: today, claimed: [...prevClaimed, d.quest_id] };
+  const nextDq = { ...cos.daily_quests, date: today, claimed: [...prevClaimed, d.quest_id] };
   const nextBonus = cos.bonus_coins + reward;
 
-  await stmt(
+  const changed = await stmt(
     c.env.DB,
     `INSERT INTO student_cosmetics
       (student_id, equipped_banner, equipped_frame, equipped_avatar, equipped_title, owned_json, spent_coins, bonus_coins, streak_days, last_checkin_date, daily_quests_json, updated_at)
@@ -1051,7 +1117,7 @@ assignmentsPublic.post("/shop/:code/quest-claim", async (c) => {
      ON CONFLICT(student_id) DO UPDATE SET
       bonus_coins=excluded.bonus_coins,
       daily_quests_json=excluded.daily_quests_json,
-      updated_at=excluded.updated_at`,
+      updated_at=excluded.updated_at${cosmeticsGuard}`,
     st.id,
     cos.equipped.banner,
     cos.equipped.frame,
@@ -1064,14 +1130,16 @@ assignmentsPublic.post("/shop/:code/quest-claim", async (c) => {
     cos.last_checkin_date,
     JSON.stringify(nextDq),
     now(),
+    ...cosmeticsSnapshot(cos),
   ).run();
+  if (changed.meta.changes !== 1) fail("Ma’lumot yangilandi. Qayta urinib ko‘ring", 409);
 
   return c.json({ ok: true, reward, quest_id: d.quest_id });
 });
 
 assignmentsPublic.post("/shop/:code/buy", async (c) => {
   await rate(c, "student-shop-buy", 120, 60);
-  const st = await findStudentByCode(c.env.DB, c.req.param("code") || "");
+  const st = await findStudentByCode(c, c.req.param("code") || "");
   if (!st) fail("O‘quvchi kodi topilmadi", 404);
   const d = await body(c, z.object({ item_id: z.string().max(64) }).strict());
   const item = await resolveShopItem(c.env.DB, d.item_id);
@@ -1091,7 +1159,7 @@ assignmentsPublic.post("/shop/:code/buy", async (c) => {
   const nextSpent = alreadyOwned ? cos.spent_coins : cos.spent_coins + item.price;
   const nextEq = { ...cos.equipped, [item.slot]: d.item_id };
 
-  await stmt(
+  const changed = await stmt(
     c.env.DB,
     `INSERT INTO student_cosmetics
       (student_id, equipped_banner, equipped_frame, equipped_avatar, equipped_title, owned_json, spent_coins, bonus_coins, streak_days, last_checkin_date, daily_quests_json, updated_at)
@@ -1103,7 +1171,7 @@ assignmentsPublic.post("/shop/:code/buy", async (c) => {
       equipped_title=excluded.equipped_title,
       owned_json=excluded.owned_json,
       spent_coins=excluded.spent_coins,
-      updated_at=excluded.updated_at`,
+      updated_at=excluded.updated_at${cosmeticsGuard}`,
     st.id,
     nextEq.banner,
     nextEq.frame,
@@ -1116,7 +1184,9 @@ assignmentsPublic.post("/shop/:code/buy", async (c) => {
     cos.last_checkin_date,
     JSON.stringify(cos.daily_quests || {}),
     now(),
+    ...cosmeticsSnapshot(cos),
   ).run();
+  if (changed.meta.changes !== 1) fail("Ma’lumot yangilandi. Qayta urinib ko‘ring", 409);
 
   return c.json({
     ok: true,
@@ -1131,7 +1201,7 @@ assignmentsPublic.post("/shop/:code/buy", async (c) => {
 
 assignmentsPublic.post("/shop/:code/equip", async (c) => {
   await rate(c, "student-shop-equip", 120, 60);
-  const st = await findStudentByCode(c.env.DB, c.req.param("code") || "");
+  const st = await findStudentByCode(c, c.req.param("code") || "");
   if (!st) fail("O‘quvchi kodi topilmadi", 404);
   const d = await body(
     c,
@@ -1151,7 +1221,7 @@ assignmentsPublic.post("/shop/:code/equip", async (c) => {
   }
   const nextEq = { ...cos.equipped, [d.slot]: d.item_id };
 
-  await stmt(
+  const changed = await stmt(
     c.env.DB,
     `INSERT INTO student_cosmetics
       (student_id, equipped_banner, equipped_frame, equipped_avatar, equipped_title, owned_json, spent_coins, bonus_coins, streak_days, last_checkin_date, daily_quests_json, updated_at)
@@ -1161,7 +1231,7 @@ assignmentsPublic.post("/shop/:code/equip", async (c) => {
       equipped_frame=excluded.equipped_frame,
       equipped_avatar=excluded.equipped_avatar,
       equipped_title=excluded.equipped_title,
-      updated_at=excluded.updated_at`,
+      updated_at=excluded.updated_at${cosmeticsGuard}`,
     st.id,
     nextEq.banner,
     nextEq.frame,
@@ -1174,7 +1244,9 @@ assignmentsPublic.post("/shop/:code/equip", async (c) => {
     cos.last_checkin_date,
     JSON.stringify(cos.daily_quests || {}),
     now(),
+    ...cosmeticsSnapshot(cos),
   ).run();
+  if (changed.meta.changes !== 1) fail("Ma’lumot yangilandi. Qayta urinib ko‘ring", 409);
 
   return c.json({
     ok: true,

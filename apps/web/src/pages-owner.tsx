@@ -29,6 +29,8 @@ import {
   UserCog,
 } from "lucide-react";
 import { api } from "./api";
+import { CONFIGURABLE_TEACHER_FEATURES, TEACHER_FEATURE_LABELS, teacherFeatureAllowed, type TeacherPlan } from "../../../packages/shared/teacher-plans";
+import { OwnerFinanceOverview } from "./business-overview";
 import { OwnerGamesPage } from "./pages-games";
 import { OwnerLibraryManager } from "./pages-owner-library";
 import {
@@ -1234,7 +1236,7 @@ function OwnerSettingsForm({ initial }: { initial: any }) {
             maxLength={300}
           />
           <small className="muted" style={{ display: "block", marginTop: 4 }}>
-            console.firebase.google.com → Realtime Database manzili (Bilim UZ serveridan 0 bayt joy oladi).
+            Firebase URL serverdagi FIREBASE_DATABASE_URL bilan bir xil bo‘lishi kerak. Gateway va Firebase Security Rules tasdiqlanmaguncha chat o‘chiq qoladi.
           </small>
         </Field>
         <div style={{ margin: "18px 0 14px" }}>
@@ -1435,6 +1437,55 @@ function OwnerShopPacks() {
   );
 }
 
+function OwnerPlanCatalog() {
+  const result = useData<{ plans: TeacherPlan[]; can_edit: boolean }>(base + "/billing/plans");
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  async function save(e: FormEvent<HTMLFormElement>, plan: TeacherPlan) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const data = {
+      revision: plan.revision,
+      price: plan.id === "free" ? 0 : Number(form.get("price")),
+      max_groups: Number(form.get("max_groups")),
+      max_students: Number(form.get("max_students")),
+      max_questions: Number(form.get("max_questions")),
+      reason: String(form.get("reason") || ""),
+      disabled_features: CONFIGURABLE_TEACHER_FEATURES.filter(f => teacherFeatureAllowed(plan.id,f) && !form.has("feature:"+f)),
+    };
+    if (!window.confirm("Yangi limit va ruxsatlar mavjud workspacelarga ham qo‘llanadi. Eski buyurtma summalari va ma’lumotlar saqlanadi. Tasdiqlaysizmi?")) return;
+    setBusy(true); setError(null);
+    try {
+      await api(base + "/billing/plans/" + plan.id, { method: "PUT", data });
+      toast("Tarif saqlandi");
+      result.reload();
+    } catch (err) { setError(err); }
+    finally { setBusy(false); }
+  }
+  return <section className="panel" style={{ margin: "14px 0" }}>
+    <h3>Tariflar katalogi</h3>
+    <p className="muted">Narx yangi buyurtmalar uchun; limitlar barcha tegishli workspacelarga darhol tatbiq etiladi. Eski ma’lumotlar o‘chirilmaydi.</p>
+    {result.loading ? <Busy /> : result.error ? <ErrorBox error={result.error} retry={result.reload} /> : <>
+      {!!error && <ErrorBox error={error} retry={() => { setError(null); result.reload(); }} />}
+      {result.data?.plans.map(plan => <form key={plan.id + plan.revision} onSubmit={e => void save(e, plan)} style={{ borderTop: "1px solid var(--line)", padding: "12px 0" }}>
+        <h4>{plan.name}</h4>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 8 }}>
+          <Field label="Oylik narx (so‘m)"><input name="price" type="number" min={plan.id === "free" ? 0 : 1000} max={10000000} step={1} defaultValue={plan.price} disabled={busy || !result.data?.can_edit || plan.id === "free"} required /></Field>
+          <Field label="Guruhlar"><input name="max_groups" type="number" min={1} max={1000} defaultValue={plan.max_groups} disabled={busy || !result.data?.can_edit} required /></Field>
+          <Field label="Faol o‘quvchilar"><input name="max_students" type="number" min={1} max={50000} defaultValue={plan.max_students} disabled={busy || !result.data?.can_edit} required /></Field>
+          <Field label="Savollar"><input name="max_questions" type="number" min={1} max={250000} defaultValue={plan.max_questions} disabled={busy || !result.data?.can_edit} required /></Field>
+        </div>
+        {CONFIGURABLE_TEACHER_FEATURES.some(f=>teacherFeatureAllowed(plan.id,f)) && <fieldset style={{margin:"12px 0",border:"1px solid var(--line)",padding:12}}>
+          <legend>Tarif imkoniyatlari</legend><p className="muted">Belgini olib tashlash yangi kirishlarni cheklaydi, ma’lumotlar saqlanadi. Tahlil o‘chsa, bilim xaritasi va individual vazifa ham yopiladi. Bilim xaritasi o‘chsa, individual vazifa ham yopiladi.</p>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:8}}>{CONFIGURABLE_TEACHER_FEATURES.filter(f=>teacherFeatureAllowed(plan.id,f)).map(f=><label key={f} style={{display:"flex",gap:8,alignItems:"center"}}><input style={{width:"auto"}} name={"feature:"+f} type="checkbox" defaultChecked={!plan.disabled_features?.includes(f)} disabled={busy||!result.data?.can_edit}/>{TEACHER_FEATURE_LABELS[f]}</label>)}</div>
+        </fieldset>}
+        {result.data?.can_edit && <><Field label="O‘zgarish sababi"><input name="reason" minLength={3} maxLength={300} required disabled={busy} /></Field><button className="btn primary tiny" disabled={busy}>Tarifni saqlash</button></>}
+      </form>)}
+    </>}
+  </section>;
+}
+
 function OwnerBillingPage() {
   const toast = useToast();
   const data = useData("/api/v2/owner/billing/orders");
@@ -1449,17 +1500,22 @@ function OwnerBillingPage() {
   const [grantDays, setGrantDays] = useState("30");
   const [busy, setBusy] = useState(false);
 
-  async function approve(id: string) {
+  async function approve(id: string, expectedAmount: number, kind?: string) {
+    const transaction = window.prompt("Bankdan tekshirilgan haqiqiy tranzaksiya ID (kamida 8 belgi):");
+    if (!transaction || transaction.trim().length < 8) return;
+    const amount = window.prompt("Bankda tushgan aniq summa (so‘m):", String(expectedAmount));
+    if (amount === null || Number(amount) !== expectedAmount) { toast("Summa mos emas"); return; }
+    const time = window.prompt("Bank tranzaksiya vaqti (ISO format, masalan 2026-11-27T09:30:00+05:00):");
+    const occurredAt = Math.floor(Date.parse(time || "") / 1000);
+    if (!Number.isFinite(occurredAt) || !time || !/(Z|[+-]\d{2}:\d{2})$/.test(time)) { toast("Vaqt yoki vaqt zonasi noto‘g‘ri"); return; }
     setBusy(true);
     try {
-      await api("/api/v2/owner/billing/orders/" + encodeURIComponent(id) + "/approve", { method: "POST", data: {} });
-      toast("To‘lov tasdiqlandi va tarif yoqildi!");
+      const path = kind ? "/reconcile/" + encodeURIComponent(kind) + "/" + encodeURIComponent(id) : "/orders/" + encodeURIComponent(id) + "/approve";
+      await api("/api/v2/owner/billing" + path, { method: "POST", data: {transaction_id:transaction.trim(),amount:Number(amount),occurred_at:occurredAt} });
+      toast("To‘lov tasdiqlandi!");
       data.reload();
-    } catch (e: any) {
-      toast(e?.message || "Xatolik");
-    } finally {
-      setBusy(false);
-    }
+    } catch (e: any) { toast(e?.message || "Xatolik"); }
+    finally { setBusy(false); }
   }
 
   async function reject(id: string) {
@@ -1531,6 +1587,9 @@ function OwnerBillingPage() {
         </div>
       </div>
 
+      <OwnerFinanceOverview />
+      <OwnerPlanCatalog />
+
       <form onSubmit={grant} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end", padding: 12, borderRadius: 12, background: "#f8fafc", border: "1px solid var(--line)", margin: "14px 0 18px" }}>
         <Field label="Workspace (O‘qituvchi)">
           <select value={grantTenant} onChange={(e) => setGrantTenant(e.target.value)} required>
@@ -1592,6 +1651,16 @@ function OwnerBillingPage() {
         )}
       </div>
 
+      {(data.data?.content_orders || []).length > 0 && <div className="table-scroll" style={{marginBottom:18}}>
+        <h3>Kitob, test va o‘quvchi tariflari — bank tekshiruvi</h3>
+        <table><thead><tr><th>Buyurtma</th><th>Summa</th><th>Amal</th></tr></thead><tbody>
+          {(data.data?.content_orders || []).map((o: any) => <tr key={o.kind+":"+o.id}>
+            <td>{o.kind} · {o.label}<small className="muted" style={{display:"block"}}>{o.id}</small></td>
+            <td>{Number(o.unique_amount).toLocaleString("ru-RU")} so‘m</td>
+            <td><button className="btn primary tiny" disabled={busy} onClick={() => approve(o.id,Number(o.unique_amount),o.kind)}>Tasdiqlash</button></td>
+          </tr>)}
+        </tbody></table>
+      </div>}
       {data.loading ? <Busy /> : !orders.length ? (
         <Empty title="Hali to‘lov buyurtmalari yo‘q" text="O‘qituvchilar tarif tanlaganda shu yerda chiqadi." />
       ) : (
@@ -1629,7 +1698,7 @@ function OwnerBillingPage() {
                   <td>
                     {o.status === "pending" && (
                       <div style={{ display: "flex", gap: 6 }}>
-                        <button type="button" className="btn primary tiny" disabled={busy} onClick={() => approve(o.id)}>Tasdiqlash</button>
+                        <button type="button" className="btn primary tiny" disabled={busy} onClick={() => approve(o.id,Number(o.unique_amount))}>Tasdiqlash</button>
                         <button type="button" className="btn secondary tiny" disabled={busy} onClick={() => reject(o.id)}>Rad</button>
                       </div>
                     )}
@@ -1833,15 +1902,34 @@ function OwnerStoreBank() {
     setErr(null);
     try {
       if (editing?.id) {
+        if (!editing.editable) return;
+        if (!confirm("Yangi versiyani CC BY 4.0 litsenziyasi bilan nashr qilish huquqingizni tasdiqlaysizmi?")) return;
+
         await api(base + "/store-items/" + encodeURIComponent(editing.id), {
           method: "PUT",
-          data: payload,
+          data: {
+            question: {
+              ...payload,
+              code: editing.question.code || "",
+              image_url: editing.question.image_url || "",
+              points: editing.question.points ?? 1,
+            },
+            publication_version: editing.publication_version,
+            publication_rights: true,
+            license: "CC-BY-4.0",
+          },
         });
         toast("Savol yangilandi");
       } else {
+        if (!confirm("Kontentni CC BY 4.0 litsenziyasi bilan nashr qilish huquqingiz borligini tasdiqlaysizmi?")) return;
+
         await api(base + "/store-items", {
           method: "POST",
-          data: payload,
+          data: {
+            question: payload,
+            publication_rights: true,
+            license: "CC-BY-4.0",
+          },
         });
         toast("Savol umumiy bazaga qo‘shildi!");
       }
@@ -1862,6 +1950,13 @@ function OwnerStoreBank() {
       const fd = new FormData();
       fd.append("file", importFile);
       fd.append("mode", mode);
+
+      if (mode === "commit") {
+        if (!confirm("Barcha import qilinayotgan savollarni CC BY 4.0 litsenziyasi bilan nashr qilish huquqingiz borligini tasdiqlaysizmi?")) return;
+
+        fd.append("publication_rights", "true");
+        fd.append("license", "CC-BY-4.0");
+      }
       const res = await api<any>(base + "/store-items/import", {
         method: "POST",
         form: fd,
@@ -1990,7 +2085,17 @@ function OwnerStoreBank() {
                   </small>
                 </div>
                 <div className="actions">
-                  <button type="button" className="btn secondary tiny" onClick={() => setEditing(it)}>
+                  <button type="button" className="btn secondary tiny" disabled={
+                    !it.editable ||
+                    it.question?.kind !== "single" ||
+                    it.question?.options?.length !== 4 ||
+                    !it.question.options.every(
+                      (option: any, index: number) =>
+                        option.id === ["A", "B", "C", "D"][index]
+                    ) ||
+                    it.question?.correct?.length !== 1
+                  }
+                  onClick={() => setEditing(it)}>
                     <Pencil size={13} /> Tahrir
                   </button>
                   <button type="button" className="btn danger tiny" disabled={busy} onClick={() => void remove(it.id)}>

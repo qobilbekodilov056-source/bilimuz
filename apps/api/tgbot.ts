@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv, Bindings, Ctx } from "./types";
 import { fail, first, now, rows, stmt } from "./core";
-import { getEffectivePlan } from "./billing";
+import { hasTeacherFeature } from "./plan-engine";
 
 export const tgbotPublic = new Hono<AppEnv>();
 export const tgbotOwner = new Hono<AppEnv>();
@@ -27,14 +27,13 @@ export async function sendTgMessage(env: Bindings, chatId: string, html: string)
         disable_web_page_preview: true,
       }),
     });
-  } catch {}
+  } catch { console.warn("QA09_TELEGRAM_MESSAGE_SEND"); }
 }
 
 async function isUltraPlan(env: Bindings, tenantId: string): Promise<boolean> {
   if (!env.TELEGRAM_BOT_TOKEN) return false;
   try {
-    const plan = await getEffectivePlan(env.DB, tenantId);
-    return plan.id === "center"; // Ultra plan
+    return await hasTeacherFeature(env.DB, tenantId, "telegram_parent");
   } catch {
     return false;
   }
@@ -205,7 +204,7 @@ export async function sendCardTelegramBlast(
     try {
       await sendTgMessage(c.env, link.chat_id, msg);
       sent++;
-    } catch {}
+    } catch { console.warn("QA09_TELEGRAM_GROUP_NOTIFICATION"); }
   }
   return { sent, total: links.length, configured: true };
 }
@@ -285,7 +284,7 @@ export function notifyParentHomeworkGraded(
 // ============================================================================
 tgbotPublic.post("/webhook", async (c) => {
   const sec = String(c.env.TELEGRAM_BOT_WEBHOOK_SECRET || "").trim();
-  if (sec && c.req.header("x-telegram-bot-api-secret-token") !== sec) {
+  if (!sec || c.req.header("x-telegram-bot-api-secret-token") !== sec) {
     fail("Webhook token noto‘g‘ri", 403);
   }
   const update = await c.req.json().catch(() => null);
@@ -341,16 +340,17 @@ tgbotPublic.post("/webhook", async (c) => {
   // Handle "/start K48291" deep-link OR plain "K48291"
   const rawCode = text.startsWith("/start ") ? text.slice(7).trim() : text;
   const clean = rawCode.toUpperCase().replace(/[\s-]+/g, "");
-  const st = await first(
+  const matches = await rows(
     c.env.DB,
     `SELECT s.id, s.name, s.student_code, g.name AS group_name, t.name AS tenant_name
      FROM students s
-     LEFT JOIN groups g ON g.id = s.group_id
+     LEFT JOIN groups g ON g.id = s.group_id AND g.tenant_id=s.tenant_id
      JOIN tenants t ON t.id = s.tenant_id
-     WHERE UPPER(REPLACE(REPLACE(s.student_code, '-', ''), ' ', '')) = ? AND s.status = 'active'
-     LIMIT 1`,
+     WHERE UPPER(REPLACE(REPLACE(s.student_code, '-', ''), ' ', '')) = ? AND s.status = 'active' AND t.status='active'
+     LIMIT 2`,
     clean,
   );
+  const st = matches.length === 1 ? matches[0] : null;
   if (!st) {
     await sendTgMessage(
       c.env,
@@ -360,16 +360,21 @@ tgbotPublic.post("/webhook", async (c) => {
     return c.json({ ok: true });
   }
 
-  await stmt(
+  const linked = await first(
     c.env.DB,
     `INSERT INTO student_telegram_links(student_id, chat_id, username, linked_at)
      VALUES(?, ?, ?, ?)
-     ON CONFLICT(student_id) DO UPDATE SET chat_id=excluded.chat_id, username=excluded.username, linked_at=excluded.linked_at`,
+     ON CONFLICT(student_id) DO UPDATE SET username=excluded.username, linked_at=excluded.linked_at
+     WHERE student_telegram_links.chat_id=excluded.chat_id RETURNING student_id`,
     st.id,
     chatId,
     uname,
     now(),
-  ).run();
+  );
+  if (!linked) {
+    await sendTgMessage(c.env, chatId, "Bu o‘quvchi boshqa chatga ulangan. Avval administratorga murojaat qiling.");
+    return c.json({ok:true});
+  }
 
   await sendTgMessage(
     c.env,
@@ -390,6 +395,7 @@ tgbotPublic.post("/webhook", async (c) => {
 tgbotOwner.post("/set-webhook", async (c) => {
   const token = String(c.env.TELEGRAM_BOT_TOKEN || "").trim();
   if (!token) fail("Avval terminalda TELEGRAM_BOT_TOKEN secretini kiriting", 400);
+  if (!c.env.TELEGRAM_BOT_WEBHOOK_SECRET) fail("Telegram webhook secret sozlanmagan", 503);
   const webhookUrl = (c.env.APP_ORIGIN || "https://bilimuz.dpdns.org") + "/api/v2/tgbot/webhook";
   const payload: Record<string, any> = { url: webhookUrl };
   if (c.env.TELEGRAM_BOT_WEBHOOK_SECRET) {

@@ -91,10 +91,20 @@ try {
     }),
   );
   const counted = await h.db
-    .prepare("SELECT COUNT(*) n FROM attempts WHERE tenant_id=? AND card_id=?")
+    .prepare("SELECT COUNT(*) n, COUNT(DISTINCT identity_hash) identities, SUM(CASE WHEN status='submitted' AND submitted_at IS NOT NULL AND correct_count=20 AND percentage=100 THEN 1 ELSE 0 END) completed FROM attempts WHERE tenant_id=? AND card_id=?")
     .bind(a.tid, card.id)
     .first();
-  duplicate = Math.max(0, counted.n - 100);
+  duplicate = Math.max(0, counted.n - 100, counted.n - counted.identities);
+  const answerCount = await h.db
+    .prepare(`SELECT COUNT(*) n FROM attempt_answers aa
+      JOIN attempts a ON a.tenant_id=aa.tenant_id AND a.id=aa.attempt_id
+      WHERE a.tenant_id=? AND a.card_id=? AND aa.revision=1
+      AND aa.is_correct=1 AND json_array_length(aa.selected_json)=1 AND json_extract(aa.selected_json,'$[0]')='A'`)
+    .bind(a.tid, card.id)
+    .first();
+  const exactDatabase = counted.n === 100 && counted.identities === 100 &&
+    counted.completed === 100 && answerCount.n === 2000;
+  if (!exactDatabase) failures.push({phase:"database_totals"});
   const ordered = timings.map((r) => r.ms).sort((a, b) => a - b);
   const p95 = ordered[Math.ceil(ordered.length * 0.95) - 1];
   const report = {
@@ -111,11 +121,16 @@ try {
     max_ms: +ordered.at(-1).toFixed(2),
     errors: failures,
     error_rate: failures.length / timings.length,
+    persisted_attempts: counted.n,
+    distinct_identities: counted.identities,
+    completed_attempts: counted.completed,
+    persisted_correct_answers: answerCount.n,
+    exact_database_totals: exactDatabase,
     lost_answers: lost,
     duplicate_results: duplicate,
     cross_tenant_leaks: leaks,
     target_p95_ms: 800,
-    passed: !failures.length && !lost && !duplicate && !leaks && p95 < 800,
+    passed: exactDatabase && !failures.length && !lost && !duplicate && !leaks && p95 < 800,
   };
   await writeFile("reports/load.json", JSON.stringify(report, null, 2) + "\n");
   console.log(JSON.stringify(report, null, 2));

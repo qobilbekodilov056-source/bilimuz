@@ -11,7 +11,6 @@ import {
   LayoutDashboard,
   LogOut,
   MessageCircle,
-  Sparkles,
   Target,
   UserCheck,
   Users,
@@ -46,7 +45,7 @@ export function LearnerBillingStandalone() {
           toast("To‘lov tasdiqlandi! Abituriyent obunangiz faollashdi!");
           st.reload();
         }
-      } catch {}
+      } catch { /* Transient polling failure; retry on the next interval. */ }
     }, 5000);
     return () => clearInterval(t);
   }, [order]);
@@ -236,7 +235,7 @@ export function LearnerCabinetPage() {
     try {
       await api("/api/v2/auth/logout", { method: "POST", data: {} });
       navigate("/");
-    } catch {}
+    } catch { console.warn("QA09_LEARNER_LOGOUT_FAILED"); }
   }
 
   return (

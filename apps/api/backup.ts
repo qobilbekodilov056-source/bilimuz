@@ -1,5 +1,6 @@
 import type { Bindings, Row } from "./types";
-import { digest, fail, first, id, json, now, rows, seal, stmt } from "./core";
+import backupConfig from "../../packages/shared/backup-tables.json";
+import { digest, fail, id, json, now, seal, stmt } from "./core";
 // Ephemeral authentication tables are deliberately omitted: every restore revokes all sessions.
 export const backupTables = [
   "users",
@@ -25,74 +26,120 @@ export const backupTables = [
   "system_settings",
   "ops_metrics",
 ] as const;
-export async function createBackup(env: Bindings) {
+export async function createBackup(
+  env: Bindings,
+  version: 1 | 2 = 1,
+) {
+  const tables: readonly string[] =
+    version === 2 ? backupConfig.included : backupTables;
+
+  const maxBytes = 8 * 1024 * 1024;
   if (!env.BACKUP_ENCRYPTION_KEY)
     fail("Backup shifrlash kaliti sozlanmagan", 503);
   const size = {
     bytes: (await stmt(env.DB, "SELECT 1").run()).meta.size_after,
   };
-  if (size!.bytes > 8 * 1024 * 1024)
+  if (size!.bytes > maxBytes)
     fail(
       "8 MB dan katta bazada runbookdagi streaming D1 export ishlatilsin",
       413,
     );
-  const results = await env.DB.batch<Row>(
-    backupTables.map((table) =>
-      stmt(env.DB, `SELECT * FROM ${table} LIMIT 20001`),
-    ),
+  const statements = tables.map((table) =>
+    stmt(env.DB, `SELECT * FROM ${table} LIMIT 20001`)
   );
+
+  if (version === 2) {
+    statements.push(
+      stmt(env.DB, `
+        SELECT name FROM sqlite_master
+        WHERE type='table'
+          AND name NOT GLOB 'sqlite_*'
+          AND name NOT IN ('d1_migrations','_cf_KV')
+        ORDER BY name
+      `)
+    );
+  }
+
+  const results = await env.DB.batch<Row>(statements);
+
+  if (version === 2) {
+    const expected = [
+      ...backupConfig.included,
+      ...backupConfig.excluded,
+    ].sort();
+
+    const actual = results[tables.length].results
+      .map(row => String(row.name))
+      .sort();
+
+    if (json(actual) !== json(expected))
+      throw new Error("Backup schema coverage mismatch");
+  }
   const data: Record<string, Row[]> = {};
   const counts: Record<string, number> = {};
-  for (let i = 0; i < backupTables.length; i++) {
+  for (let i = 0; i < tables.length; i++) {
     if (results[i].results.length > 20000)
       fail("Katta jadval uchun streaming backup kerak", 413);
-    data[backupTables[i]] = results[i].results;
-    counts[backupTables[i]] = results[i].results.length;
+    data[tables[i]] = results[i].results;
+    counts[tables[i]] = results[i].results.length;
   }
   const backupId = id();
   const payload = json({
     format: "sysone-testlab-backup",
-    version: 1,
+    version,
     created_at: now(),
+    ...(version === 2 ? {
+      included_tables: tables,
+      excluded_tables: backupConfig.excluded,
+      table_counts: counts,
+    } : {}),
     data,
   });
-  if (payload.length > 8 * 1024 * 1024)
+  if (new TextEncoder().encode(payload).byteLength > maxBytes)
     fail("Katta backup uchun streaming export kerak", 413);
   const encrypted = await seal(payload, env.BACKUP_ENCRYPTION_KEY);
   const sha = await digest(encrypted);
   const key = `backups/${new Date().toISOString().slice(0, 10)}/${backupId}.aesgcm`;
   await env.FILES.put(key, encrypted, {
     httpMetadata: { contentType: "application/octet-stream" },
-    customMetadata: { sha256: sha, format_version: "1" },
+    customMetadata: { sha256: sha, format_version: String(version) },
   });
+  // Verify the stored backup before registering it.
+  const stored = await env.FILES.get(key);
+
+  if (!stored)
+    throw new Error("Backup readback missing");
+
+  const storedContent = await stored.text();
+
+  if (
+    storedContent !== encrypted ||
+    await digest(storedContent) !== sha ||
+    stored.customMetadata?.sha256 !== sha ||
+    stored.customMetadata?.format_version !== String(version)
+  )
+    throw new Error("Backup readback verification failed");
+
   await stmt(
     env.DB,
-    "INSERT INTO backup_manifest(id,object_key,sha256,created_at,table_counts_json) VALUES(?,?,?,?,?)",
+    "INSERT INTO backup_manifest(id,object_key,sha256,created_at,table_counts_json,format_version) VALUES(?,?,?,?,?,?)",
     backupId,
     key,
     sha,
     now(),
     json(counts),
+    version,
   ).run();
   return { id: backupId, sha256: sha, table_counts: counts };
 }
 export async function retention(env: Bindings) {
-  const s = await first(
-    env.DB,
-    "SELECT value_json FROM system_settings WHERE key='platform'",
-  );
-  const days = JSON.parse(s!.value_json).retention_days || 365;
   const tick = now();
-  const imports = await rows(
-    env.DB,
-    "SELECT id,preview_key FROM import_jobs WHERE expires_at<? LIMIT 1000",
-    tick - 86400,
-  );
-  const keys = imports
-    .map((r) => r.preview_key)
-    .filter((k): k is string => !!k);
-  if (keys.length) await env.FILES.delete(keys);
+
+  // Only expired authentication infrastructure and temporary game rooms are cleaned.
+  // Application data and recovery archives remain protected.
   await env.DB.batch([
+    stmt(env.DB, "DELETE FROM student_game_grants WHERE id IN (SELECT id FROM student_game_grants WHERE expires_at<=? LIMIT 500)", tick),
+    stmt(env.DB, "DELETE FROM game_sessions WHERE id IN (SELECT id FROM game_sessions WHERE expires_at<=? LIMIT 500)", tick),
     stmt(env.DB, "DELETE FROM rate_limits WHERE expires_at<?", tick),
     stmt(env.DB, "DELETE FROM auth_tokens WHERE expires_at<?", tick),
     stmt(env.DB, "DELETE FROM oidc_flows WHERE expires_at<?", tick),
@@ -101,30 +148,14 @@ export async function retention(env: Bindings) {
       "DELETE FROM sessions WHERE expires_at<? OR revoked_at IS NOT NULL",
       tick - 86400,
     ),
-    stmt(
-      env.DB,
-      "DELETE FROM import_jobs WHERE id IN (SELECT value FROM json_each(?))",
-      json(imports.map((r) => r.id)),
-    ),
-    stmt(
-      env.DB,
-      "DELETE FROM auth_audit_logs WHERE timestamp<?",
-      tick - 90 * 86400,
-    ),
-    stmt(
-      env.DB,
-      "DELETE FROM attempts WHERE status='submitted' AND submitted_at<? AND id IN (SELECT id FROM attempts WHERE status='submitted' AND submitted_at<? LIMIT 500)",
-      tick - days * 86400,
-      tick - days * 86400,
-    ),
   ]);
-  const old = await rows(
-    env.DB,
-    "SELECT id,object_key FROM backup_manifest WHERE created_at<? LIMIT 100",
-    tick - 7 * 86400,
-  );
-  for (const b of old) {
-    await env.FILES.delete(b.object_key);
-    await stmt(env.DB, "DELETE FROM backup_manifest WHERE id=?", b.id).run();
-  }
+}
+
+export async function runDailyMaintenance(env: Bindings) {
+  const backup = await createBackup(env, 2);
+
+  // Cleanup is unreachable if backup creation or verification fails.
+  await retention(env);
+
+  return backup;
 }

@@ -6445,7 +6445,10 @@ dialog::-webkit-scrollbar,
 .lp-tile.is-cosmic { background: linear-gradient(145deg, #1e1b4b, #3b0764); color: #ffffff; }
 .lp-tile.is-light { background: #f8fafc; border: 1px solid #e2e8f0; color: #162d3d; }
 .lp-tile.is-soft { background: #eef2f6; color: #162d3d; }
-.lp-tile.is-mint { background: #e6f7f1; color: #0c8066; }
+.lp-tile.is-mint { background: #e6f7f1; color: #086b55; }
+.lp-tile.is-light small,
+.lp-tile.is-soft small,
+.lp-tile.is-mint small { color: #475569; opacity: 1; }
 
 /* SECTION 4: SPOTLIGHT + APK */
 .lp-spotlight-row {
@@ -7577,7 +7580,7 @@ dialog::-webkit-scrollbar,
   border-radius: 18px;
   padding: 18px 20px;
 }
-.lpd-calc-metric small, .lpd-calc-plan small { font-size: 11px; letter-spacing: 0.08em; color: #94a3b8; font-weight: 700; }
+.lpd-calc-metric small, .lpd-calc-plan small { font-size: 11px; letter-spacing: 0.08em; color: #cbd5e1; font-weight: 700; }
 .lpd-calc-metric strong { display: block; font-size: 38px; line-height: 1.1; color: #7cf2d2; margin: 4px 0; }
 .lpd-calc-metric span { font-size: 13.5px; color: #cbd5e1; }
 .lpd-calc-plan-row { display: flex; justify-content: space-between; align-items: baseline; margin: 6px 0; }
@@ -8175,3 +8178,119 @@ dialog::-webkit-scrollbar,
   border: 0;
   background: #050811;
 }
+
+/* RC07: mobile drawer and accessible scroll boundaries */
+.table-scroll { overflow-x: auto !important; overscroll-behavior-x: contain; }
+.modal { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin !important; }
+.modal::-webkit-scrollbar { display: block !important; width: 6px !important; }
+@media (max-width: 760px) {
+  .dock:not(.open) { visibility: hidden; pointer-events: none; }
+  .dock.open { visibility: visible; }
+  .dock { width: min(290px, calc(100vw - 24px)); overscroll-behavior: contain; }
+  .dock-brand .icon-btn, .topbar .mobile-only { min-width: 44px; min-height: 44px; }
+  .modal { max-width: calc(100vw - 20px); max-height: calc(100dvh - 24px); padding: 16px; }
+  .modal-actions { flex-wrap: wrap; }
+  .lib-pdf-frame { min-height: 0; height: 70dvh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock { transition: none; }
+}
+
+/* MEGA04: mobile chat viewport, long content and keyboard-friendly controls. */
+.chat-shell { grid-template-columns: 310px minmax(0, 1fr); }
+.chat-feed { min-height: 0; overscroll-behavior-y: contain; }
+.chat-room-list { min-height: 0; overscroll-behavior-y: contain; }
+.chat-bubble, .chat-bubble-text, .chat-code-active { min-width: 0; overflow-wrap: anywhere; }
+.chat-topbar-title { min-width: 0; }
+.chat-topbar-title strong { overflow-wrap: anywhere; }
+.chat-send-btn, .chat-back-btn { min-height: 44px; min-width: 44px; }
+@media (max-width: 780px) {
+  .chat-shell { grid-template-columns: minmax(0, 1fr); height: calc(100vh - 88px); height: calc(100dvh - 88px); min-height: 0; }
+  .chat-topbar { flex-wrap: wrap; }
+  .chat-composer input, .chat-code-row input, .chat-guest-bar input { font-size: 16px; }
+  .chat-page-public { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-room-item { transition: none; }
+}
+
+
+/* 0042: accessible, responsive homework review workspace. Scope to this dialog. */
+.modal.hw-review-modal {
+  width: min(1120px, calc(100vw - 32px)); max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px); padding: 24px;
+  color: #172c3b; background: #fff; color-scheme: light;
+  --ink: #172c3b; --muted: #42566a; --line: #c9d5df;
+}
+.hw-review-modal .modal-head { margin-bottom: 18px; }
+.hw-review-modal .modal-head h2 { font-size: 22px; overflow-wrap: anywhere; }
+.hw-review-modal .hw-review-summary { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; margin-bottom: 18px; }
+.hw-review-summary > div { background: #f1f6fa; border: 1px solid #c9d5df; border-radius: 12px; padding: 12px 16px; display: grid; gap: 6px; }
+.hw-review-summary small { color: #42566a; font-size: 13px; }
+.hw-review-summary strong { color: #172c3b; font-size: 25px; }
+.hw-review-toolbar { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+.hw-review-toolbar .tabs-bar { margin: 0; flex: 1 1 470px; }
+.hw-review-toolbar input { flex: 1 1 210px; }
+.hw-review-modal .hw-subs-list { max-height: none; overflow: visible; gap: 16px; }
+.hw-review-modal .hw-sub-item { background: #fff; border: 1px solid #c9d5df; padding: 18px; }
+.hw-review-modal .hw-sub-head { color: #172c3b; font-size: 16px; }
+.hw-review-modal .hw-sub-body { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(260px,1fr); gap: 20px; padding-top: 16px; }
+.hw-review-answer, .hw-review-grade { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.hw-review-modal h3 { color: #172c3b; margin: 0; font-size: 16px; font-weight: 700; }
+.hw-review-grade { background: #f1f6fa; border: 1px solid #c9d5df; border-radius: 12px; padding: 16px; }
+.hw-review-modal .hw-answer-text { background: #f8fafc; border: 1px solid #c9d5df; color: #172c3b; font-size: 15px; line-height: 1.7; padding: 14px; }
+.hw-review-modal .hw-img-preview img { display: block; max-height: 420px; width: 100%; object-fit: contain; }
+.hw-review-modal .field { margin: 0; }
+.hw-review-modal .field label { color: #172c3b; font-size: 14px; font-weight: 650; }
+.hw-review-modal input, .hw-review-modal textarea { width: 100%; color: #172c3b; background: #fff; border: 1px solid #93a6b5; font-size: 15px; min-height: 44px; }
+.hw-review-modal input::placeholder, .hw-review-modal textarea::placeholder { color: #536779; opacity: 1; }
+.hw-review-modal textarea { resize: vertical; min-height: 125px; line-height: 1.6; }
+.hw-review-modal .muted, .hw-review-modal .field small { color: #42566a; font-size: 13px; }
+.hw-review-modal .btn { min-height: 40px; white-space: normal; }
+.hw-review-modal .btn.secondary { color: #172c3b; background: #fff; border: 1px solid #93a6b5; }
+.hw-review-modal .btn.primary { color: #fff; background: #166534; }
+.hw-review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hw-review-modal :is(button,input,textarea,a):focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
+@media (max-width: 760px) {
+  .modal.hw-review-modal { width: calc(100vw - 16px); max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); padding: 14px; }
+  .hw-review-modal .hw-review-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .hw-review-modal .hw-sub-body { grid-template-columns: minmax(0,1fr); }
+  .hw-review-modal .hw-sub-item { padding: 12px; }
+  .hw-review-modal .hw-review-actions > button { flex: 1 1 140px; }
+  .hw-review-modal input, .hw-review-modal textarea { font-size: 16px; }
+}
+
+/* 0042.1: compact homework roster, single-student review, readable instructions. */
+.modal.hw-review-roster { width:min(940px,calc(100vw - 32px)); }
+.hw-review-roster .hw-review-summary { gap:8px; margin-bottom:12px; }
+.hw-review-roster .hw-review-summary > div { padding:10px 12px; }
+.hw-review-roster .hw-review-summary strong { font-size:22px; }
+.hw-review-roster .hw-subs-list { max-height:min(49dvh,480px); overflow-y:auto; gap:7px; padding:3px 5px 3px 3px; }
+.hw-roster-row { display:flex; width:100%; align-items:center; justify-content:space-between; gap:12px; padding:10px 13px; text-align:left; background:#fff; color:#172c3b; border:1px solid #c9d5df; border-radius:9px; cursor:pointer; }
+.hw-roster-row:hover { background:#f1f6fa; border-color:#8ea8bb; }
+.hw-roster-identity { display:grid; min-width:0; gap:3px; overflow-wrap:anywhere; }
+.hw-roster-status { display:flex; align-items:center; flex:none; gap:8px; }
+.hw-roster-status svg { color:#536779; }
+.hw-detail-top { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.hw-detail-caption { margin:12px 0 0; color:#42566a; font-size:14px; overflow-wrap:anywhere; }
+.hw-review-detail .hw-sub-body { align-items:start; }
+.hw-review-detail .hw-review-answer { max-height:min(62dvh,650px); overflow:auto; padding:2px; overscroll-behavior:contain; }
+.hw-review-detail .hw-review-grade { align-self:start; }
+.hw-detail-test { padding:24px; display:grid; gap:10px; text-align:center; background:#f1f6fa; border-radius:12px; margin-top:16px; }
+.hw-detail-test strong { font-size:32px; }
+.hw-instructions, .student-workspace .mg-card-desc.hw-instructions { white-space:pre-wrap; overflow-wrap:anywhere; tab-size:4; line-height:1.75; font-size:14px; color:#263d4d; }
+.hw-instructions-panel { background:#f6f8fb; border:1px solid #d8e2ea; border-radius:10px; padding:14px 16px; margin-bottom:16px; }
+.student-chat-workspace,.chat-page-cabinet { min-width:0; width:100%; }
+.chat-page-cabinet .chat-shell { grid-template-columns:minmax(190px,260px) minmax(0,1fr); height:min(74dvh,760px); min-height:360px; box-shadow:none; }
+.chat-page-cabinet .chat-main { min-width:0; }
+.chat-cabinet-identity { padding:10px 14px; border-bottom:1px solid var(--line); display:grid; gap:4px; overflow-wrap:anywhere; }
+.chat-cabinet-identity small { color:var(--muted); font-size:12px; }
+@media(max-width:800px) {
+  .modal.hw-review-roster { width:calc(100vw - 16px); }
+  .hw-review-roster .hw-subs-list { max-height:46dvh; }
+  .hw-roster-row { padding:10px; flex-wrap:wrap; gap:6px; }
+  .hw-roster-status { margin-left:auto; }
+  .hw-review-detail .hw-review-answer { max-height:none; overflow:visible; }
+  .chat-page-cabinet .chat-shell { height:68dvh; min-height:320px; }
+}
+@media(max-width:780px) { .chat-page-cabinet .chat-shell { grid-template-columns:minmax(0,1fr); } }

@@ -1,6 +1,10 @@
+import { guardStudentLookup, invalidStudentLookup } from "./student-security";
 import { settings } from "./core";
 import { authenticate } from "./auth";
-import { getEffectivePlan, getEffectiveLearnerPlan, pickUniqueAmount } from "./billing";
+import { pickUniqueAmount } from "./billing";
+import { insertOrder } from "./billing-integrity";
+import { canReadPaidContent } from "./content-access";
+import { educationRead } from "./student-education";
 function calcAttemptCoins(pct: number, passed: boolean, s: any): number {
   const custom = Number(s?.reward_coins || 0);
   if (passed && custom > 0) return custom;
@@ -110,7 +114,7 @@ const joinedQuestions = (db: D1Database, tid: string, aid: string) =>
 export async function finalize(env: Bindings, tid: string, aid: string) {
   const tick = now();
   const same = `json_array_length(selected_json)>0 AND json_array_length(selected_json)=json_array_length(json_extract(v.content_json,'$.correct')) AND NOT EXISTS(SELECT 1 FROM json_each(selected_json) ans WHERE ans.value NOT IN (SELECT value FROM json_each(json_extract(v.content_json,'$.correct'))))`;
-  await env.DB.batch([
+  const finalized = await env.DB.batch([
     stmt(
       env.DB,
       `UPDATE attempt_answers SET is_correct=(SELECT CASE WHEN ${same} THEN 1 ELSE 0 END FROM attempt_questions aq JOIN question_versions v ON v.tenant_id=aq.tenant_id AND v.id=aq.question_version_id WHERE aq.tenant_id=attempt_answers.tenant_id AND aq.attempt_id=attempt_answers.attempt_id AND aq.position=attempt_answers.position),
@@ -146,17 +150,25 @@ export async function finalize(env: Bindings, tid: string, aid: string) {
     ),
     stmt(
       env.DB,
+      `UPDATE cards SET market_solves=COALESCE(market_solves,0)+1,
+        market_score_sum=COALESCE(market_score_sum,0)+(SELECT CASE WHEN max_score>0 THEN ROUND(score*100.0/max_score,2) ELSE 0 END FROM attempts WHERE tenant_id=? AND id=?)
+        WHERE tenant_id=? AND id=(SELECT card_id FROM attempts WHERE tenant_id=? AND id=?) AND changes()=1`,
+      tid, aid, tid, tid, aid,
+    ),
+    stmt(
+      env.DB,
       "UPDATE attempts SET percentage=CASE WHEN max_score>0 THEN ROUND(score*100.0/max_score,2) ELSE 0 END WHERE tenant_id=? AND id=? AND status='submitted'",
       tid,
       aid,
     ),
   ]);
-  return first(
+  const result = await first(
     env.DB,
     "SELECT * FROM attempts WHERE tenant_id=? AND id=?",
     tid,
     aid,
   );
+  return result ? { ...result, newly_submitted: finalized[1].meta.changes === 1 } as Row : null;
 }
 export async function finalizeExpired(
   env: Bindings,
@@ -227,6 +239,11 @@ exam.post("/cards/:slug/attempts", async (c) => {
     );
   }
   if (card.status !== "active") fail("Test hozir faol emas", 403);
+  if (Number(card.price_uzs || 0) > 0) {
+    const p = await authenticate(c);
+    if (!(await canReadPaidContent(c.env, p, "test", card)))
+      fail("Pullik test uchun xarid yoki obuna kerak", 403);
+  }
   const tick = now();
   if (s.starts_at && tick < s.starts_at) fail("Test hali boshlanmagan", 403);
   if (s.ends_at && tick >= s.ends_at) fail("Test muddati tugagan", 403);
@@ -477,33 +494,26 @@ exam.post("/attempts/:id/violation", async (c) => {
       multi_screen: z.boolean().default(false),
     }),
   );
-  const log: any[] = (() => {
-    try {
-      return JSON.parse(a.violation_log_json || "[]");
-    } catch {
-      return [];
-    }
-  })();
-  const isCountable = d.type !== "multi_screen_info";
-  if (isCountable) {
-    log.push({ type: d.type, at: now(), away: d.away_seconds });
-  }
-  const trimmed = log.slice(-50);
-  const inc = isCountable ? 1 : 0;
-  const nextCount = Number(a.violations_count || 0) + inc;
-  const nextAway = Number(a.away_seconds || 0) + d.away_seconds;
-  const nextMulti = a.multi_screen || d.multi_screen ? 1 : 0;
-  await stmt(
-    c.env.DB,
-    "UPDATE attempts SET violations_count=?, away_seconds=?, multi_screen=?, violation_log_json=? WHERE tenant_id=? AND id=? AND status='active'",
-    nextCount,
-    nextAway,
-    nextMulti,
-    json(trimmed),
-    a.tenant_id,
-    a.id,
-  ).run();
-  return c.json({ ok: true, violations_count: nextCount, away_seconds: nextAway });
+  const policy = JSON.parse(a.settings_json) as CardSettings;
+  if (policy.anti_cheat === "off") return c.json({ ok: true, ignored: true });
+  const tick = now();
+  const inc = d.type === "multi_screen_info" ? 0 : 1;
+  const event = json({ type: d.type, at: tick, away: d.away_seconds });
+  const updated = await first(c.env.DB,
+    `UPDATE attempts SET
+       violations_count=violations_count+?,
+       away_seconds=MIN(away_seconds+?,MAX(0,?-started_at)),
+       multi_screen=MAX(multi_screen,?),
+       violation_log_json=CASE WHEN ?=0 THEN violation_log_json ELSE
+         json_insert(CASE WHEN json_array_length(violation_log_json)>=50
+           THEN json_remove(violation_log_json,'$[0]') ELSE violation_log_json END,'$[#]',json(?)) END
+     WHERE tenant_id=? AND id=? AND status='active' AND expires_at>?
+     RETURNING violations_count,away_seconds`,
+    inc, d.away_seconds, tick, d.multi_screen ? 1 : 0, inc, event,
+    a.tenant_id, a.id, tick,
+  );
+  if (!updated) return c.json({ ok: true, ignored: true });
+  return c.json({ ok: true, violations_count: updated.violations_count, away_seconds: updated.away_seconds });
 });
 exam.post("/attempts/:id/finish", async (c) => {
   const a = await requireAttempt(c);
@@ -512,7 +522,7 @@ exam.post("/attempts/:id/finish", async (c) => {
   try {
     const raw = await c.req.json();
     autoSubmitted = !!raw?.auto_submitted;
-  } catch {}
+  } catch { /* The optional finish payload may be absent; keep manual submission. */ }
   if (autoSubmitted && a.status === "active") {
     await stmt(
       c.env.DB,
@@ -521,9 +531,8 @@ exam.post("/attempts/:id/finish", async (c) => {
       a.id,
     ).run();
   }
-  const wasActive = a.status === "active";
   const result = await finalize(c.env, a.tenant_id, a.id);
-  if (wasActive && result?.status === "submitted") {
+  if (result?.newly_submitted && result.status === "submitted") {
     const cs = JSON.parse(a.settings_json || "{}");
     notifyParentExamResult(c, a.tenant_id, a.student_id, {
       cardTitle: cs.title || "Onlayn test",
@@ -532,13 +541,6 @@ exam.post("/attempts/:id/finish", async (c) => {
       maxScore: Number(result.max_score || 0),
       passed: Number(result.percentage || 0) >= Number(cs.pass_percent ?? 70),
     });
-    await stmt(
-      c.env.DB,
-      "UPDATE cards SET market_solves=COALESCE(market_solves,0)+1, market_score_sum=COALESCE(market_score_sum,0)+? WHERE tenant_id=? AND id=?",
-      Number(result.percentage || 0),
-      a.tenant_id,
-      a.id ? a.card_id : a.card_id,
-    ).run();
   }
   return c.json({ ok: true, status: result!.status });
 });
@@ -766,13 +768,13 @@ exam.get("/landing-stats", async (c) => {
   try {
     hot_tests = await rows(
       c.env.DB,
-      `SELECT slug, title, description, COALESCE(market_solves, 0) solves
-       FROM cards
-       WHERE status='active' AND group_id IS NULL AND settings_json LIKE '%"access_mode":"open"%'
-       ORDER BY COALESCE(market_solves, 0) DESC, updated_at DESC
+      `SELECT c.slug, c.title, json_extract(c.settings_json,'$.description') description, COALESCE(c.market_solves, 0) solves
+       FROM cards c JOIN tenants t ON t.id=c.tenant_id
+       WHERE c.status='active' AND c.market_status='approved' AND c.published_version>0 AND c.group_id IS NULL AND json_extract(c.settings_json,'$.access_mode')='open' AND t.status='active'
+       ORDER BY COALESCE(c.market_solves, 0) DESC, c.updated_at DESC
        LIMIT 4`,
     );
-  } catch {}
+  } catch { console.warn("QA09_PARENT_RECOMMENDATIONS_READ"); }
   return c.json({
     students,
     questions,
@@ -786,7 +788,7 @@ exam.get("/landing-stats", async (c) => {
 exam.get("/practice", async (c) => {
   const list = await rows(
     c.env.DB,
-    "SELECT c.* FROM cards c JOIN tenants t ON t.id=c.tenant_id WHERE c.status='active' AND c.group_id IS NULL AND c.published_version>0 AND t.status='active' ORDER BY c.updated_at DESC LIMIT 100",
+    "SELECT c.* FROM cards c JOIN tenants t ON t.id=c.tenant_id WHERE c.status='active' AND c.market_status='approved' AND c.group_id IS NULL AND c.published_version>0 AND t.status='active' ORDER BY c.updated_at DESC LIMIT 100",
   );
   const items = list
     .map((r) => publicCard(r))
@@ -800,7 +802,7 @@ exam.post("/practice/:slug/buy", async (c) => {
   await rate(c, "practice-buy", 30, 60, principal.userId);
   const card = await getPublicCard(c);
   const s = JSON.parse(card.settings_json);
-  if (card.status !== "active" || s.access_mode !== "open" || card.group_id)
+  if (card.status !== "active" || card.market_status !== "approved" || !card.published_version || s.access_mode !== "open" || card.group_id)
     fail("Bu test ochiq sotuvda mavjud emas", 403);
   const price = Number(card.price_uzs || 0);
   if (price <= 0) fail("Bu test bepul, sotib olish shart emas", 400);
@@ -817,6 +819,7 @@ exam.post("/practice/:slug/buy", async (c) => {
   const ts = now();
   let finalPrice = price;
   let promoApplied = "";
+  let promo: Record<string, any> | undefined;
   const rawPromo = String(d.promo_code || "").trim().toUpperCase();
   if (rawPromo) {
     const pr: any = await first(
@@ -839,17 +842,17 @@ exam.post("/practice/:slug/buy", async (c) => {
       finalPrice = Math.max(0, price - Number(pr.discount_uzs));
     }
     promoApplied = String(pr.code);
-    await stmt(c.env.DB, "UPDATE content_promo_codes SET used_count=used_count+1 WHERE id=?", pr.id).run();
+    promo = pr;
   }
 
   if (finalPrice <= 0) {
     const oid = id();
     const unlockToken = id() + id();
-    await stmt(
-      c.env.DB,
+    await insertOrder(
+      c.env.DB, "test_card_orders", oid,
       `INSERT INTO test_card_orders(id, card_id, card_slug, user_id, buyer_name, buyer_phone, amount, unique_amount, status, unlock_token, tx_note, created_at, expires_at, paid_at)
        VALUES(?,?,?,?,?,?,0,0,'paid',?,?,?, ?, ?)`,
-      oid,
+      [oid,
       card.id,
       card.slug,
       principal.userId,
@@ -859,8 +862,8 @@ exam.post("/practice/:slug/buy", async (c) => {
       "Promokod: " + promoApplied,
       ts,
       ts,
-      ts,
-    ).run();
+      ts], 0, ts, promo,
+    );
     return c.json({
       order_id: oid,
       card_slug: card.slug,
@@ -874,29 +877,30 @@ exam.post("/practice/:slug/buy", async (c) => {
     }, 201);
   }
 
+  const stg = await settings(c.env);
+  if (!String(stg.billing_card_number || "").trim()) fail("To‘lov kartasi hali sozlanmagan",400);
   const uniqueAmount = await pickUniqueAmount(c.env.DB, finalPrice, ts);
 
   const oid = id();
   const unlockToken = id() + id();
   const expiresAt = ts + 30 * 60;
-  await stmt(
-    c.env.DB,
+  await insertOrder(
+    c.env.DB, "test_card_orders", oid,
     `INSERT INTO test_card_orders(id, card_id, card_slug, user_id, buyer_name, buyer_phone, amount, unique_amount, status, unlock_token, tx_note, created_at, expires_at)
      VALUES(?,?,?,?,?,?,?,?,'pending',?,'',?,?)`,
-    oid,
+    [oid,
     card.id,
     card.slug,
     principal.userId,
     d.buyer_name,
     d.buyer_phone,
-    price,
+    finalPrice,
     uniqueAmount,
     unlockToken,
     ts,
-    expiresAt,
-  ).run();
+    expiresAt], uniqueAmount, ts, promo,
+  );
 
-  const stg: any = await settings(c.env);
   const bankCard = {
     card_number: String(stg.billing_card_number || ""),
     card_holder: String(stg.billing_card_holder || ""),
@@ -920,10 +924,12 @@ exam.post("/practice/:slug/buy", async (c) => {
 });
 
 exam.get("/practice/order/:orderId/status", async (c) => {
+  const p = await authenticate(c);
+  await rate(c, "test-order-status", 60, 60, p.userId);
   const o: any = await first(
     c.env.DB,
-    "SELECT id, card_slug, status, unlock_token FROM test_card_orders WHERE id=?",
-    c.req.param("orderId"),
+    "SELECT id, card_slug, status, unlock_token FROM test_card_orders WHERE id=? AND user_id=?",
+    c.req.param("orderId"), p.userId,
   );
   if (!o) fail("Buyurtma topilmadi", 404);
   return c.json({
@@ -938,55 +944,21 @@ exam.get("/practice/order/:orderId/status", async (c) => {
 exam.get("/practice/:slug", async (c) => {
   const card = await getPublicCard(c);
   const s = JSON.parse(card.settings_json);
-  if (card.status !== "active" || s.access_mode !== "open" || card.group_id)
+  if (card.status !== "active" || card.market_status !== "approved" || !card.published_version || s.access_mode !== "open" || card.group_id)
     fail("Bu test ochiq mashq rejimida mavjud emas", 403);
-  let principal: any = null;
-  try {
-    principal = await authenticate(c);
-  } catch {}
-  const priceUzs = Number(card.price_uzs || 0);
-  if (!principal) {
+  const access = await educationRead(c, "test", card);
+  if (!access.unlocked) {
     return c.json({
-      card: { ...publicCard(card), auth_required: true, locked: true, unlocked: false },
+      card: { ...publicCard(card), auth_required: !access.authenticated, locked: true, unlocked: false },
       questions: [],
     });
   }
-  if (priceUzs > 0) {
-    let unlocked = principal.scope === "owner";
-    if (!unlocked) {
-      const lp = await getEffectiveLearnerPlan(c.env.DB, principal.userId);
-      if (lp.id === "learner_pro") unlocked = true;
-    }
-    if (!unlocked && principal.tenantId) {
-      const plan = await getEffectivePlan(c.env.DB, principal.tenantId);
-      if (plan.id !== "free") unlocked = true;
-    }
-    if (!unlocked) {
-      const tok = String(c.req.query("token") || "").trim();
-      const paidOrd = await first(
-        c.env.DB,
-        `SELECT id FROM test_card_orders
-         WHERE card_id=? AND status='paid' AND (user_id=? OR (? != '' AND unlock_token=?))
-         LIMIT 1`,
-        card.id,
-        principal.userId,
-        tok,
-        tok,
-      );
-      if (paidOrd) unlocked = true;
-    }
-    if (!unlocked) {
-      return c.json({
-        card: { ...publicCard(card), auth_required: false, locked: true, unlocked: false },
-        questions: [],
-      });
-    }
-  }
   const release = await first(
     c.env.DB,
-    "SELECT version, settings_json FROM card_releases WHERE tenant_id=? AND card_id=? ORDER BY version DESC LIMIT 1",
+    "SELECT version, settings_json FROM card_releases WHERE tenant_id=? AND card_id=? AND version=?",
     card.tenant_id,
     card.id,
+    card.published_version,
   );
   if (!release) fail("Test tayyor emas", 404);
   const qRows = await rows(
@@ -1012,7 +984,7 @@ exam.get("/practice/:slug", async (c) => {
   if (s.random_order) items = shuffle(items);
   items = items.slice(0, s.question_count);
   return c.json({
-    card: publicCard(card),
+    card: { ...publicCard(card), unlocked: true, unlocked_via: access.via, education_attribution: access.via === "student_education" ? "Bilim UZ Rasmiy Bazasi · CC BY 4.0" : "" },
     questions: items.map((q, idx) => ({ ...q, position: idx + 1 })),
   });
 });
@@ -1021,33 +993,15 @@ exam.post("/practice/:slug/grade", async (c) => {
   await rate(c, "practice-grade", 180, 60);
   const card = await getPublicCard(c);
   const s = JSON.parse(card.settings_json);
-  if (card.status !== "active" || s.access_mode !== "open" || card.group_id)
+  if (card.status !== "active" || card.market_status !== "approved" || !card.published_version || s.access_mode !== "open" || card.group_id)
     fail("Bu test ochiq mashq rejimida mavjud emas", 403);
-  const gradePrice = Number(card.price_uzs || 0);
-  if (gradePrice > 0) {
-    let gradeAuth: any = null;
-    try { gradeAuth = await authenticate(c); } catch {}
-    if (!gradeAuth) fail("Pulli testni tekshirish uchun tizimga kiring", 401);
-    let canGrade = gradeAuth.scope === "owner";
-    if (!canGrade) {
-      const lp = await getEffectiveLearnerPlan(c.env.DB, gradeAuth.userId);
-      if (lp.id === "learner_pro") canGrade = true;
-    }
-    if (!canGrade) {
-      const paidOrd = await first(
-        c.env.DB,
-        "SELECT id FROM test_card_orders WHERE card_slug=? AND user_id=? AND status='paid' LIMIT 1",
-        card.slug,
-        gradeAuth.userId,
-      );
-      if (paidOrd) canGrade = true;
-    }
-    if (!canGrade) fail("Bu pulli testni yakunlash uchun avval xarid qiling yoki Abituriyent Pro ga o‘ting", 403);
-  }
+  const access = await educationRead(c, "test", card);
+  if (!access.authenticated) fail("Hisobingizga kiring", 401);
+  if (!access.unlocked) fail("Bu test uchun xarid, obuna yoki ta’lim ruxsati kerak", 403);
   const d = await body(
     c,
     z.object({
-      answers: z.record(z.string(), z.array(z.string().max(4)).max(8)),
+      answers: z.record(z.string(), z.array(z.string().max(32)).max(8)),
       order: z.array(z.string().max(80)).min(1).max(150),
       duration_seconds: z.number().int().min(0).max(86400).default(0),
       student_code: z.string().max(64).optional().default(""),
@@ -1055,9 +1009,10 @@ exam.post("/practice/:slug/grade", async (c) => {
   );
   const release = await first(
     c.env.DB,
-    "SELECT version FROM card_releases WHERE tenant_id=? AND card_id=? ORDER BY version DESC LIMIT 1",
+    "SELECT version FROM card_releases WHERE tenant_id=? AND card_id=? AND version=?",
     card.tenant_id,
     card.id,
+    card.published_version,
   );
   if (!release) fail("Test tayyor emas", 404);
   const qRows = await rows(
@@ -1069,6 +1024,15 @@ exam.post("/practice/:slug/grade", async (c) => {
   );
   const byId = new Map<string, Question>();
   for (const r of qRows) byId.set(r.version_id, JSON.parse(r.content_json));
+  const order = new Set(d.order);
+  if (order.size !== d.order.length || d.order.length !== Number(s.question_count) || d.order.some(vid => !byId.has(vid)) || Object.keys(d.answers).some(vid => !order.has(vid)))
+    fail("Mashq savollari yoki tartibi noto‘g‘ri", 422);
+  for (const vid of d.order) {
+    const q = byId.get(vid)!;
+    const picked = d.answers[vid] || [];
+    if (new Set(picked).size !== picked.length || picked.some(v => !q.options.some(o => o.id === v)) || (q.kind !== "multiple" && picked.length > 1))
+      fail("Javob variantlari noto‘g‘ri", 422);
+  }
   let score = 0,
     maxScore = 0,
     correctCount = 0,
@@ -1103,33 +1067,32 @@ exam.post("/practice/:slug/grade", async (c) => {
     });
   });
   const percentage = maxScore ? Math.round((score / maxScore) * 1000) / 10 : 0;
-  const pCode = String(d.student_code || "").trim().toUpperCase().replace(/[\s-]+/g, "");
-  if (pCode) {
-    try {
-      const stu = await first(
-        c.env.DB,
-        "SELECT id FROM students WHERE UPPER(REPLACE(REPLACE(student_code,'-',''),' ',''))=? AND status='active' LIMIT 1",
-        pCode,
-      );
-      if (stu?.id) {
-        const uzToday = new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
-        const cr = await first(c.env.DB, "SELECT daily_quests_json FROM student_cosmetics WHERE student_id=?", stu.id);
-        let dq: any = {};
-        try { dq = JSON.parse(cr?.daily_quests_json || "{}"); } catch {}
-        dq.practice_done_date = uzToday;
-        await stmt(
-          c.env.DB,
-          `INSERT INTO student_cosmetics(student_id, daily_quests_json, updated_at) VALUES(?,?,?)
-           ON CONFLICT(student_id) DO UPDATE SET daily_quests_json=excluded.daily_quests_json, updated_at=excluded.updated_at`,
-          stu.id,
-          JSON.stringify(dq),
-          now(),
-        ).run();
-      }
-    } catch {}
+  let creditedCoins = 0;
+  let practiceSaved = false;
+  if (access.student && maxScore > 0 && correctCount + incorrectCount > 0) {
+    const stu = access.student;
+    const ts = now();
+    const day = new Date((ts + 5 * 3600) * 1000).toISOString().slice(0, 10);
+    const coins = calcAttemptCoins(percentage, percentage >= s.pass_percent, s);
+    const saved = await stmt(c.env.DB, `INSERT INTO student_practice_results(
+      id,tenant_id,student_id,card_tenant_id,card_id,card_version,card_slug,card_title,category,
+      score,max_score,percentage,pass_percent,correct_count,incorrect_count,unanswered_count,
+      earned_coins,duration_seconds,submitted_at,reward_day)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (
+        SELECT 1 FROM students st JOIN tenants t ON t.id=st.tenant_id
+        WHERE st.id=? AND st.tenant_id=? AND st.status='active' AND t.status='active'
+        AND UPPER(REPLACE(REPLACE(st.student_code,'-',''),' ',''))=?
+      ) ON CONFLICT(tenant_id,student_id,card_tenant_id,card_id,reward_day) DO NOTHING`,
+      id(),stu.tenant_id,stu.id,card.tenant_id,card.id,release.version,card.slug,card.title,card.category || '',
+      score,maxScore,percentage,Number(s.pass_percent),correctCount,incorrectCount,unansweredCount,
+      coins,d.duration_seconds,ts,day,stu.id,stu.tenant_id,
+      String(stu.student_code || '').trim().toUpperCase().replace(/[\s-]+/g,''),
+    ).run();
+    practiceSaved = saved.meta.changes === 1;
+    creditedCoins = practiceSaved ? coins : 0;
   }
   try {
-    const lpUser = await authenticate(c);
+    const lpUser = access.principal;
     if (lpUser?.userId) {
       await stmt(
         c.env.DB,
@@ -1147,7 +1110,7 @@ exam.post("/practice/:slug/grade", async (c) => {
         now(),
       ).run();
     }
-  } catch {}
+  } catch { console.warn("QA09_LEARNER_PRACTICE_HISTORY_WRITE"); }
   await stmt(
     c.env.DB,
     "UPDATE cards SET market_solves=COALESCE(market_solves,0)+1, market_score_sum=COALESCE(market_score_sum,0)+? WHERE tenant_id=? AND id=?",
@@ -1162,7 +1125,9 @@ exam.post("/practice/:slug/grade", async (c) => {
       percentage,
       passed: percentage >= s.pass_percent,
       reward: s.reward || "",
-      earned_coins: calcAttemptCoins(percentage, percentage >= s.pass_percent, s),
+      earned_coins: creditedCoins,
+      student_practice: Boolean(access.student),
+      practice_saved: practiceSaved,
       correct_count: correctCount,
       incorrect_count: incorrectCount,
       unanswered_count: unansweredCount,
@@ -1256,10 +1221,11 @@ exam.get("/parent/:code", async (c) => {
     return c.json({ student: null, summary: null, tests: { items: [] }, attendance: { items: [] }, rewards: [] });
   }
   await rate(c, "parent-lookup", 180, 60);
+  await guardStudentLookup(c);
   const norm = raw.toUpperCase().replace(/[\s-]+/g, "");
   if (norm.length < 3) fail("O‘quvchi kodini to‘g‘ri kiriting", 422);
 
-  const student = await first(
+  const matches = await rows(
     c.env.DB,
     `SELECT s.id, s.tenant_id, s.group_id, s.student_code, s.name, g.name group_name, t.name center_name
      FROM students s
@@ -1267,11 +1233,12 @@ exam.get("/parent/:code", async (c) => {
      LEFT JOIN groups g ON g.id=s.group_id AND g.tenant_id=s.tenant_id
      WHERE (UPPER(REPLACE(REPLACE(s.student_code,'-',''),' ',''))=? OR UPPER(s.student_code)=?)
        AND s.status='active' AND t.status='active'
-     LIMIT 1`,
+     LIMIT 2`,
     norm,
     raw.toUpperCase(),
   );
-  if (!student) fail("Bunday kodli o‘quvchi topilmadi. Kodni qayta tekshiring.", 404);
+  const student = matches.length === 1 ? matches[0] : null;
+  if (!student) { await invalidStudentLookup(c); fail("Bunday kodli o‘quvchi topilmadi. Kodni qayta tekshiring.", 404); }
 
   const fromStr = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query("from") || "") ? c.req.query("from")! : "";
   const toStr = /^\d{4}-\d{2}-\d{2}$/.test(c.req.query("to") || "") ? c.req.query("to")! : "";
@@ -1304,8 +1271,6 @@ exam.get("/parent/:code", async (c) => {
   const attMarked = present + late + absent + excused;
   const attPct = attMarked ? Math.round(((present + late) / attMarked) * 1000) / 10 : null;
 
-  const normName = (v: string) => v.trim().toLowerCase().replace(/\s+/g, " ");
-  const sn = normName(student.name);
 
   const rawAttempts = await rows(
     c.env.DB,
@@ -1315,28 +1280,17 @@ exam.get("/parent/:code", async (c) => {
       c.title card_title, c.slug card_slug, c.settings_json
      FROM attempts a
      JOIN cards c ON c.id=a.card_id AND c.tenant_id=a.tenant_id
-     WHERE a.tenant_id=? AND a.status='submitted' AND a.submitted_at>=? AND a.submitted_at<=?
+     WHERE a.tenant_id=? AND a.student_id=? AND a.status='submitted' AND a.submitted_at>=? AND a.submitted_at<=?
      ORDER BY a.submitted_at DESC LIMIT 300`,
     student.tenant_id,
-    fromTs,
-    toTs,
-  );
-
-  const archivedAttempts = await rows(
-    c.env.DB,
-    `SELECT card_title, card_slug, card_category, student_name, score, max_score, percentage, passed,
-      correct_count, incorrect_count, unanswered_count, submitted_at, duration_seconds
-     FROM archived_results
-     WHERE tenant_id=? AND submitted_at>=? AND submitted_at<=?
-     ORDER BY submitted_at DESC LIMIT 200`,
-    student.tenant_id,
+    student.id,
     fromTs,
     toTs,
   );
 
   const tests: any[] = [];
   for (const a of rawAttempts) {
-    if (a.student_id === student.id || (!a.student_id && normName(a.student_name) === sn)) {
+    if (a.student_id === student.id) {
       const cfg = JSON.parse(a.settings_json || "{}");
       const passPct = Number(cfg.pass_percent ?? 70);
       const pct = Number(a.percentage || 0);
@@ -1361,30 +1315,23 @@ exam.get("/parent/:code", async (c) => {
       });
     }
   }
-  for (const a of archivedAttempts) {
-    if (normName(a.student_name) === sn) {
-      tests.push({
-        id: "arch-" + a.submitted_at,
-        title: a.card_title,
-        slug: a.card_slug,
-        category: a.card_category || "",
-        score: Number(a.score || 0),
-        max_score: Number(a.max_score || 0),
-        percentage: Number(a.percentage || 0),
-        pass_percent: 70,
-        passed: !!a.passed,
-        reward: "",
-        correct_count: Number(a.correct_count || 0),
-        incorrect_count: Number(a.incorrect_count || 0),
-        unanswered_count: Number(a.unanswered_count || 0),
-        violations_count: 0,
-        auto_submitted: false,
-        submitted_at: Number(a.submitted_at),
-        duration_seconds: Number(a.duration_seconds || 0),
-      });
-    }
-  }
-
+  // Legacy archives without a student ID are kept in the teacher archive only.
+  const archived = await rows(c.env.DB, `SELECT * FROM archived_results WHERE tenant_id=? AND student_id=? AND submitted_at BETWEEN ? AND ? ORDER BY submitted_at DESC LIMIT 200`,student.tenant_id,student.id,fromTs,toTs);
+  for (const a of archived) tests.push({
+    id: a.id, title: a.card_title, slug: a.card_slug, category: a.card_category,
+    score: Number(a.score), max_score: Number(a.max_score), percentage: Number(a.percentage),
+    pass_percent: Number(a.pass_percent), passed: Boolean(a.passed), reward: "",
+    correct_count: Number(a.correct_count), incorrect_count: Number(a.incorrect_count), unanswered_count: Number(a.unanswered_count),
+    violations_count: 0, auto_submitted: false, submitted_at: Number(a.submitted_at), duration_seconds: Number(a.duration_seconds),
+  });
+  const practice = await rows(c.env.DB, `SELECT * FROM student_practice_results WHERE tenant_id=? AND student_id=? AND submitted_at BETWEEN ? AND ? ORDER BY submitted_at DESC LIMIT 300`,student.tenant_id,student.id,fromTs,toTs);
+  for (const a of practice) tests.push({
+    id:a.id,title:a.card_title,slug:a.card_slug,category:a.category,
+    score:Number(a.score),max_score:Number(a.max_score),percentage:Number(a.percentage),
+    pass_percent:Number(a.pass_percent),passed:Number(a.percentage)>=Number(a.pass_percent),reward:'',
+    correct_count:Number(a.correct_count),incorrect_count:Number(a.incorrect_count),unanswered_count:Number(a.unanswered_count),
+    violations_count:0,auto_submitted:false,submitted_at:Number(a.submitted_at),duration_seconds:Number(a.duration_seconds),practice:true,
+  });
   tests.sort((a, b) => b.submitted_at - a.submitted_at);
   const taken = tests.length;
   const passed = tests.filter((t) => t.passed).length;

@@ -1,0 +1,94 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { SignJWT, jwtVerify } from "jose";
+import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import type { AppEnv, Ctx } from "./types";
+import { body, digest, fail, now, rate, rows, first, settings, turnstile } from "./core";
+import { guardStudentLookup, invalidStudentLookup } from "./student-security";
+import { chatReady, firebase } from "./chat-firebase";
+import { hasTeacherFeature } from "./plan-engine";
+
+export const studentCabinetRoutes = new Hono<AppEnv>();
+export const STUDENT_CABINET_TTL = 7200;
+const COOKIE = "bilimuz_student_cabinet";
+const normalize = (v: string) => v.trim().toUpperCase().replace(/[\s-]+/g, "");
+const cookieOptions = (c: Ctx) => ({ httpOnly: true, secure: c.env.ENVIRONMENT !== "development", sameSite: "Strict" as const, path: "/api/v2" });
+async function key(c: Ctx) {
+  if (!c.env.PASSWORD_PEPPER) fail("O‘quvchi sessiyasi sozlanmagan", 503);
+  return new TextEncoder().encode(await digest("bilimuz-student-cabinet-v1:" + c.env.PASSWORD_PEPPER));
+}
+async function find(c: Ctx, code: string) {
+  const result = await rows(c.env.DB, "SELECT s.id,s.tenant_id,s.group_id,s.student_code FROM students s JOIN tenants t ON t.id=s.tenant_id WHERE UPPER(REPLACE(REPLACE(s.student_code,'-',''),' ',''))=? AND s.status='active' AND t.status='active' LIMIT 2",code);
+  return result.length === 1 ? result[0] : null;
+}
+export async function cabinetSession(c: Ctx) {
+  const cookie = getCookie(c, COOKIE);
+  if (!cookie) return null;
+  let p;
+  try { p = (await jwtVerify(cookie,await key(c),{ algorithms:["HS256"],issuer:"bilimuz-student-cabinet",audience:"bilimuz-student-cabinet",requiredClaims:["exp","iat","sub"] })).payload; }
+  catch { return null; }
+  if (typeof p.sub !== "string" || typeof p.tenant !== "string" || typeof p.codeHash !== "string" || typeof p.exp !== "number" || typeof p.iat !== "number" || p.exp <= now() || p.exp-p.iat !== STUDENT_CABINET_TTL) return null;
+  const st = await first(c.env.DB,"SELECT s.id,s.tenant_id,s.group_id,s.student_code FROM students s JOIN tenants t ON t.id=s.tenant_id WHERE s.id=? AND s.tenant_id=? AND s.status='active' AND t.status='active'",p.sub,p.tenant);
+  if (!st || await digest(normalize(st.student_code)) !== p.codeHash) return null;
+  // A later duplicate code must invalidate this session, not widen identity.
+  const unique = await find(c, normalize(st.student_code));
+  if (!unique || unique.id !== st.id || unique.tenant_id !== st.tenant_id) return null;
+  return {student:st, expires_at:p.exp};
+}
+studentCabinetRoutes.post("/login",async c=>{
+  await rate(c,"student-cabinet-login",30,60);
+  const d=await body(c,z.object({code:z.string().max(64),turnstile_token:z.string().max(2048).optional()}).strict());
+  await guardStudentLookup(c);
+  const code=normalize(d.code);
+  const legacy=/^[A-Z0-9]{6}$/.test(code);
+  if (!legacy && !/^[A-F0-9]{32}$/.test(code)) {
+    await invalidStudentLookup(c); fail("O‘quvchi kodi tasdiqlanmadi",401);
+  }
+  // Existing short codes are retained. Require a verified human challenge
+  // before looking them up; never enable them as standalone education credentials.
+  if (legacy) {
+    if (!d.turnstile_token) fail("Xavfsizlik tekshiruvidan o‘ting",401);
+    await turnstile(c,d.turnstile_token,"student-cabinet");
+  }
+  const st=await find(c,code);
+  if (!st) { await invalidStudentLookup(c); fail("O‘quvchi kodi tasdiqlanmadi",401); }
+  const ts=now(), exp=ts+STUDENT_CABINET_TTL;
+  const jwt=await new SignJWT({tenant:st.tenant_id,codeHash:await digest(code)}).setProtectedHeader({alg:"HS256"}).setIssuer("bilimuz-student-cabinet").setAudience("bilimuz-student-cabinet").setSubject(st.id).setIssuedAt(ts).setExpirationTime(exp).sign(await key(c));
+  setCookie(c,COOKIE,jwt,{...cookieOptions(c),maxAge:STUDENT_CABINET_TTL});
+  return c.json({student_id:st.id,code,expires_at:exp});
+});
+studentCabinetRoutes.get("/session",async c=>{
+  const s=await cabinetSession(c);
+  if (!s) fail("O‘quvchi sessiyasi tugagan",401);
+  return c.json({student_id:s.student.id,code:normalize(s.student.student_code),expires_at:s.expires_at});
+});
+studentCabinetRoutes.post("/logout",c=>{
+  deleteCookie(c,COOKIE,cookieOptions(c));
+  return c.json({ok:true});
+});
+studentCabinetRoutes.get("/notifications",async c=>{
+  const s=await cabinetSession(c);
+  if (!s) fail("O‘quvchi sessiyasi tugagan",401);
+  const st=s.student, since=now()-7*86400;
+  await rate(c,"student-cabinet-notifications",12,60,st.id);
+  const assignments=await rows(c.env.DB,"SELECT id,title,created_at,updated_at FROM assignments WHERE tenant_id=? AND status='active' AND (group_id IS NULL OR group_id=?) AND (target_student_id IS NULL OR target_student_id=?) AND created_at>=? ORDER BY created_at DESC LIMIT 30",st.tenant_id,st.group_id,st.id,since);
+  const grades=await rows(c.env.DB,"SELECT sub.id,sub.status,sub.graded_at,a.title FROM assignment_submissions sub JOIN assignments a ON a.id=sub.assignment_id AND a.tenant_id=sub.tenant_id WHERE sub.tenant_id=? AND sub.student_id=? AND sub.status IN ('graded','returned') AND sub.graded_at>=? AND a.status!='archived' AND (a.group_id IS NULL OR a.group_id=?) AND (a.target_student_id IS NULL OR a.target_student_id=?) ORDER BY sub.graded_at DESC LIMIT 30",st.tenant_id,st.id,since,st.group_id,st.id);
+  const events:{id:string;kind:string;title:string;detail:string;ts:number}[]=[
+    ...assignments.map(a=>({id:"assignment:"+a.id,kind:"assignment",title:"Yangi vazifa",detail:String(a.title),ts:Number(a.created_at)})),
+    ...grades.map(g=>({id:"grade:"+g.id+":"+g.graded_at,kind:"grade",title:g.status==="returned"?"Vazifa qaytarildi":"Vazifa baholandi",detail:String(g.title),ts:Number(g.graded_at)}))
+  ];
+  let chat_available=false;
+  try {
+    if (st.group_id && chatReady(c.env,await settings(c.env)) && await hasTeacherFeature(c.env.DB,st.tenant_id,"group_chat")) {
+      const room="grp_"+(await digest("bilimuz_chat_room_v1:"+st.tenant_id+":"+st.group_id)).slice(0,16);
+      const raw=await firebase(c.env,["rooms",room,"messages"],"GET",undefined,{orderBy:'"$key"',limitToLast:"20"});
+      chat_available=true;
+      for (const [id,value] of Object.entries(raw && typeof raw==="object" ? raw : {})) {
+        const v=value as {senderId?:unknown;ts?:unknown}|null;
+        if (!v || !/^[A-Za-z0-9_-]{1,120}$/.test(id) || typeof v.senderId!=="string" || v.senderId==="stu_"+st.id || typeof v.ts!=="number" || !Number.isFinite(v.ts) || v.ts<since*1000 || v.ts>Date.now()+60000) continue;
+        events.push({id:"chat:"+id,kind:"chat",title:"Guruh chatida yangi xabar",detail:"Xabarni ko‘rish uchun guruh chatini oching.",ts:Math.floor(v.ts/1000)});
+      }
+    }
+  } catch { /* Chat outage must not hide homework and grade events. */ }
+  return c.json({items:events.sort((a,b)=>b.ts-a.ts).slice(0,60),chat_available,expires_at:s.expires_at});
+});

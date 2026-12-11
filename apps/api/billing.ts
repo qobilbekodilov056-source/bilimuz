@@ -1,40 +1,18 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "./types";
-import { audit, body, fail, first, id, now, rows, settings, stmt } from "./core";
+import { audit, body, equal, fail, first, id, now, rate, rows, settings, stmt } from "./core";
+
+import { availableAmount, insertOrder, matchPayment, planUpsert, redeemProductKey, settleOrder } from "./billing-integrity";
+
+import { getEffectivePlan, getTeacherPlan, getTeacherPlans } from "./plan-engine";
+import { CONFIGURABLE_TEACHER_FEATURES, normalizeDisabledFeatures, teacherFeatureAllowed } from "../../packages/shared/teacher-plans";
+import { financeOverview, teacherContentOverview } from "./business-overview";
+export { getEffectivePlan } from "./plan-engine";
 
 export const billingTeacher = new Hono<AppEnv>();
 export const billingOwner = new Hono<AppEnv>();
 export const billingWebhook = new Hono<AppEnv>();
-
-export const PLAN_CATALOG = {
-  free: {
-    id: "free",
-    name: "Start (Bepul)",
-    price: 0,
-    max_groups: 2,
-    max_students: 30,
-    max_questions: 60,
-  },
-  pro: {
-    id: "pro",
-    name: "Ustoz Pro",
-    price: 49000,
-    max_groups: 20,
-    max_students: 300,
-    max_questions: 1000,
-  },
-  center: {
-    id: "center",
-    name: "Ultra",
-    price: 199000,
-    max_groups: 200,
-    max_students: 2500,
-    max_questions: 5000,
-  },
-} as const;
-
-type PlanId = keyof typeof PLAN_CATALOG;
 
 export const LEARNER_PLANS = {
   free: {
@@ -64,7 +42,7 @@ export async function getEffectiveLearnerPlan(db: D1Database, userId: string) {
       const lp = LEARNER_PLANS[row.plan as LearnerPlanId] || LEARNER_PLANS.free;
       return { ...lp, expires_at: Number(row.expires_at || 0), note: String(row.note || "") };
     }
-  } catch {}
+  } catch { console.warn("QA09_LEARNER_PLAN_READ"); }
   return { ...LEARNER_PLANS.free, expires_at: 0, note: "" };
 }
 
@@ -88,21 +66,8 @@ export async function activateLearnerPlan(
     ).run();
     return 0;
   }
-  const cur: any = await first(db, "SELECT plan, expires_at FROM learner_plans WHERE user_id=?", userId);
-  const base = cur && cur.plan === plan && Number(cur.expires_at) > ts ? Number(cur.expires_at) : ts;
-  const nextExp = base + days * 86400;
-  await stmt(
-    db,
-    `INSERT INTO learner_plans(user_id, plan, expires_at, note, updated_at)
-     VALUES(?, ?, ?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan, expires_at=excluded.expires_at, note=excluded.note, updated_at=excluded.updated_at`,
-    userId,
-    plan,
-    nextExp,
-    note,
-    ts,
-  ).run();
-  return nextExp;
+  const row = await first(db, planUpsert("learner_plans", "user_id", "SELECT ?,?,?,?,? WHERE 1") + " RETURNING expires_at", userId, plan, ts+days*86400, note, ts);
+  return Number(row?.expires_at);
 }
 
 
@@ -111,51 +76,7 @@ export async function pickUniqueAmount(
   baseAmount: number,
   ts: number,
 ): Promise<number> {
-  const used = new Set<number>();
-  try {
-    const allPending = await rows(
-      db,
-      `SELECT unique_amount FROM billing_orders WHERE status='pending' AND expires_at >= ?
-       UNION ALL
-       SELECT unique_amount FROM library_book_orders WHERE status='pending' AND expires_at >= ?
-       UNION ALL
-       SELECT unique_amount FROM test_card_orders WHERE status='pending' AND expires_at >= ?
-       UNION ALL
-       SELECT unique_amount FROM learner_billing_orders WHERE status='pending' AND expires_at >= ?`,
-      ts,
-      ts,
-      ts,
-      ts,
-    );
-    for (const r of allPending) used.add(Number(r.unique_amount));
-  } catch {
-    try {
-      const bPending = await rows(
-        db,
-        "SELECT unique_amount FROM billing_orders WHERE status='pending' AND expires_at >= ?",
-        ts,
-      );
-      for (const r of bPending) used.add(Number(r.unique_amount));
-    } catch {}
-  }
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const offset = 101 + Math.floor(Math.random() * 880);
-    const candidate = baseAmount + offset;
-    if (!used.has(candidate)) return candidate;
-  }
-  return baseAmount + 101 + Math.floor(Math.random() * 880);
-}
-
-export async function getEffectivePlan(db: D1Database, tenantId: string) {
-  try {
-    const row = await first(db, "SELECT * FROM tenant_plans WHERE tenant_id=?", tenantId);
-    const ts = now();
-    if (row && row.plan !== "free" && (Number(row.expires_at) === 0 || Number(row.expires_at) > ts)) {
-      const p = PLAN_CATALOG[row.plan as PlanId] || PLAN_CATALOG.free;
-      return { ...p, expires_at: Number(row.expires_at || 0), note: row.note || "" };
-    }
-  } catch {}
-  return { ...PLAN_CATALOG.free, expires_at: 0, note: "" };
+  return availableAmount(db, baseAmount, ts);
 }
 
 export async function activateTenantPlan(
@@ -178,28 +99,8 @@ export async function activateTenantPlan(
     ).run();
     return 0;
   }
-  const existing = await first(db, "SELECT plan, expires_at FROM tenant_plans WHERE tenant_id=?", tenantId);
-  const baseStart =
-    existing && existing.plan === plan && Number(existing.expires_at || 0) > ts
-      ? Number(existing.expires_at)
-      : ts;
-  const nextExp = baseStart + days * 86400;
-  await stmt(
-    db,
-    `INSERT INTO tenant_plans(tenant_id, plan, expires_at, note, updated_at)
-     VALUES(?, ?, ?, ?, ?)
-     ON CONFLICT(tenant_id) DO UPDATE SET
-       plan=excluded.plan,
-       expires_at=excluded.expires_at,
-       note=excluded.note,
-       updated_at=excluded.updated_at`,
-    tenantId,
-    plan,
-    nextExp,
-    note,
-    ts,
-  ).run();
-  return nextExp;
+  const row = await first(db, planUpsert("tenant_plans", "tenant_id", "SELECT ?,?,?,?,? WHERE 1") + " RETURNING expires_at", tenantId, plan, ts+days*86400, note, ts);
+  return Number(row?.expires_at);
 }
 
 // ============================================================================
@@ -230,11 +131,11 @@ billingTeacher.get("/status", async (c) => {
        FROM billing_orders WHERE tenant_id=? ORDER BY created_at DESC LIMIT 20`,
       tenantId,
     );
-  } catch {}
+  } catch { console.warn("QA09_BILLING_ORDER_LIST"); }
 
   return c.json({
     plan,
-    plans: Object.values(PLAN_CATALOG),
+    plans: await getTeacherPlans(c.env.DB),
     usage: {
       groups: Number(counts?.groups_count || 0),
       students: Number(counts?.students_count || 0),
@@ -251,6 +152,7 @@ billingTeacher.get("/status", async (c) => {
 billingTeacher.post("/create-order", async (c) => {
   const p = c.get("principal");
   const tenantId = p.tenantId!;
+  await rate(c,"teacher-billing-create",20,60,p.userId);
   const d = await body(
     c,
     z.object({
@@ -265,36 +167,19 @@ billingTeacher.post("/create-order", async (c) => {
   }
 
   const ts = now();
-  const baseAmount = PLAN_CATALOG[d.plan].price * d.months;
+  const baseAmount = (await getTeacherPlan(c.env.DB, d.plan)).price * d.months;
 
-  // Find active pending unique amounts so two teachers never collide
-  const activePending = await rows(
-    c.env.DB,
-    "SELECT unique_amount FROM billing_orders WHERE status='pending' AND expires_at > ?",
-    ts,
-  );
-  const used = new Set(activePending.map((r: any) => Number(r.unique_amount)));
+  const uniqueAmount = await pickUniqueAmount(c.env.DB, baseAmount, ts);
 
-  let uniqueAmount = 0;
-  for (let attempt = 0; attempt < 40; attempt++) {
-    const offset = 101 + Math.floor(Math.random() * 890); // +101..+990 UZS
-    const candidate = baseAmount + offset;
-    if (!used.has(candidate)) {
-      uniqueAmount = candidate;
-      break;
-    }
-  }
-  if (!uniqueAmount) uniqueAmount = baseAmount + 101 + (ts % 800);
-
-  const orderId = "ord_" + id().slice(0, 12);
+  const orderId = "ord_" + id();
   const expiresAt = ts + 1800; // 30 minutes
 
-  await stmt(
-    c.env.DB,
+  await insertOrder(
+    c.env.DB, "billing_orders", orderId,
     `INSERT INTO billing_orders
       (id, tenant_id, user_id, plan, months, base_amount, unique_amount, status, receipt_key, tx_note, created_at, expires_at, paid_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', '', '', ?, ?, NULL)`,
-    orderId,
+    [orderId,
     tenantId,
     p.userId,
     d.plan,
@@ -302,8 +187,8 @@ billingTeacher.post("/create-order", async (c) => {
     baseAmount,
     uniqueAmount,
     ts,
-    expiresAt,
-  ).run();
+    expiresAt], uniqueAmount, ts,
+  );
 
   return c.json({
     id: orderId,
@@ -325,7 +210,7 @@ billingTeacher.post("/upload-receipt/:orderId", async (c) => {
     p.tenantId!,
   );
   if (!ord) fail("Buyurtma topilmadi", 404);
-  if (ord.status === "paid") fail("Bu buyurtma allaqachon tasdiqlangan", 400);
+  if (ord.status !== "pending") fail("Buyurtma faol emas", 409);
 
   const fd = await c.req.formData();
   const file = fd.get("file");
@@ -333,26 +218,83 @@ billingTeacher.post("/upload-receipt/:orderId", async (c) => {
   if (!file || typeof file === "string" || file.size === 0) {
     fail("Chek rasmini tanlang", 400);
   }
+  if (!["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)) fail("Rasm formati noto‘g‘ri", 400);
   if (file.size > 480 * 1024) {
     fail("Rasm hajmi 480 KB dan kichik bo‘lishi kerak", 400);
   }
-  const key = `receipts/${orderId}.webp`;
+  const key = `receipts/${orderId}-${id()}.webp`;
   await c.env.FILES.put(key, await file.arrayBuffer(), {
     httpMetadata: { contentType: file.type || "image/webp" },
   });
-  await stmt(
+  const updated = await stmt(
     c.env.DB,
-    "UPDATE billing_orders SET receipt_key=?, tx_note=? WHERE id=?",
+    "UPDATE billing_orders SET receipt_key=?, tx_note=? WHERE id=? AND tenant_id=? AND status='pending'",
     key,
     note,
-    orderId,
+    orderId, p.tenantId!,
   ).run();
+  if (updated.meta.changes!==1) { await c.env.FILES.delete(key); fail("Buyurtma holati o‘zgargan",409); }
   return c.json({ ok: true, receipt_url: "/api/v2/media/" + key });
 });
 
 // ============================================================================
 // OWNER ROUTES (/api/v2/owner/billing/*)
 // ============================================================================
+billingOwner.get("/plans", async (c) => c.json({ plans: await getTeacherPlans(c.env.DB), can_edit: c.get("principal").scope === "owner" }));
+
+billingOwner.put("/plans/:plan", async (c) => {
+  // Billing delegates may reconcile payments, but only the MFA Owner may change global prices.
+  const principal = c.get("principal");
+  if (principal.scope !== "owner") fail("Faqat asosiy Owner tariflarni o‘zgartirishi mumkin", 403);
+  const planId = z.enum(["free", "pro", "center"]).parse(c.req.param("plan"));
+  const d = await body(c, z.object({
+    revision: z.string().min(1).max(64),
+    price: z.number().int().min(0).max(10000000),
+    max_groups: z.number().int().min(1).max(1000),
+    max_students: z.number().int().min(1).max(50000),
+    max_questions: z.number().int().min(1).max(250000),
+    reason: z.string().trim().min(3).max(300),
+    disabled_features: z.array(z.enum(CONFIGURABLE_TEACHER_FEATURES)).max(CONFIGURABLE_TEACHER_FEATURES.length).optional(),
+  }).strict());
+  if (planId === "free" ? d.price !== 0 : d.price < 1000) fail("Tarif narxi noto‘g‘ri", 422);
+  const before = await getTeacherPlan(c.env.DB, planId);
+  if (before.revision !== d.revision) fail("Tarif o‘zgargan. Sahifani yangilang", 409);
+  const { reason, revision: expected, disabled_features: requested, ...values } = d;
+  // Old clients sending only price/limits must not reset feature settings.
+  if (requested && (new Set(requested).size !== requested.length || requested.some(f => !teacherFeatureAllowed(planId, f)))) fail("Tarif funksiyalari noto‘g‘ri", 422);
+  const next = { ...values, disabled_features: requested === undefined ? before.disabled_features : normalizeDisabledFeatures(planId, requested), revision: id() };
+  const key = "teacher_plan:" + planId;
+  // Compare-and-swap and audit in the same D1 batch; a stale write cannot create an audit row.
+  const result = await c.env.DB.batch([
+    stmt(c.env.DB, `INSERT INTO system_settings(key,value_json)
+      SELECT ?,? WHERE ?='default' OR EXISTS(SELECT 1 FROM system_settings WHERE key=? AND json_extract(value_json,'$.revision')=?)
+      ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json
+      WHERE json_extract(system_settings.value_json,'$.revision')=?`,
+      key, JSON.stringify(next), expected, key, expected, expected),
+    stmt(c.env.DB, `INSERT INTO owner_audit_logs
+      SELECT ?,?,'teacher_plan_update','teacher_plan',?,?,? WHERE changes()=1`,
+      id(), principal.userId, planId, JSON.stringify({ reason, before, after: next }), now()),
+  ]);
+  if (result[0].meta.changes !== 1) fail("Tarif o‘zgargan. Sahifani yangilang", 409);
+  return c.json({ ok: true, plan: { ...before, ...next } });
+});
+
+billingOwner.get("/overview", async (c) => {
+  await rate(c, "owner-business-overview", 30, 60, c.get("principal").userId);
+  const days = Number(c.req.query("days") || "30");
+  if (![7,30,90].includes(days)) fail("Davr 7, 30 yoki 90 kun bo‘lishi kerak",422);
+  return c.json(await financeOverview(c.env.DB,days,now()));
+});
+
+billingTeacher.get("/content-overview", async (c) => {
+  const principal = c.get("principal");
+  await rate(c,"teacher-content-overview",30,60,principal.userId);
+  const days = Number(c.req.query("days") || "30");
+  if (![7,30,90].includes(days)) fail("Davr 7, 30 yoki 90 kun bo‘lishi kerak",422);
+  if (!principal.tenantId) fail("Workspace topilmadi",403);
+  return c.json(await teacherContentOverview(c.env.DB,principal.tenantId,days,now()));
+});
+
 billingOwner.get("/orders", async (c) => {
   try {
     const orders = await rows(
@@ -374,11 +316,18 @@ billingOwner.get("/orders", async (c) => {
        WHERE tp.plan != 'free'
        ORDER BY tp.expires_at DESC LIMIT 100`,
     );
-    return c.json({ orders, active_plans: activePlans });
+    const contentOrders = await rows(c.env.DB,`SELECT * FROM (
+      SELECT o.id,'book' kind,b.title label,o.unique_amount,o.status,o.created_at,o.expires_at FROM library_book_orders o JOIN library_books b ON b.id=o.book_id WHERE o.status='pending'
+      UNION ALL SELECT o.id,'test',o.card_slug,o.unique_amount,o.status,o.created_at,o.expires_at FROM test_card_orders o WHERE o.status='pending'
+      UNION ALL SELECT o.id,'learner',o.plan,o.unique_amount,o.status,o.created_at,o.expires_at FROM learner_billing_orders o WHERE o.status='pending'
+      ) ORDER BY created_at DESC LIMIT 100`);
+    return c.json({ orders, active_plans: activePlans, content_orders:contentOrders });
   } catch {
     return c.json({ orders: [], active_plans: [] });
   }
 });
+
+const paymentSchema=z.object({transaction_id:z.string().trim().min(8).max(200),occurred_at:z.number().int().positive(),amount:z.number().int().positive().max(100000000)}).strict();
 
 billingOwner.post("/orders/:id/approve", async (c) => {
   const orderId = c.req.param("id");
@@ -386,26 +335,28 @@ billingOwner.post("/orders/:id/approve", async (c) => {
   if (!ord) fail("Buyurtma topilmadi", 404);
   if (ord.status === "paid") return c.json({ ok: true, already_paid: true });
 
-  const ts = now();
-  const days = Number(ord.months || 1) * 30;
-  const nextExp = await activateTenantPlan(c.env.DB, ord.tenant_id, ord.plan, days, "Owner tasdiqlagan");
-  await stmt(
-    c.env.DB,
-    "UPDATE billing_orders SET status='paid', paid_at=? WHERE id=?",
-    ts,
-    orderId,
-  ).run();
-  await audit(c, "billing_approve", "billing_order", orderId, `Tarif ${ord.plan} (${days} kun) yoqildi`);
-  return c.json({ ok: true, expires_at: nextExp });
+  if (ord.status !== "pending") fail("Buyurtma faol emas", 409);
+  const d=await body(c,paymentSchema);
+  if (Number(ord.unique_amount)!==d.amount || d.occurred_at>now()) fail("Tranzaksiya mos emas",409);
+  const settled = await settleOrder(c.env.DB,"billing_orders",orderId,{transactionId:d.transaction_id,occurredAt:d.occurred_at,amount:d.amount,manual:true});
+  if (!settled) {
+    const current = await first(c.env.DB,"SELECT status FROM billing_orders WHERE id=?",orderId);
+    if (current?.status === "paid") return c.json({ok:true,already_paid:true});
+    fail("Buyurtma holati o‘zgargan",409);
+  }
+  await audit(c,"billing_approve","billing_order",orderId,"To‘lov tasdiqlandi");
+  const plan = await getEffectivePlan(c.env.DB,ord.tenant_id);
+  return c.json({ok:true,expires_at:plan.expires_at});
 });
 
 billingOwner.post("/orders/:id/reject", async (c) => {
   const orderId = c.req.param("id");
-  await stmt(
+  const rejected = await stmt(
     c.env.DB,
     "UPDATE billing_orders SET status='rejected' WHERE id=? AND status='pending'",
     orderId,
   ).run();
+  if (rejected.meta.changes!==1) fail("Buyurtma faol emas",409);
   await audit(c, "billing_reject", "billing_order", orderId, "To‘lov rad etildi");
   return c.json({ ok: true });
 });
@@ -425,143 +376,41 @@ billingOwner.post("/grant", async (c) => {
   return c.json({ ok: true, expires_at: exp });
 });
 
+// Manual reconciliation only after the operator verifies the bank transaction independently.
+billingOwner.post("/reconcile/:kind/:id", async c => {
+  const kind = c.req.param("kind");
+  const table = kind === "book" ? "library_book_orders" : kind === "test" ? "test_card_orders" : kind === "learner" ? "learner_billing_orders" : null;
+  if (!table) fail("Buyurtma turi noto‘g‘ri",404);
+  const orderId=c.req.param("id");
+  const d=await body(c,paymentSchema);
+  // Manual reconciliation also uses the same bank event ledger; no amount-only confirmation.
+  const order=await first(c.env.DB,`SELECT id,unique_amount,status FROM ${table} WHERE id=?`,orderId);
+  if (!order) fail("Buyurtma topilmadi",404);
+  if (Number(order.unique_amount)!==d.amount || d.occurred_at>now()) fail("Tranzaksiya mos emas",409);
+  const settled=await settleOrder(c.env.DB,table,orderId,{transactionId:d.transaction_id,occurredAt:d.occurred_at,amount:d.amount,manual:true});
+  if (!settled) fail("Tranzaksiya yoki buyurtma holatini tekshiring",409);
+  await audit(c,"billing_reconcile",table,orderId,"Bank tranzaksiyasi tasdiqlandi");
+  return c.json({ok:true});
+});
+
 // ============================================================================
 // AUTO-WEBHOOK (/api/v2/billing/auto-webhook) — called by Telegram Userbot / SMS
 // ============================================================================
 billingWebhook.post("/auto-webhook", async (c) => {
   const secret = String(c.env.BILLING_WEBHOOK_SECRET || "").trim();
   const got = String(c.req.header("x-webhook-secret") || "").trim();
-  if (!secret || got !== secret) {
-    fail("Webhook kaliti noto‘g‘ri", 403);
-  }
-  const d = await body(
-    c,
-    z.object({
-      amount: z.number().int().min(1000).max(100000000),
-      source: z.string().max(80).default("telegram_bot"),
-      raw_text: z.string().max(500).default(""),
-    }).strict(),
-  );
-
-  const ts = now();
-  const ord = await first(
-    c.env.DB,
-    `SELECT * FROM billing_orders
-     WHERE status='pending' AND unique_amount=? AND expires_at >= ?
-     ORDER BY created_at DESC LIMIT 1`,
-    d.amount,
-    ts,
-  );
-  if (!ord) {
-    // Agar tarif buyurtmasi topilmasa, pullik kitob buyurtmasini tekshiramiz
-    const bookOrd: any = await first(
-      c.env.DB,
-      `SELECT * FROM library_book_orders
-       WHERE status='pending' AND unique_amount=? AND expires_at >= ?
-       ORDER BY created_at DESC LIMIT 1`,
-      d.amount,
-      ts,
-    );
-    if (bookOrd) {
-      await stmt(
-        c.env.DB,
-        "UPDATE library_book_orders SET status='paid', paid_at=?, tx_note=? WHERE id=?",
-        ts,
-        d.raw_text.slice(0, 180) || d.source,
-        bookOrd.id,
-      ).run();
-      return c.json({
-        ok: true,
-        matched: true,
-        type: "book_order",
-        order_id: bookOrd.id,
-        book_id: bookOrd.book_id,
-      });
-    }
-    const testOrd: any = await first(
-      c.env.DB,
-      `SELECT * FROM test_card_orders
-       WHERE status='pending' AND unique_amount=? AND expires_at >= ?
-       ORDER BY created_at DESC LIMIT 1`,
-      d.amount,
-      ts,
-    );
-    if (testOrd) {
-      await stmt(
-        c.env.DB,
-        "UPDATE test_card_orders SET status='paid', paid_at=?, tx_note=? WHERE id=?",
-        ts,
-        d.raw_text.slice(0, 180) || d.source,
-        testOrd.id,
-      ).run();
-      return c.json({
-        ok: true,
-        matched: true,
-        type: "test_order",
-        order_id: testOrd.id,
-        card_slug: testOrd.card_slug,
-      });
-    }
-    const learnOrd: any = await first(
-      c.env.DB,
-      `SELECT * FROM learner_billing_orders
-       WHERE status='pending' AND unique_amount=? AND expires_at >= ?
-       ORDER BY created_at DESC LIMIT 1`,
-      d.amount,
-      ts,
-    );
-    if (learnOrd) {
-      const days = Number(learnOrd.months || 1) * 30;
-      const nextExp = await activateLearnerPlan(
-        c.env.DB,
-        learnOrd.user_id,
-        learnOrd.plan,
-        days,
-        `Avto-tasdiq (${d.source})`,
-      );
-      await stmt(
-        c.env.DB,
-        "UPDATE learner_billing_orders SET status='paid', paid_at=?, tx_note=? WHERE id=?",
-        ts,
-        d.raw_text.slice(0, 180) || d.source,
-        learnOrd.id,
-      ).run();
-      return c.json({
-        ok: true,
-        matched: true,
-        type: "learner_plan",
-        order_id: learnOrd.id,
-        plan: learnOrd.plan,
-        expires_at: nextExp,
-      });
-    }
-    return c.json({ ok: false, matched: false, message: "Mos keluvchi faol buyurtma topilmadi" });
-  }
-
-  const days = Number(ord.months || 1) * 30;
-  const nextExp = await activateTenantPlan(
-    c.env.DB,
-    ord.tenant_id,
-    ord.plan,
-    days,
-    `Avto-tasdiq (${d.source})`,
-  );
-  await stmt(
-    c.env.DB,
-    "UPDATE billing_orders SET status='paid', paid_at=?, tx_note=? WHERE id=?",
-    ts,
-    d.raw_text.slice(0, 180) || d.source,
-    ord.id,
-  ).run();
-
-  return c.json({
-    ok: true,
-    matched: true,
-    order_id: ord.id,
-    tenant_id: ord.tenant_id,
-    plan: ord.plan,
-    expires_at: nextExp,
-  });
+  if (!secret || !await equal(got,secret)) fail("Webhook kaliti noto‘g‘ri",403);
+  const d = await body(c,z.object({
+    amount:z.number().int().min(1).max(100000000),
+    source:z.string().max(80).default("telegram_bot"),
+    raw_text:z.string().max(500).default(""),
+    transaction_id:z.string().trim().min(8).max(200).optional(),
+    occurred_at:z.number().int().positive().optional(),
+  }).strict());
+  if (!d.transaction_id || !d.occurred_at) return c.json({ok:false,matched:false,manual_review:true,message:"Bank tranzaksiya ID va vaqti zarur"},409);
+  const ts=now();
+  if (d.occurred_at>ts || d.occurred_at<ts-1800) fail("Tranzaksiya vaqti mos emas",409);
+  return c.json(await matchPayment(c.env.DB,{transactionId:d.transaction_id,occurredAt:d.occurred_at,amount:d.amount}));
 });
 
 // Teacher redeems a Product Key from Owner (/api/v2/teacher/billing/redeem-key)
@@ -571,6 +420,7 @@ billingTeacher.post("/redeem-key", async (c) => {
     c,
     z.object({ code: z.string().trim().min(4).max(40) }).strict(),
   );
+  await rate(c,"billing-redeem",10,60,p.userId);
   const cleanCode = d.code.toUpperCase().replace(/\s+/g, "");
   const keyRow = await first(
     c.env.DB,
@@ -582,19 +432,8 @@ billingTeacher.post("/redeem-key", async (c) => {
     fail("Bu Product Key limiti tugagan", 400);
   }
 
-  const nextExp = await activateTenantPlan(
-    c.env.DB,
-    p.tenantId!,
-    keyRow.plan,
-    Number(keyRow.days || 30),
-    `Kalit: ${keyRow.code}`,
-  );
-  await stmt(
-    c.env.DB,
-    "UPDATE billing_keys SET used_count = used_count + 1 WHERE id=?",
-    keyRow.id,
-  ).run();
-  await audit(c, "billing_redeem_key", "billing_key", keyRow.id, `${keyRow.code} -> ${keyRow.plan} (${keyRow.days} kun)`);
+  const nextExp = await redeemProductKey(c.env.DB,p.tenantId!,keyRow.id);
+  await audit(c, "billing_redeem_key", "billing_key", keyRow.id, `${keyRow.plan} (${keyRow.days} kun)`);
   return c.json({ ok: true, plan: keyRow.plan, days: keyRow.days, expires_at: nextExp });
 });
 

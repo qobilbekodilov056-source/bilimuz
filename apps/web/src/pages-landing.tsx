@@ -9,7 +9,6 @@ import {
   ClipboardList,
   Coins,
   FileText,
-  Gamepad2,
   GraduationCap,
   Menu,
   MessageCircle,
@@ -19,7 +18,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useConfig } from "./main";
+import { useConfig } from "./app-context";
 import { DynamicLandingShowcase } from "./pages-landing-dynamic";
 
 function LandingBrand() {

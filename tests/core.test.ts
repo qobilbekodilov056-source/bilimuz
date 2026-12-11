@@ -243,3 +243,12 @@ describe("Telegram verification and MFA", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("MEGA01 chat credential validation", () => {
+  it("rejects malformed Firebase service-account values without reading secrets", async () => {
+    const { validChatCredential } = await import("../apps/api/chat-firebase");
+    for (const value of ["", "not-json", "null", "{}", '{"type":"service_account","private_key":"invalid"}'])
+      expect(validChatCredential(value)).toBe(false);
+    expect(validChatCredential(JSON.stringify({type:"service_account",client_email:"mock@example.test",private_key:"-----BEGIN PRIVATE KEY-----\nmock\n-----END PRIVATE KEY-----"}))).toBe(true);
+  });
+});

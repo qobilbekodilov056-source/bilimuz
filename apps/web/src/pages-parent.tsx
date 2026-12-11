@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, ArrowRight, Award, CalendarDays, Search, Bot, Trophy } from "lucide-react";
+import { ArrowRight, Award, CalendarDays, Search, Bot, Trophy } from "lucide-react";
 import { Busy, Empty, ErrorBox, Field, Pill, useData, SmartBackLink } from "./ui";
 import { openCertificatePrint } from "./cert-pdf";
-import { useConfig } from "./main";
+import { useConfig } from "./app-context";
 
 const ATT_LABEL: Record<string, { text: string; tone: "green" | "amber" | "red" | "blue" }> = {
   present: { text: "Keldi (+)", tone: "green" },
@@ -253,18 +253,17 @@ export function ParentPortal() {
                             onClick={() =>
                               openCertificatePrint({
                                 studentName: d.student?.name || "O‘quvchi",
-                                studentCode: d.student?.student_code || activeCode,
                                 groupName: d.student?.group_name || "",
-                                tenantName: d.student?.tenant_name || "",
-                                testTitle: t.card_title || "Onlayn test",
-                                category: t.card_category || "",
+                                tenantName: d.student?.center_name || "",
+                                testTitle: t.title || "Onlayn test",
+                                category: t.category || "",
                                 percentage: Number(t.percentage || 0),
                                 score: Number(t.score || 0),
                                 maxScore: Number(t.max_score || 0),
-                                passed: !!t.passed || Number(t.percentage || 0) >= 70,
+                                passed: !!t.passed,
                                 reward: t.reward || "",
                                 dateText: new Date(Number(t.submitted_at || Date.now() / 1000) * 1000).toLocaleDateString("uz-UZ"),
-                                certCode: "BUZ-" + String(d.student?.student_code || activeCode || "CERT").slice(0, 6) + "-" + String(t.id || "01").slice(0, 4).toUpperCase(),
+                                certCode: "BUZ-" + String(t.id || "01").replace(/[^a-z0-9]/gi, "").slice(0, 12).toUpperCase(),
                               })
                             }
                           >

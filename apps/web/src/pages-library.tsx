@@ -16,7 +16,7 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
-import { api } from "./api";
+import { api, studentEducationHeaders } from "./api";
 import { parseBookFileToChapters, type ParsedChapter } from "./docx-parser";
 import {
   Busy,
@@ -394,7 +394,7 @@ export function LibraryBookReader() {
           setBuyModal(false);
           data.reload();
         }
-      } catch {}
+      } catch { /* Transient polling failure; retry on the next interval. */ }
     }, 5000);
     return () => clearInterval(t);
   }, [buyOrder, id]);
@@ -446,6 +446,25 @@ export function LibraryBookReader() {
   }
 
   const book = data.data?.book;
+  const [studentPdf, setStudentPdf] = useState("");
+  const [studentPdfError, setStudentPdfError] = useState("");
+  const studentReading = book?.unlocked && (book.unlocked_via === "student_education" || book.unlocked_via === "student_free");
+  const pdfKey = studentReading ? book?.pdf_key : "";
+  useEffect(() => {
+    setStudentPdf("");
+    setStudentPdfError("");
+    if (!pdfKey) return;
+    const controller = new AbortController();
+    let url = "";
+    void fetch("/api/v2/media/" + pdfKey, { headers: studentEducationHeaders(), credentials: "same-origin", signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error("PDF uchun ta’lim ruxsati mavjud emas");
+        const blob = await response.blob();
+        if (!controller.signal.aborted) { url = URL.createObjectURL(blob); setStudentPdf(url); }
+      }).catch(() => { if (!controller.signal.aborted) setStudentPdfError("PDF ochilmadi. Sahifani yangilang."); });
+    return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [pdfKey, id]);
+  const pdfUrl = studentReading ? studentPdf : "/api/v2/media/" + book?.pdf_key;
   const chapters: any[] = data.data?.chapters || [];
   const related: any[] = data.data?.related || [];
   const requestedCh = params.get("ch");
@@ -560,7 +579,21 @@ export function LibraryBookReader() {
         </aside>
 
         <article className="panel lib-content" style={{ fontSize }}>
-          {book.pdf_key ? (
+          {book.pdf_key && !book.unlocked ? (
+            <div className="panel" style={{ textAlign: "center", padding: "36px 20px" }}>
+              <h3>{book.auth_required ? "Kitobni o‘qish uchun tizimga kiring" : "Pullik PDF kitob"}</h3>
+              {book.auth_required ? <Link className="btn primary" to="/login">Kirish</Link> : (
+                <div style={{display:"flex",gap:10,justifyContent:"center",flexWrap:"wrap"}}>
+                  <button type="button" className="btn primary" onClick={() => setBuyModal(true)}>
+                    Sotib olish — {Number(book.price_uzs || 0).toLocaleString("uz-UZ")} so‘m
+                  </button>
+                  <Link className="btn secondary" to="/pricing">Obuna</Link>
+                </div>
+              )}
+            </div>
+          ) : book.pdf_key && studentReading && !pdfUrl ? (
+            <div className="notice">{studentPdfError || "PDF yuklanmoqda..."}</div>
+          ) : book.pdf_key ? (
             <div className="lib-pdf-reader">
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
                 <div>
@@ -569,7 +602,7 @@ export function LibraryBookReader() {
                 </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <a
-                    href={"/api/v2/media/" + book.pdf_key}
+                    href={pdfUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="btn secondary tiny"
@@ -577,7 +610,7 @@ export function LibraryBookReader() {
                     To‘liq ekranda ochish
                   </a>
                   <a
-                    href={"/api/v2/media/" + book.pdf_key}
+                    href={pdfUrl}
                     download={book.pdf_name || "kitob.pdf"}
                     className="btn primary tiny"
                   >
@@ -587,7 +620,7 @@ export function LibraryBookReader() {
               </div>
               {book.summary && <div className="lib-ch-summary">{book.summary}</div>}
               <iframe
-                src={"/api/v2/media/" + book.pdf_key}
+                src={pdfUrl}
                 title={book.title}
                 className="lib-pdf-frame"
               />
@@ -648,46 +681,7 @@ export function LibraryBookReader() {
                 ) : (
                   renderBookBlocks(activeChapter.content)
                 )}
-                {buyModal && (
-                  <Modal title={`Sotib olish: ${book.title}`} close={() => setBuyModal(false)}>
-                    {!buyOrder ? (
-                      <form onSubmit={startBookBuy} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                        <p className="muted" style={{ margin: 0 }}>
-                          Narx: <strong>{Number(book.price_uzs || 0).toLocaleString("uz-UZ")} so‘m</strong> (1 martalik to‘lov, doimiy kirish).
-                        </p>
-                        <Field label="Ism-familiyangiz">
-                          <input name="buyer_name" required placeholder="Masalan: Azizbek Karimov" />
-                        </Field>
-                        <Field label="Telefon raqam (ixtiyoriy)">
-                          <input name="buyer_phone" placeholder="+998 90 123 45 67" />
-                        </Field>
-                        <Field label="Promokod (bo‘lsa — chegirma yoki bepul)">
-                          <input name="promo_code" placeholder="Masalan: BILIM50" style={{ textTransform: "uppercase" }} />
-                        </Field>
-                        <button type="submit" className="btn primary" disabled={buyBusy}>
-                          {buyBusy ? "Tayyorlanmoqda..." : "To‘lov rekvizitini olish"}
-                        </button>
-                      </form>
-                    ) : (
-                      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                        <div className="panel" style={{ background: "#ecfdf5", borderColor: "#10b981" }}>
-                          <small className="muted">ANIQ O‘TKAZILADIGAN SUMMA</small>
-                          <div style={{ fontSize: 26, fontWeight: 800, color: "#065744" }}>
-                            {Number(buyOrder.unique_amount).toLocaleString("uz-UZ")} so‘m
-                          </div>
-                          {buyOrder.card_number && (
-                            <p style={{ margin: "8px 0 0", fontSize: 14 }}>
-                              Karta: <strong>{buyOrder.card_number}</strong> ({buyOrder.card_holder || buyOrder.bank_name})
-                            </p>
-                          )}
-                        </div>
-                        <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
-                          Click / Payme / Uzum orqali aynan <strong>{Number(buyOrder.unique_amount).toLocaleString("uz-UZ")} so‘m</strong> o‘tkazing — tizim 5–15 soniyada avtomatik aniqlab kitobni ochadi!
-                        </p>
-                      </div>
-                    )}
-                  </Modal>
-                )}</div>
+              </div>
 
               <div className="lib-nav-footer">
                 {activeIdx > 0 ? (
@@ -722,6 +716,46 @@ export function LibraryBookReader() {
           )}
         </article>
       </div>
+      {buyModal && (
+        <Modal title={`Sotib olish: ${book.title}`} close={() => setBuyModal(false)}>
+          {!buyOrder ? (
+            <form onSubmit={startBookBuy} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <p className="muted" style={{ margin: 0 }}>
+                Narx: <strong>{Number(book.price_uzs || 0).toLocaleString("uz-UZ")} so‘m</strong> (1 martalik to‘lov, doimiy kirish).
+              </p>
+              <Field label="Ism-familiyangiz">
+                <input name="buyer_name" required placeholder="Masalan: Azizbek Karimov" />
+              </Field>
+              <Field label="Telefon raqam (ixtiyoriy)">
+                <input name="buyer_phone" placeholder="+998 90 123 45 67" />
+              </Field>
+              <Field label="Promokod (bo‘lsa — chegirma yoki bepul)">
+                <input name="promo_code" placeholder="Masalan: BILIM50" style={{ textTransform: "uppercase" }} />
+              </Field>
+              <button type="submit" className="btn primary" disabled={buyBusy}>
+                {buyBusy ? "Tayyorlanmoqda..." : "To‘lov rekvizitini olish"}
+              </button>
+            </form>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div className="panel" style={{ background: "#ecfdf5", borderColor: "#10b981" }}>
+                <small className="muted">ANIQ O‘TKAZILADIGAN SUMMA</small>
+                <div style={{ fontSize: 26, fontWeight: 800, color: "#065744" }}>
+                  {Number(buyOrder.unique_amount).toLocaleString("uz-UZ")} so‘m
+                </div>
+                {buyOrder.card_number && (
+                  <p style={{ margin: "8px 0 0", fontSize: 14 }}>
+                    Karta: <strong>{buyOrder.card_number}</strong> ({buyOrder.card_holder || buyOrder.bank_name})
+                  </p>
+                )}
+              </div>
+              <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+                Click / Payme / Uzum orqali aynan <strong>{Number(buyOrder.unique_amount).toLocaleString("uz-UZ")} so‘m</strong> o‘tkazing — tizim 5–15 soniyada avtomatik aniqlab kitobni ochadi!
+              </p>
+            </div>
+          )}
+        </Modal>
+      )}
 
       {related.length > 0 && (
         <section className="panel" style={{ marginTop: 18 }}>
@@ -1203,7 +1237,7 @@ function ImportBookModal({
   const [summary, setSummary] = useState("");
   const [tags, setTags] = useState("");
   const [authorName, setAuthorName] = useState("");
-  const [published, setPublished] = useState(true);
+  const [published] = useState(true);
   const [parsing, setParsing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);

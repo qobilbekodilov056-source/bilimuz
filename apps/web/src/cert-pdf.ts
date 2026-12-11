@@ -244,15 +244,12 @@ export function openCertificatePrint(c: CertInfo) {
           : { label: "TEST NATIJASI", color: "#475569", bg: "#f1f5f9" };
 
   const origin = location.origin || "https://bilimuz.dpdns.org";
-  const verifyUrl =
-    c.verifyUrl ||
-    (c.studentCode
-      ? `${origin}/parent/${encodeURIComponent(c.studentCode)}`
-      : origin);
+  // A student code is a bearer credential, never a public verification link.
+  const verifyUrl = origin;
   const qrSvg = makeQrSvg(verifyUrl, 96);
   const logoUrl = origin + "/logo.png";
 
-  const subMeta = [c.subtitle, c.tenantName, c.groupName, c.studentCode ? `Kod: ${c.studentCode}` : ""]
+  const subMeta = [c.subtitle, c.tenantName, c.groupName]
     .filter(Boolean)
     .join(" · ");
 
@@ -450,19 +447,19 @@ export function openCertificatePrint(c: CertInfo) {
           <div class="sign-col">
             <div class="sign-line"></div>
             <strong>${escHtml(c.tenantName || "Bilim UZ Platformasi")}</strong>
-            <small>Tasdiqlangan sana: ${escHtml(c.dateText)}</small>
+            <small>Natija sanasi: ${escHtml(c.dateText)}</small>
           </div>
           <div class="seal-col">
             <div class="seal">
               <span>✓</span>
               BILIM UZ
-              <div style="font-size:8px;opacity:0.75">VERIFIED</div>
+              <div style="font-size:8px;opacity:0.75">REPORT</div>
             </div>
           </div>
           <div class="qr-col">
             <div class="qr-caption">
-              <strong>QR-kod orqali tekshirish</strong>
-              <small>Haqiqiyligini tekshirish uchun telefon kamerasi bilan skanerlang</small>
+              <strong>Platformaga o‘tish</strong>
+              <small>QR platformaga olib boradi; hujjatning mustaqil tasdig‘i emas.</small>
               <small style="color:#0c8066;font-weight:700;margin-top:2px">bilimuz.dpdns.org</small>
             </div>
             <div class="qr-box">${qrSvg}</div>

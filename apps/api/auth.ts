@@ -1,6 +1,8 @@
 import { settings } from "./core";
 import { rows } from "./core";
-import { getEffectivePlan, getEffectiveLearnerPlan, LEARNER_PLANS, pickUniqueAmount, activateTenantPlan } from "./billing";
+import { getEffectiveLearnerPlan, LEARNER_PLANS, pickUniqueAmount } from "./billing";
+import { insertOrder, planUpsert } from "./billing-integrity";
+import { trialIdentityHash } from "./plan-engine";
 import { Hono } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { createRemoteJWKSet, jwtVerify } from "jose";
@@ -272,7 +274,7 @@ async function sendAuthEmail(
         }),
       });
       if (r.ok) return;
-    } catch {}
+    } catch { console.warn("QA09_MAIL_PRIMARY_TRANSPORT"); }
   }
 
   // 2-urinish (avto-zaxira): Brevo (300/kun bepul)
@@ -296,7 +298,7 @@ async function sendAuthEmail(
         }),
       });
       if (b.ok) return;
-    } catch {}
+    } catch { console.warn("QA09_MAIL_SECONDARY_TRANSPORT"); }
   }
 
   fail(
@@ -400,33 +402,16 @@ async function recordReferralIfValid(
 
 async function grantReferralReward(db: D1Database, referredUserId: string) {
   try {
-    const ref: any = await first(
-      db,
-      "SELECT * FROM teacher_referrals WHERE referred_user_id=? AND status='pending' LIMIT 1",
-      referredUserId,
-    );
-    if (!ref) return;
-    const rewardedCnt: any = await first(
-      db,
-      "SELECT COUNT(*) n FROM teacher_referrals WHERE referrer_tenant_id=? AND status='rewarded'",
-      ref.referrer_tenant_id,
-    );
-    if (Number(rewardedCnt?.n || 0) >= 12) return;
-    const days = Number(ref.reward_days || 15);
-    await activateTenantPlan(
-      db,
-      ref.referrer_tenant_id,
-      "pro",
-      days,
-      `Referral bonusi (+${days} kun)`,
-    );
-    await stmt(
-      db,
-      "UPDATE teacher_referrals SET status='rewarded', rewarded_at=? WHERE id=?",
-      now(),
-      ref.id,
-    ).run();
-  } catch {}
+    const ts=now();
+    // Keep a higher active plan intact. Such rewards remain pending for manual review.
+    const guard=`referred_user_id=? AND status='pending' AND reward_days BETWEEN 1 AND 3650
+      AND (SELECT COUNT(*) FROM teacher_referrals r WHERE r.referrer_tenant_id=teacher_referrals.referrer_tenant_id AND r.status='rewarded')<12
+      AND NOT EXISTS(SELECT 1 FROM tenant_effective_limits p WHERE p.tenant_id=teacher_referrals.referrer_tenant_id AND p.plan='center' AND (p.expires_at=0 OR p.expires_at>?))`;
+    await db.batch([
+      stmt(db,planUpsert("tenant_plans","tenant_id",`SELECT referrer_tenant_id,'pro',?+reward_days*86400,'Referral bonus',? FROM teacher_referrals WHERE ${guard}`),ts,ts,referredUserId,ts),
+      stmt(db,`UPDATE teacher_referrals SET status='rewarded',rewarded_at=? WHERE ${guard}`,ts,referredUserId,ts),
+    ]);
+  } catch { console.warn("QA09_REFERRAL_REWARD_WRITE"); }
 }
 
 export const auth = new Hono<AppEnv>();
@@ -444,7 +429,8 @@ auth.post("/register", async (c) => {
   const uid = id(),
     raw = token();
   const hasEmailSender = Boolean((c.env.RESEND_API_KEY || c.env.BREVO_API_KEY) && c.env.EMAIL_FROM);
-  const { statements } = newTeacherStatements(c, {
+  if (!hasEmailSender) fail("Email tasdiqlash xizmati sozlanmagan", 503);
+  const { statements, tenantId } = newTeacherStatements(c, {
     id: uid,
     email: d.email,
     password_hash: await passwordHash(d.password, c.env.PASSWORD_PEPPER),
@@ -460,48 +446,35 @@ auth.post("/register", async (c) => {
       c.env.DB,
       "UPDATE users SET account_type=?, email_verified=? WHERE id=?",
       d.account_type || "teacher",
-      hasEmailSender ? 0 : 1,
+      0,
       uid,
     ),
   );
-  if (hasEmailSender) {
-    statements.push(
-      stmt(
-        c.env.DB,
-        "INSERT INTO auth_tokens VALUES(?,?,?,?,?)",
-        await digest(raw),
-        uid,
-        "verify",
-        now() + 1800,
-        now(),
-      ),
-    );
-    await c.env.DB.batch(statements);
-    if (d.ref) await recordReferralIfValid(c.env.DB, d.ref, uid, d.email);
-    await sendAuthEmail(c, d.email, raw, "verify");
-    await authAudit(c, "registered", uid);
-    return c.json(
-      { message: "Emailingizga tasdiqlash havolasi yuborildi.", account_type: d.account_type },
-      202,
-    );
+  if (d.account_type === "teacher") {
+    statements.push(stmt(c.env.DB,
+      "INSERT INTO teacher_trials(identity_hash,tenant_id) VALUES(?,?) ON CONFLICT(identity_hash) DO NOTHING",
+      await trialIdentityHash(c.env.PASSWORD_PEPPER, "email", d.email), tenantId));
   }
-  await c.env.DB.batch(statements);
-  if (d.ref) {
-    await recordReferralIfValid(c.env.DB, d.ref, uid, d.email);
-    await grantReferralReward(c.env.DB, uid);
-  }
-  const csrfToken = await session(c, uid, "teacher");
-  await authAudit(c, "registered_instant", uid);
-  return c.json(
-    {
-      ok: true,
-      auto_logged_in: true,
-      account_type: d.account_type || "teacher",
-      csrf: csrfToken,
-      message: "Muvaffaqiyatli ro‘yxatdan o‘tdingiz!",
-    },
-    201,
+  statements.push(
+    stmt(
+      c.env.DB,
+      "INSERT INTO auth_tokens VALUES(?,?,?,?,?)",
+      await digest(raw),
+      uid,
+      "verify",
+      now() + 1800,
+      now(),
+    ),
   );
+  await c.env.DB.batch(statements);
+  if (d.ref) await recordReferralIfValid(c.env.DB, d.ref, uid, d.email);
+  await sendAuthEmail(c, d.email, raw, "verify");
+  await authAudit(c, "registered", uid);
+  return c.json(
+    { message: "Emailingizga tasdiqlash havolasi yuborildi.", account_type: d.account_type },
+    202,
+  );
+
 });
 auth.post("/verify", async (c) => {
   await rate(c, "verify", 15, 300);
@@ -652,7 +625,7 @@ auth.post("/reset", async (c) => {
     z
       .object({
         token: z.string().min(32).max(128),
-        password: z.string().min(8).max(16),
+        password: z.string().min(8).max(128),
       })
       .strict(),
   );
@@ -795,8 +768,7 @@ auth.get("/telegram/callback", async (c) => {
     if (!flow.terms_at || c.env.REGISTRATION_OPEN !== "true")
       fail("Ro‘yxatdan o‘tish uchun rozilik va ochiq registratsiya kerak", 403);
     const uid = id();
-    await c.env.DB.batch(
-      newTeacherStatements(c, {
+    const { statements, tenantId } = newTeacherStatements(c, {
         id: uid,
         email: null,
         password_hash: null,
@@ -806,8 +778,15 @@ auth.get("/telegram/callback", async (c) => {
         phone: phoneValid,
         verified: phoneValid ? 1 : 0,
         terms_at: flow.terms_at,
-      }).statements,
-    );
+      });
+    // Telegram subject is verified by the OIDC callback above. A missing secret must not grant a trial.
+    if (c.env.PASSWORD_PEPPER) {
+      const ts = now();
+      statements.push(stmt(c.env.DB,
+        "INSERT INTO teacher_trials(identity_hash,tenant_id,started_at,expires_at) VALUES(?,?,?,?) ON CONFLICT(identity_hash) DO NOTHING",
+        await trialIdentityHash(c.env.PASSWORD_PEPPER, "telegram", claims.sub!), tenantId, ts, ts+604800));
+    }
+    await c.env.DB.batch(statements);
     u = { id: uid, status: "active", role: "teacher" };
   } else if (phoneValid) {
     await stmt(
@@ -851,7 +830,8 @@ auth.post("/owner-login", async (c) => {
     !(await passwordVerify(d.password, u.password_hash, c.env.PASSWORD_PEPPER))
   )
     fail("Owner kirishi tasdiqlanmadi", 401);
-  if (d.otp) {
+  if (!d.otp) fail("MFA kodi talab qilinadi", 401);
+  {
     const secret = await unseal(u.mfa_secret, c.env.MFA_ENCRYPTION_KEY);
     const step = Math.floor(now() / 30);
     let matched = -1;
@@ -902,7 +882,7 @@ auth.get("/me", async (c) => {
         isAdmin = true;
         adminPermissions = JSON.parse(String(adm.permissions_json || "[]"));
       }
-    } catch {}
+    } catch { console.warn("QA09_ADMIN_PROFILE_READ"); }
   }
   return c.json({
     user: { ...u, scope: p.scope, is_admin: isAdmin, admin_permissions: adminPermissions },
@@ -944,7 +924,7 @@ auth.get("/learner-hub", async (c) => {
       "SELECT id, card_slug, card_title, score, max_score, percentage, passed, duration_seconds, created_at FROM learner_test_history WHERE user_id=? ORDER BY created_at DESC LIMIT 50",
       p.userId,
     );
-  } catch {}
+  } catch { console.warn("QA09_LEARNER_HISTORY_READ"); }
   return c.json({
     user: { ...u, scope: p.scope, account_type: u?.account_type || "teacher" },
     plan,
@@ -986,6 +966,7 @@ auth.get("/learner-billing/status", async (c) => {
 
 auth.post("/learner-billing/create-order", async (c) => {
   const p = await authenticate(c);
+  await rate(c,"learner-billing-create",20,60,p.userId);
   const d = await body(
     c,
     z.object({
@@ -1003,19 +984,19 @@ auth.post("/learner-billing/create-order", async (c) => {
   const uniqueAmount = await pickUniqueAmount(c.env.DB, baseAmount, ts);
   const oid = id();
   const expiresAt = ts + 30 * 60;
-  await stmt(
-    c.env.DB,
+  await insertOrder(
+    c.env.DB, "learner_billing_orders", oid,
     `INSERT INTO learner_billing_orders(id, user_id, plan, months, base_amount, unique_amount, status, tx_note, created_at, expires_at)
      VALUES(?,?,?,?,?,?,'pending','',?,?)`,
-    oid,
+    [oid,
     p.userId,
     d.plan,
     d.months,
     baseAmount,
     uniqueAmount,
     ts,
-    expiresAt,
-  ).run();
+    expiresAt], uniqueAmount, ts,
+  );
   return c.json({
     order_id: oid,
     plan: d.plan,

@@ -13,7 +13,7 @@
     "lint": "eslint apps packages tests scripts --max-warnings 0",
     "build": "vite build && npm run build:api",
     "build:api": "esbuild apps/api/index.ts --bundle --format=esm --platform=browser --outfile=dist/worker.js --sourcemap",
-    "test": "npm run build:api && vitest run",
+    "test": "npm run build && vitest run",
     "test:e2e": "playwright test",
     "test:legacy": "python -m pytest -q legacy/v1/test_e2e.py",
     "test:load": "node scripts/load-test.mjs",
@@ -45,13 +45,13 @@
     "esbuild": "^0.28.2",
     "eslint": "^9.39.0",
     "jsonc-parser": "^3.3.1",
-    "miniflare": "5.20261119.0-beta",
+    "miniflare": "5.20261208.1",
     "prettier": "^3.10.1",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.46.0",
     "vite": "^7.2.0",
     "vitest": "^4.0.0",
-    "wrangler": "4.166.0"
+    "wrangler": "4.173.1"
   }
 }

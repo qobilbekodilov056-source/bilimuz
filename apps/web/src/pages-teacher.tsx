@@ -1,4 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { RosterExportButton, JournalTextbooks } from "./private-textbooks";
+import { EducationStudio } from "./education-studio";
+import { teacherFeatureAllowed, type ConfigurableTeacherFeature } from "../../../packages/shared/teacher-plans";
+import { TeacherContentOverview } from "./business-overview";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowDownToLine,
@@ -27,7 +31,7 @@ import {
   Trash2,
   UploadCloud,
   Users,
-  Zap, Award, FileText, Printer, RefreshCw, Shield, Trophy } from "lucide-react";
+  Zap, Award, FileText, Shield, Trophy } from "lucide-react";
 import {
   kindNames,
   levelNames,
@@ -48,8 +52,8 @@ import {
   Pill,
   useData,
   useDebounce,
-  useToast, SmartBackLink } from "./ui";
-import { useAccount, usePlan } from "./main";
+  useToast } from "./ui";
+import { useAccount, usePlan } from "./app-context";
 const base = "/api/v2/teacher";
 const date = (n: number) =>
   new Intl.DateTimeFormat("uz-UZ", {
@@ -157,6 +161,7 @@ export function Dashboard() {
           </>
         }
       />
+      <EducationStudio />
       {billing.data?.plan && (() => {
         const pl = billing.data.plan;
         const exp = Number(pl.expires_at || 0);
@@ -484,12 +489,12 @@ function QuestionEditor({
               maxLength={100}
               placeholder="Masalan: Informatika, Matematika, Kompyuter savodxonligi"
             />
-            <datalist id="question-pack-suggestions">
-              {["Informatika", "Matematika", "Kompyuter savodxonligi", "Ingliz tili", "Fizika", "Python", "HTML", "CSS"].map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
           </Field>
+          <datalist id="question-pack-suggestions">
+            {["Informatika", "Matematika", "Kompyuter savodxonligi", "Ingliz tili", "Fizika", "Python", "HTML", "CSS"].map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
           <Field label="Mavzu">
             <input
               value={q.topic}
@@ -719,7 +724,7 @@ export function Questions() {
   const toast = useToast();
   async function runBulk(action: "archive" | "category" | "submit_store") {
     if (!selected.length) return;
-    let payload: any = { ids: selected, action };
+    const payload: any = { ids: selected, action };
     if (action === "archive") {
       if (!confirm(`${selected.length} ta savolni arxivga o‘tkazmoqchimisiz?`)) return;
     } else if (action === "category") {
@@ -729,7 +734,11 @@ export function Questions() {
     } else if (action === "submit_store") {
       if (!confirm(`${selected.length} ta savolni CC BY 4.0 ochiq litsenziyasi bilan Savollar do‘koni moderatsiyasiga yubormoqchimisiz?`)) return;
       const attr = prompt("Muallif nomi (ixtiyoriy, bo‘sh qoldirish mumkin):") || "";
+      if (!confirm("Tanlangan kontentga mualliflik huquqingiz borligini tasdiqlaysizmi?")) return;
       payload.attribution = attr.trim();
+      payload.consent = true;
+      payload.original = true;
+      payload.license = "CC-BY-4.0";
     }
     setBusy(true);
     setError(null);
@@ -1042,6 +1051,7 @@ export function Questions() {
   );
 }
 export function GroupsStudents({ students = false }: { students?: boolean }) {
+  const studentCodeId = useId();
   const [offset, setOffset] = useState(0),
     [edit, setEdit] = useState<any>(null),
     [error, setError] = useState<unknown>(null),
@@ -1105,13 +1115,14 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
         })()}
         actions={
           <>
+            <RosterExportButton />
             {students && (
               <button
                 type="button"
                 className="btn secondary"
                 disabled={busy}
                 onClick={async () => {
-                  if (!confirm("Eski qisqa kodli barcha o‘quvchilarga yangi 1 harf + 5 raqamli (masalan: K48291) kod berilsinmi?")) return;
+                  if (!confirm("Eski formatdagi barcha o‘quvchilarga 32 belgili xavfsiz kod berilsinmi? Eski havolalar ishlamaydi; yangi kodlarni o‘quvchilarga tarqating.")) return;
                   setBusy(true);
                   try {
                     const res = await api(base + "/students/upgrade-codes", { method: "POST", data: {} });
@@ -1124,7 +1135,7 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
                   }
                 }}
               >
-                Kodlarni yangilash (A12345)
+                Eski kodlarni yangilash
               </button>
             )}
             <button
@@ -1245,48 +1256,27 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
             </Field>
             {students ? (
               <>
-                <Field label={edit.id && edit.student_code ? "O‘quvchi kodi (biriktirilgan — faqat tiklash mumkin)" : "O‘quvchi kodi (1 marta tasodifiy yaratiladi)"}>
+                <div className="field">
+                  <label htmlFor={studentCodeId}>O‘quvchi kodi</label>
                   <div style={{ display: "flex", gap: 8 }}>
-                    <input
-                      name="student_code"
-                      value={edit.student_code || ""}
-                      readOnly={!!(edit.id && edit.student_code && !edit._codeUnlocked) || !!edit._codeGenerated}
-                      onChange={(e) => setEdit({ ...edit, student_code: e.target.value.toUpperCase() })}
-                      placeholder="Masalan: K48291"
-                      maxLength={64}
+                    <input id={studentCodeId} name="student_code"
+                      value={edit._codeRecovered ? "__rotate__" : edit.student_code || ""}
+                      readOnly
+                      placeholder="Saqlanganda server yaratadi"
                       style={{ flex: 1 }}
                     />
-                    {!edit.id ? (
-                      <button
-                        type="button"
-                        className="btn secondary tiny"
-                        disabled={!!edit._codeGenerated || !!edit.student_code}
-                        onClick={() => {
-                          const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-                          const code = letters[Math.floor(Math.random() * letters.length)] + String(10000 + Math.floor(Math.random() * 90000));
-                          setEdit({ ...edit, student_code: code, _codeGenerated: true });
-                        }}
-                      >
-                        {edit._codeGenerated || edit.student_code ? "✓ Kod berildi" : "Tasodifiy kod"}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn secondary tiny"
+                    {edit.id && (
+                      <button type="button" className="btn secondary tiny"
                         disabled={!!edit._codeRecovered}
                         onClick={() => {
-                          if (!confirm("Ushbu o‘quvchining eski kodi o‘rniga yangi kod tiklansinmi? Eski kod bilan endi kirib bo‘lmaydi.")) return;
-                          const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-                          const code = letters[Math.floor(Math.random() * letters.length)] + String(10000 + Math.floor(Math.random() * 90000));
-                          setEdit({ ...edit, student_code: code, _codeRecovered: true, _codeUnlocked: false });
-                          toast("Yangi tiklash kodi yaratildi. Saqlash tugmasini bosing!");
+                          if (!confirm("Saqlangandan keyin eski kod bekor bo‘ladi. Davom etilsinmi?")) return;
+                          setEdit({ ...edit, _codeRecovered: true });
                         }}
-                      >
-                        {edit._codeRecovered ? "✓ Tiklandi" : "Kodni tiklash"}
-                      </button>
+                      >{edit._codeRecovered ? "Yangilash belgilandi" : "Kodni yangilash"}</button>
                     )}
                   </div>
-                </Field>
+                  <small>Kodni faqat o‘quvchi yoki vakolatli ota-onaga bering.</small>
+                </div>
                 <Field label="Guruh">
                   <select name="group_id" defaultValue={edit.group_id || ""}>
                     <option value="">Guruhsiz</option>
@@ -1668,7 +1658,7 @@ function CardEditor({
     const e = Math.round(((pack.easy || 0) / t) * 100);
     const m = Math.round(((pack.medium || 0) / t) * 100);
     const h = Math.round(((pack.hard || 0) / t) * 100);
-    let ex = 100 - (e + m + h);
+    const ex = 100 - (e + m + h);
     const res = { easy: e, medium: m, hard: h, expert: Math.max(0, ex) };
     const diff = 100 - (res.easy + res.medium + res.hard + res.expert);
     if (diff !== 0) {
@@ -2642,7 +2632,6 @@ function AttemptDetailModal({
               onClick={() =>
                 openCertificatePrint({
                   studentName: a.student_name || "O‘quvchi",
-                  studentCode: a.student_code || "",
                   testTitle: a.card_title || "Onlayn test",
                   category: a.card_category || "",
                   percentage: Number(a.percentage || 0),
@@ -2658,7 +2647,7 @@ function AttemptDetailModal({
                 })
               }
             >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Award size={15} color="#0c8066" /> QR-kodli Sertifikat (PDF)</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Award size={15} color="#0c8066" /> Natija hujjati (PDF)</span>
             </button>
           </div>
 
@@ -3012,11 +3001,11 @@ function PublicCommentsModal({ card, onClose }: { card: any; onClose: () => void
 
 export function StorePage({ publicView = false }: { publicView?: boolean }) {
   const [storeTab, setStoreTab] = useState<"cards" | "packs" | "questions">("packs");
-  const [planId, setPlanId] = useState<string>("free");
+  const [storePlan, setStorePlan] = useState<{id:string;disabled_features?:ConfigurableTeacherFeature[]}>({id:"free"});
   useEffect(() => {
     if (publicView) return;
     api<any>(base + "/billing/status")
-      .then((d) => setPlanId(d?.plan?.id || "free"))
+      .then((d) => setStorePlan(d?.plan || {id:"free"}))
       .catch(() => {});
   }, [publicView]);
   const [viewComments, setViewComments] = useState<any>(null);
@@ -3049,7 +3038,8 @@ export function StorePage({ publicView = false }: { publicView?: boolean }) {
       setBusy(false);
     }
   }
-  async function copyAllOnPage() {
+  // Retained legacy bulk-copy handler; current UI uses other copy actions.
+  async function _copyAllOnPage() {
     const ids = (result.data?.items || []).map((x: any) => x.id);
     if (!ids.length) return;
     if (!confirm(`Sahifadagi ${ids.length} ta savolning barchasini shaxsiy bazangizga yuklab olasizmi?`)) return;
@@ -3128,7 +3118,8 @@ export function StorePage({ publicView = false }: { publicView?: boolean }) {
           ) : undefined
         }
       />
-      {!publicView && planId === "free" && (
+      {!publicView && <TeacherContentOverview />}
+      {!publicView && !teacherFeatureAllowed(storePlan.id, "store_copy",storePlan.disabled_features) && (
         <div
           className="panel"
           style={{
@@ -3896,6 +3887,7 @@ export function JournalPage() {
           ) : undefined
         }
       />
+      {activeGroupId && <JournalTextbooks group={activeGroupId} month={month} />}
       {!!error && <ErrorBox error={error} />}
       {data.loading && !j ? (
         <Busy />

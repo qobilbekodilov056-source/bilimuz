@@ -1,7 +1,8 @@
+import { teacherFeatureAllowed } from "../../../packages/shared/teacher-plans";
 if (typeof window !== "undefined" && window.location.protocol === "http:" && window.location.hostname === "bilimuz.dpdns.org") {
   window.location.replace("https://" + window.location.host + window.location.pathname + window.location.search + window.location.hash);
 }
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   BrowserRouter,
@@ -43,65 +44,43 @@ import {
 } from "lucide-react";
 import { api } from "./api";
 import { Busy, ErrorBox, ToastProvider, useData } from "./ui";
-import { AuthPage, TokenPage } from "./pages-auth";
-import {
-  Dashboard,
-  Questions,
-  GroupsStudents,
-  Cards,
-  Analytics,
-  ImportPage,
-  StorePage,
-  SupportPage,
-  SettingsPage,
-  JournalPage,
-} from "./pages-teacher";
-import { ExamPage, PracticeCatalog, PracticeExam } from "./pages-exam";
-import { LibraryCatalog, LibraryBookReader, LibraryStudio } from "./pages-library";
-import { GamesCatalogPage, GamePlayPage } from "./pages-games";
-import { StudentAssignmentsPage, TeacherAssignmentsPage } from "./pages-assignments";
-import { StudentCabinetPage } from "./pages-student-hub";
-import { LearnerCabinetPage } from "./pages-learner";
+const AuthPage = lazy(() => import("./pages-auth").then(m => ({ default: m.AuthPage })));
+const TokenPage = lazy(() => import("./pages-auth").then(m => ({ default: m.TokenPage })));
+const Dashboard = lazy(() => import("./pages-teacher").then(m => ({ default: m.Dashboard })));
+const Questions = lazy(() => import("./pages-teacher").then(m => ({ default: m.Questions })));
+const TeacherTextbooks = lazy(() => import("./private-textbooks").then(m => ({ default: m.TeacherTextbooks })));
+const GroupsStudents = lazy(() => import("./pages-teacher").then(m => ({ default: m.GroupsStudents })));
+const Cards = lazy(() => import("./pages-teacher").then(m => ({ default: m.Cards })));
+const Analytics = lazy(() => import("./pages-teacher").then(m => ({ default: m.Analytics })));
+const ImportPage = lazy(() => import("./pages-teacher").then(m => ({ default: m.ImportPage })));
+const StorePage = lazy(() => import("./pages-teacher").then(m => ({ default: m.StorePage })));
+const SupportPage = lazy(() => import("./pages-teacher").then(m => ({ default: m.SupportPage })));
+const SettingsPage = lazy(() => import("./pages-teacher").then(m => ({ default: m.SettingsPage })));
+const JournalPage = lazy(() => import("./pages-teacher").then(m => ({ default: m.JournalPage })));
+const ExamPage = lazy(() => import("./pages-exam").then(m => ({ default: m.ExamPage })));
+const PracticeCatalog = lazy(() => import("./pages-exam").then(m => ({ default: m.PracticeCatalog })));
+const PracticeExam = lazy(() => import("./pages-exam").then(m => ({ default: m.PracticeExam })));
+const LibraryCatalog = lazy(() => import("./pages-library").then(m => ({ default: m.LibraryCatalog })));
+const LibraryBookReader = lazy(() => import("./pages-library").then(m => ({ default: m.LibraryBookReader })));
+const LibraryStudio = lazy(() => import("./pages-library").then(m => ({ default: m.LibraryStudio })));
+const GamesCatalogPage = lazy(() => import("./pages-games").then(m => ({ default: m.GamesCatalogPage })));
+const GamePlayPage = lazy(() => import("./pages-games").then(m => ({ default: m.GamePlayPage })));
+const StudentAssignmentsPage = lazy(() => import("./pages-assignments").then(m => ({ default: m.StudentAssignmentsPage })));
+const TeacherAssignmentsPage = lazy(() => import("./pages-assignments").then(m => ({ default: m.TeacherAssignmentsPage })));
+const StudentCabinetPage = lazy(() => import("./pages-student-hub").then(m => ({ default: m.StudentCabinetPage })));
+const LearnerCabinetPage = lazy(() => import("./pages-learner").then(m => ({ default: m.LearnerCabinetPage })));
 import { LandingPage } from "./pages-landing";
-import { ChatPage } from "./pages-chat";
-import { TeacherBillingPage } from "./pages-billing";
-import { StandalonePricingPage } from "./pages-pricing";
-import { ParentPortal } from "./pages-parent";
-import { OwnerPage } from "./pages-owner";
+const ChatPage = lazy(() => import("./pages-chat").then(m => ({ default: m.ChatPage })));
+const StandalonePricingPage = lazy(() => import("./pages-pricing").then(m => ({ default: m.StandalonePricingPage })));
+const ParentPortal = lazy(() => import("./pages-parent").then(m => ({ default: m.ParentPortal })));
+const OwnerPage = lazy(() => import("./pages-owner").then(m => ({ default: m.OwnerPage })));
+import { AccountContext, ConfigContext, DEFAULT_FLAGS, DEFAULT_PLAN_STATE, PlanContext, useConfig, usePlan, type PlanState } from "./app-context";
 import "./style.css";
-const DEFAULT_FLAGS = {
-  store_enabled: true,
-  games_enabled: true,
-  chat_enabled: true,
-  tg_bot_username: "",
-  library_enabled: true,
-  assignments_enabled: true,
-  journal_enabled: true,
-  parent_enabled: true,
-  practice_enabled: true,
-  apk_enabled: true,
-};
-export const ConfigContext = createContext<typeof DEFAULT_FLAGS>(DEFAULT_FLAGS);
-export const useConfig = () => useContext(ConfigContext);
 
-export type PlanState = {
-  plan: { id: string; name: string; max_groups: number; max_students: number; max_questions: number; expires_at?: number };
-  usage: { groups: number; students: number; questions: number };
-  loading: boolean;
-};
-const DEFAULT_PLAN_STATE: PlanState = {
-  plan: { id: "free", name: "Start (Bepul)", max_groups: 2, max_students: 30, max_questions: 60, expires_at: 0 },
-  usage: { groups: 0, students: 0, questions: 0 },
-  loading: true,
-};
-export const PlanContext = createContext<PlanState>(DEFAULT_PLAN_STATE);
-export const usePlan = () => useContext(PlanContext);
-
-const PRO_ROUTES = new Set(["imports", "journal", "assignments", "chat", "library"]);
 
 function ProGate({ title, desc, children }: { title: string; desc: string; children: any }) {
   const { plan, loading } = usePlan();
-  if (loading || plan.id === "pro" || plan.id === "center") return children;
+  if (loading || teacherFeatureAllowed(plan.id, "studio_tools")) return children;
   return (
     <div className="pro-gate-card">
       <div className="pro-gate-icon">
@@ -145,8 +124,6 @@ function FeatureGate({ enabled, title, children }: { enabled: boolean; title: st
   );
 }
 
-export const AccountContext = createContext<any>(null);
-export const useAccount = () => useContext(AccountContext);
 const nav = [
   ["", "Boshqaruv", Grid2X2],
   ["questions", "Savollar bazasi", BookOpen],
@@ -154,6 +131,7 @@ const nav = [
   ["cards", "Test kartalari", ClipboardList],
   ["groups", "Guruhlar", FolderOpen],
   ["students", "O‘quvchilar", Users],
+  ["textbooks", "Darsliklar", BookOpen],
   ["journal", "Kurs jurnali", CalendarDays],
   ["assignments", "Vazifalar", ClipboardList],
   ["chat", "Guruhlar chati", MessageCircle],
@@ -173,7 +151,6 @@ function Brand({ inverse = false }: { inverse?: boolean }) {
   );
 }
 function StudioShell() {
-  const cfg = useConfig();
   const account = useData("/api/v2/auth/me");
   const [planState, setPlanState] = useState<PlanState>(DEFAULT_PLAN_STATE);
   const planInfo = planState.plan;
@@ -203,12 +180,27 @@ function StudioShell() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false),
     [search, setSearch] = useState("");
+  const menuTrigger = useRef<HTMLButtonElement>(null);
+  const menuClose = useRef<HTMLButtonElement>(null);
+  const [mobile, setMobile] = useState(() => window.matchMedia("(max-width: 760px)").matches);
   useEffect(() => {
-    if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
-    document.querySelector<HTMLButtonElement>(".dock .mobile-only")?.focus();
-    return () => previous?.focus();
-  }, [open]);
+    const query = window.matchMedia("(max-width: 760px)");
+    const update = () => { setMobile(query.matches); if (!query.matches) setOpen(false); };
+    query.addEventListener("change", update);
+    update();
+    return () => query.removeEventListener("change", update);
+  }, []);
+  useEffect(() => { setOpen(false); }, [location.pathname]);
+  useEffect(() => {
+    if (!open || !mobile) return;
+    menuClose.current?.focus();
+    const old = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = old;
+      requestAnimationFrame(() => menuTrigger.current?.focus());
+    };
+  }, [open, mobile]);
   if (account.loading) return <Busy />;
   if (account.error) {
     if ((account.error as any).status === 401)
@@ -233,7 +225,7 @@ function StudioShell() {
     <AccountContext.Provider
       value={{ ...account.data, reload: account.reload }}
     >
-      <a className="skip-link" href="#main-content">
+      <a className="skip-link" href="#main-content" inert={mobile && open}>
         Asosiy mazmunga o‘tish
       </a>
       <div
@@ -242,7 +234,11 @@ function StudioShell() {
       />
       <aside
         className={"dock " + (open ? "open" : "")}
+        id="studio-navigation"
         aria-label="Asosiy navigatsiya"
+        role={mobile && open ? "dialog" : undefined}
+        aria-modal={mobile && open ? true : undefined}
+        inert={mobile && !open}
         onKeyDown={(e) => {
           if (!open) return;
           if (e.key === "Escape") {
@@ -254,7 +250,7 @@ function StudioShell() {
               e.currentTarget.querySelectorAll<HTMLElement>(
                 "a[href],button:not([disabled])",
               ),
-            );
+            ).filter((item) => item.getClientRects().length > 0);
             const first = items[0],
               last = items[items.length - 1];
             if (e.shiftKey && document.activeElement === first) {
@@ -272,6 +268,7 @@ function StudioShell() {
           <button
             className="icon-btn mobile-only"
             aria-label="Menyuni yopish"
+            ref={menuClose}
             onClick={() => setOpen(false)}
           >
             <X />
@@ -312,7 +309,7 @@ function StudioShell() {
           <NavLink to="/pricing" className="dock-plan-btn">
           <CreditCard size={16} />
           <span className="dock-plan-copy">
-            <strong>{planInfo && planInfo.id !== "free" ? planInfo.name : "Tarifni yangilash"}</strong>
+            <strong>{planInfo && planInfo.id !== "free" ? planInfo.name + (planInfo.source === "trial" ? " Trial" : "") : "Tarifni yangilash"}</strong>
             {planInfo?.expires_at ? <small>{new Date(planInfo.expires_at * 1000).toLocaleDateString("uz-UZ")}</small> : null}
           </span>
           <span className={"dock-plan-badge is-" + (planInfo?.id || "free")}>
@@ -337,12 +334,14 @@ function StudioShell() {
           </div>
         </div>
       </aside>
-      <div className="studio">
+      <div className="studio" inert={mobile && open}>
         <header className="topbar">
           <div className="breadcrumb">
             <button
               className="icon-btn mobile-only"
               aria-label="Menyuni ochish"
+              ref={menuTrigger}
+              aria-controls="studio-navigation"
               aria-expanded={open}
               onClick={() => setOpen(!open)}
             >
@@ -387,7 +386,7 @@ function StudioShell() {
         </header>
         <main id="main-content" className="main-content">
           <MaintenanceBanner />
-          <PlanContext.Provider value={planState}><Outlet /></PlanContext.Provider>
+          <PlanContext.Provider value={planState}><Suspense fallback={<Busy />}><Outlet /></Suspense></PlanContext.Provider>
         </main>
         <footer className="app-footer">
           <span>Bilim UZ · Powered by SysOne</span>
@@ -409,7 +408,8 @@ function MaintenanceBanner() {
     </div>
   ) : null;
 }
-function Home() {
+// Retained legacy landing implementation; the active route uses LandingPage.
+function _Home() {
   const [slug, setSlug] = useState("");
   const cfg = useConfig();
   const [entryMode, setEntryMode] = useState<"test" | "hw" | "parent">("test");
@@ -649,6 +649,21 @@ function Privacy() {
     </div>
   );
 }
+class RouteErrorBoundary extends React.Component<{ children: React.ReactNode; route: string }, { failed: boolean; route: string }> {
+  state = { failed: false, route: this.props.route };
+  static getDerivedStateFromError() { return { failed: true }; }
+  static getDerivedStateFromProps(props: { route: string }, state: { route: string }) {
+    return props.route !== state.route ? { failed: false, route: props.route } : null;
+  }
+  render() {
+    if (this.state.failed) return <main className="policy-page"><h1>Sahifani yuklab bo‘lmadi</h1><p>Ulanishni tekshirib, sahifani qayta yuklang.</p><button className="btn primary" onClick={() => window.location.reload()}>Qayta yuklash</button> <Link className="btn secondary" to="/">Bosh sahifa</Link></main>;
+    return this.props.children;
+  }
+}
+function RouteBoundary({children}: {children: React.ReactNode}) {
+  const location = useLocation();
+  return <RouteErrorBoundary route={location.pathname}>{children}</RouteErrorBoundary>;
+}
 function App() {
   const [cfg, setCfg] = useState(DEFAULT_FLAGS);
   useEffect(() => {
@@ -662,7 +677,7 @@ function App() {
   return (
     <ToastProvider>
       <ConfigContext.Provider value={cfg}><BrowserRouter>
-        <Routes>
+        <RouteBoundary><Suspense fallback={<Busy />}><Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/privacy" element={<Privacy />} />
           <Route path="/login" element={<AuthPage mode="login" />} />
@@ -695,6 +710,7 @@ function App() {
             <Route path="imports" element={<ProGate title="Import markazi (Excel / CSV)" desc="Yuzlab savollarni Excel va CSV fayllardan 1 bosishda yuklash Ustoz Pro tarifida ochiladi."><ImportPage /></ProGate>} />
             <Route path="groups" element={<GroupsStudents />} />
             <Route path="students" element={<GroupsStudents students />} />
+            <Route path="textbooks" element={<TeacherTextbooks />} />
             <Route path="journal" element={<ProGate title="Kurs jurnali" desc="Guruhlar davomati, bilim foizlari jadvali va CSV eksport Ustoz Pro tarifida ochiladi."><JournalPage /></ProGate>} />
             <Route path="assignments" element={<ProGate title="Uyga vazifalar" desc="O‘quvchilarga rasm, fayl va testli uyga vazifalar berish hamda baholash Ustoz Pro tarifida ochiladi."><TeacherAssignmentsPage /></ProGate>} />
             <Route path="chat" element={<FeatureGate enabled={cfg.chat_enabled} title="Jonli Chat"><ProGate title="Guruhlar chati" desc="Har bir sinfingiz uchun yopiq jonli guruh chati va moderatsiya Ustoz Pro tarifida ochiladi."><ChatPage studioMode /></ProGate></FeatureGate>} />
@@ -717,7 +733,7 @@ function App() {
               </div>
             }
           />
-        </Routes>
+        </Routes></Suspense></RouteBoundary>
       </BrowserRouter></ConfigContext.Provider>
     </ToastProvider>
   );

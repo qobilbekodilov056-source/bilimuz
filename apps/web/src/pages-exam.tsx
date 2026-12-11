@@ -20,9 +20,9 @@ import {
   Users,
   Zap,
 } from "lucide-react";
-import { api, uuidToken, ApiError } from "./api";
+import { api, uuidToken, ApiError, studentEducationHeaders } from "./api";
 import { openCertificatePrint } from "./cert-pdf";
-import { Busy, ErrorBox, Field, Modal, Pill, useData, SmartBackLink } from "./ui";
+import { Busy, ErrorBox, Field, Modal, Pill, useData } from "./ui";
 type Answer = {
   position: number;
   selected: string[];
@@ -181,7 +181,8 @@ export function ExamPage() {
                 <input
                   name="student_code"
                   required={card.data.card.roster_required}
-                  placeholder="Masalan: K48291"
+                  placeholder="O‘qituvchingiz bergan kod"
+                  defaultValue={studentEducationHeaders()["X-Student-Code"] || ""}
                   maxLength={64}
                   autoComplete="off"
                 />
@@ -938,13 +939,6 @@ type CertInfo = {
   certCode: string;
 };
 
-function escHtml(v: string) {
-  return String(v || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 
 
@@ -1629,7 +1623,7 @@ export function PracticeExam() {
           setTestOrder({ ...testOrder, paid: true });
           pack.reload();
         }
-      } catch {}
+      } catch { /* Transient polling failure; retry on the next interval. */ }
     }, 5000);
     return () => clearInterval(t);
   }, [testOrder, slug]);
@@ -1675,6 +1669,9 @@ export function PracticeExam() {
   });
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string[]>>({});
+  const latestAnswers = useRef(answers);
+  latestAnswers.current = answers;
+  const submittingPractice = useRef(false);
   const [startedAt, setStartedAt] = useState(0);
   const [left, setLeft] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -1706,7 +1703,8 @@ export function PracticeExam() {
   }, [guest, result, startedAt, pack.data]);
 
   async function submitPractice() {
-    if (busy || !pack.data) return;
+    if (submittingPractice.current || !pack.data) return;
+    submittingPractice.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -1716,17 +1714,10 @@ export function PracticeExam() {
         {
           method: "POST",
           data: {
-            answers,
+            answers: latestAnswers.current,
             order: pack.data.questions.map((q: any) => q.version_id),
             duration_seconds: duration,
-            student_code: (() => {
-              try {
-                const c = localStorage.getItem("bilimuz_student_code");
-                if (c) return c;
-                const raw = localStorage.getItem("bilimuz_student_session");
-                return raw ? JSON.parse(raw)?.code || "" : "";
-              } catch { return ""; }
-            })(),
+
           },
         },
       );
@@ -1734,6 +1725,7 @@ export function PracticeExam() {
     } catch (e) {
       setError(e);
     } finally {
+      submittingPractice.current = false;
       setBusy(false);
     }
   }
@@ -1766,10 +1758,11 @@ export function PracticeExam() {
           <p className="muted" style={{ margin: 0 }}>
             {Number(card.price_uzs || 0) > 0
               ? `Bu pullik test (${Number(card.price_uzs).toLocaleString("uz-UZ")} so‘m). Uni alohida sotib olish yoki «Ustoz Pro / Ultra» obunasi orqali ochish uchun avval tizimga kiring.`
-              : "Bepul mashq testini yechish va natijalaringizni saqlash uchun 1 daqiqada tizimga kiring."}
+              : "Natijalarni saqlash uchun o‘quvchi kabinetiga o‘qituvchingiz bergan yangi xavfsiz kod bilan kiring yoki shaxsiy hisobingizdan foydalaning."}
           </p>
           <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap", marginTop: 6 }}>
-            <Link className="btn primary" to="/login">Kirish</Link>
+            <Link className="btn primary" to="/student">O‘quvchi kabineti</Link>
+            <Link className="btn secondary" to="/login">Kirish</Link>
             <Link className="btn secondary" to="/register">Ro‘yxatdan o‘tish</Link>
           </div>
         </div>
@@ -1845,7 +1838,7 @@ export function PracticeExam() {
       <div className="result-page">
         <div className="result-hero">
           <CheckCircle2 size={40} />
-          <span className="eyebrow">SHAXSIY NATIJA · BAZADA SAQLANMAYDI</span>
+          <span className="eyebrow">{result.practice_saved ? "NATIJA SAQLANDI" : "SHAXSIY NATIJA"}</span>
           <h1>{guest.name}, natijangiz tayyor.</h1>
           <p className="muted">
             {guest.region}, {guest.district} · {guest.school} · {guest.grade}
@@ -1864,6 +1857,7 @@ export function PracticeExam() {
             {Math.floor(result.duration_seconds / 60)} daqiqa{" "}
             {result.duration_seconds % 60} soniya
           </p>
+          {result.student_practice && <p className="muted">{result.practice_saved ? `+${result.earned_coins} Bilim Coin · Reyting yangilandi` : "Bu test uchun bugungi mukofot olingan yoki javob belgilanmagan. Qayta mashq qilish mumkin."}</p>}
           {result.passed && result.reward && (
             <div className="reward-banner">
               <strong style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><Trophy size={16} color="#d97706" /> Tabriklaymiz! Yutuq:</strong> {result.reward}
@@ -2025,6 +2019,7 @@ export function PracticeExam() {
           <section>
             <span className="eyebrow">RO‘YXATDAN O‘TMASDAN MASHQ</span>
             <h1>{card.title}</h1>
+            {card.education_attribution && <p className="muted">{card.education_attribution} · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">Litsenziya</a></p>}
             <p>{card.description}</p>
             {card.reward && (
               <div className="reward-banner">

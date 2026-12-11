@@ -1,5 +1,5 @@
 import { Miniflare, Log, LogLevel, convertV4MiniflareOptions } from "miniflare";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   createHash,
@@ -9,7 +9,7 @@ import {
   createHmac,
 } from "node:crypto";
 import { applySql } from "../scripts/sql-utils.mjs";
-import { generateKeyPair, exportJWK, SignJWT } from "jose";
+import { generateKeyPair, exportJWK, exportPKCS8, SignJWT } from "jose";
 const root = resolve(import.meta.dirname, "..");
 export const hash = (s) => createHash("sha256").update(s).digest("hex");
 export const tick = () => Math.floor(Date.now() / 1000);
@@ -18,6 +18,7 @@ export async function harness({
   port,
   origin = "https://app.test",
   persist = false,
+  chat = false,
 } = {}) {
   const mails = [],
     telegram = {
@@ -35,6 +36,13 @@ export async function harness({
       alg: "RS256",
       use: "sig",
     };
+  const firebaseOrigin = "https://demo-bilimuz-security.firebaseio.com";
+  const firebaseData = new Map(), firebaseCalls = [];
+  const chatBindings = chat ? {
+    CHAT_GATEWAY_ENABLED:"true",CHAT_SESSION_SECRET:randomToken(),
+    FIREBASE_DATABASE_URL:firebaseOrigin,
+    FIREBASE_SERVICE_ACCOUNT_JSON:JSON.stringify({type:"service_account",client_email:"test@example.test",private_key:await exportPKCS8((await generateKeyPair("RS256",{extractable:true})).privateKey)})
+  } : {};
   const mime = {
     ".js": "text/javascript",
     ".css": "text/css",
@@ -52,10 +60,12 @@ export async function harness({
       host: "127.0.0.1",
       log: new Log(LogLevel.ERROR),
       d1Databases: ["DB"],
+      durableObjects: { GAME_ROOMS: { className: "GameRoom", useSQLite: true } },
       r2Buckets: ["FILES"],
       d1Persist: persist,
       r2Persist: persist,
       bindings: {
+        ...chatBindings,
         ENVIRONMENT: "development",
         APP_ORIGIN: origin,
         REGISTRATION_OPEN: "true",
@@ -68,6 +78,7 @@ export async function harness({
         TELEGRAM_CLIENT_SECRET: "test-only-oidc-key",
         MFA_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
         BACKUP_ENCRYPTION_KEY: Buffer.alloc(32, 2).toString("base64"),
+        BILLING_WEBHOOK_SECRET: "test-only-billing-secret",
       },
       serviceBindings: {
         ASSETS: async (request) => {
@@ -95,6 +106,46 @@ export async function harness({
       },
       outboundService: async (request) => {
         const url = new URL(request.url);
+        if (chat && url.href === "https://oauth2.googleapis.com/token") {
+          console.log("RC06_MOCK_OAUTH_REQUEST");
+
+          const form = new URLSearchParams(await request.text());
+
+          if (
+            request.method !== "POST" ||
+            form.get("grant_type") !==
+              "urn:ietf:params:oauth:grant-type:jwt-bearer" ||
+            !form.get("assertion") ||
+            form.get("assertion").split(".").length !== 3
+          ) {
+            console.log("RC06_MOCK_OAUTH_INVALID");
+            return new Response("Invalid OAuth request", {
+              status:400,
+            });
+          }
+
+          console.log("RC06_MOCK_OAUTH_ACCEPTED");
+
+          return Response.json({
+            access_token:"fixture-token",
+            expires_in:3600,
+          });
+        }
+        if (chat && url.origin === firebaseOrigin) {
+          if (request.headers.get("authorization") !== "Bearer fixture-token") return new Response("Denied",{status:403});
+          const path = url.pathname.replace(/\.json$/,"");
+          firebaseCalls.push([request.method,path]);
+          if (request.method === "GET") {
+            if (path.endsWith("/messages")) {
+              if (url.searchParams.get("limitToLast")!=="200") return new Response("Unbounded read",{status:400});
+              return Response.json(Object.fromEntries([...firebaseData.entries()].filter(([k])=>k.startsWith(path+"/")).map(([k,v])=>[k.slice(path.length+1),v])));
+            }
+            return Response.json(firebaseData.get(path) ?? null);
+          }
+          if (request.method === "PUT") { const value=await request.json(); firebaseData.set(path,value); return Response.json(value); }
+          if (request.method === "DELETE") { firebaseData.delete(path); return Response.json(null); }
+          return new Response("Denied",{status:403});
+        }
         if (url.hostname === "challenges.cloudflare.com") {
           const f = await request.formData();
           const value = f.get("response");
@@ -137,10 +188,27 @@ export async function harness({
   );
   await mf.ready;
   const db = await mf.getD1Database("DB");
-  await applySql(
-    db,
-    await readFile(resolve(root, "migrations/0001_core.sql"), "utf8"),
-  );
+  const migrationDir = resolve(root, "migrations");
+  const migrationFiles = (await readdir(migrationDir))
+    .filter((name) => /^\d{4}_.+\.sql$/.test(name))
+    .sort();
+
+  if (!migrationFiles.length) {
+    throw Error("No database migrations found");
+  }
+
+  for (const file of migrationFiles) {
+    try {
+      await applySql(
+        db,
+        await readFile(resolve(migrationDir, file), "utf8"),
+      );
+    } catch (error) {
+      throw new Error(`Test migration failed: ${file}`, {
+        cause: error,
+      });
+    }
+  }
   async function request(
     path,
     {
@@ -236,6 +304,7 @@ export async function harness({
     db,
     mails,
     telegram,
+    firebaseData, firebaseCalls, firebaseOrigin,
     request,
     seedTeacher,
     origin,

@@ -1,140 +1,289 @@
-// Operator tool: streams a D1 SQL export through AES-256-GCM into a private R2
-// object. This is the large-database path; no whole-database JSON buffering.
 import { spawn } from "node:child_process";
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, open, rm, writeFile, stat } from "node:fs/promises";
-import { pipeline } from "node:stream/promises";
 import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  randomBytes,
-} from "node:crypto";
+  mkdir, rm, rmdir, writeFile, stat, link,
+} from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { readConfig } from "./config.mjs";
-const args = Object.fromEntries(
-  process.argv
-    .slice(2)
-    .reduce(
-      (a, x, i, list) =>
-        i % 2 === 0 ? [...a, [x.replace(/^--/, ""), list[i + 1]]] : a,
-      [],
-    ),
+
+import {
+  encryptStream,
+  decryptStream,
+  sha256File,
+} from "./streaming-crypto.mjs";
+
+process.umask(0o077);
+
+const argv = process.argv.slice(2);
+const args = Object.create(null);
+
+const allowed = [
+  "env",
+  "directory",
+  "restore_file",
+  "sha256",
+  "confirm-database-id",
+  "confirm-bucket",
+];
+
+if (argv.length % 2)
+  throw Error("Invalid argument pairs");
+
+for (let i = 0; i < argv.length; i += 2) {
+  const name = argv[i].slice(2);
+
+  if (
+    !argv[i].startsWith("--") ||
+    !allowed.includes(name) ||
+    Object.hasOwn(args, name) ||
+    !argv[i + 1]
+  ) {
+    throw Error("Invalid arguments");
+  }
+
+  args[name] = argv[i + 1];
+}
+
+if (!args.directory)
+  throw Error("--directory is required");
+
+const secret = Buffer.from(
+  process.env.BACKUP_ENCRYPTION_KEY || "",
+  "base64"
 );
-if (!["staging", "production"].includes(args.env) || !args.directory)
-  throw Error(
-    "Required: --env staging|production --directory NEW_PRIVATE_DIRECTORY",
-  );
-const secret = Buffer.from(process.env.BACKUP_ENCRYPTION_KEY || "", "base64");
+
 if (secret.length !== 32)
-  throw Error("BACKUP_ENCRYPTION_KEY: 32 bytes required");
-const config = await readConfig();
-const target = config.env[args.env];
-if (JSON.stringify(target).includes("REPLACE"))
-  throw Error("Configure actual resources first");
+  throw Error("32-byte backup key required");
+
 const root = resolve(args.directory);
-await mkdir(root, { mode: 0o700 });
+const plain = resolve(root, "database.sql");
+const encrypted = resolve(root, "database.sql.aesgcm");
+
 const run = (cmd, argv) =>
   new Promise((done, reject) => {
-    const child = spawn(cmd, argv, { stdio: "inherit" });
+    const env = { ...process.env };
+
+    delete env.BACKUP_ENCRYPTION_KEY;
+
+    const child = spawn(cmd, argv, {
+      stdio: "inherit",
+      env,
+    });
+
     child.on("error", reject);
-    child.on("exit", (code) =>
-      code === 0 ? done() : reject(Error(cmd + " failed: " + code)),
+
+    child.on("close", code =>
+      code === 0
+        ? done()
+        : reject(Error(cmd + " failed: " + code))
     );
   });
-const plain = resolve(root, "database.sql"),
-  encrypted = resolve(root, "database.sql.aesgcm");
-if (args.restore_file) {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(args.restore_file))
-    hash.update(chunk);
-  if (hash.digest("hex") !== args.sha256) throw Error("SHA256 mismatch");
-  const handle = await open(args.restore_file, "r");
-  const metadata = Buffer.alloc(19);
-  await handle.read(metadata, 0, 19, 0);
-  if (metadata.subarray(0, 7).toString() !== "S1BKP02")
-    throw Error("Unknown streaming backup version");
-  const size = (await handle.stat()).size;
-  const tag = Buffer.alloc(16);
-  await handle.read(tag, 0, 16, size - 16);
-  await handle.close();
-  const decrypt = createDecipheriv("aes-256-gcm", secret, metadata.subarray(7));
-  decrypt.setAuthTag(tag);
-  await pipeline(
-    createReadStream(args.restore_file, { start: 19, end: size - 17 }),
-    decrypt,
-    createWriteStream(plain, { mode: 0o600, flags: "wx" }),
-  );
-  console.log(
-    "Decrypted SQL in private directory. Apply only to an empty isolated restore target; validate counts and FK before cutover.",
-  );
-} else {
-  await run("npx", [
-    "wrangler",
-    "d1",
-    "export",
-    "DB",
-    "--env",
-    args.env,
-    "--remote",
-    "--output",
-    plain,
-  ]);
-  const iv = randomBytes(12),
-    cipher = createCipheriv("aes-256-gcm", secret, iv);
-  await writeFile(encrypted, Buffer.concat([Buffer.from("S1BKP02"), iv]), {
-    mode: 0o600,
-    flag: "wx",
-  });
-  await pipeline(
-    createReadStream(plain),
-    cipher,
-    createWriteStream(encrypted, { flags: "a" }),
-  );
-  const handle = await open(encrypted, "a");
-  await handle.write(cipher.getAuthTag());
-  await handle.close();
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(encrypted)) hash.update(chunk);
-  const sha256 = hash.digest("hex");
-  const objectKey = `backups-stream/${new Date().toISOString().replace(/[:.]/g, "-")}.sql.aesgcm`;
-  const bucket = target.r2_buckets[0].bucket_name;
-  await run("npx", [
-    "wrangler",
-    "r2",
-    "object",
-    "put",
-    bucket + "/" + objectKey,
-    "--remote",
-    "--file",
-    encrypted,
-  ]);
-  const manifest = {
-    format_version: 2,
-    environment: args.env,
-    created_at: new Date().toISOString(),
-    object_key: objectKey,
-    sha256,
-    size: (await stat(encrypted)).size,
-    sessions: "revoke all sessions after restore before exposing application",
-  };
-  const manifestFile = resolve(root, "manifest.json");
-  await writeFile(manifestFile, JSON.stringify(manifest, null, 2) + "\n", {
-    mode: 0o600,
-    flag: "wx",
-  });
-  await run("npx", [
-    "wrangler",
-    "r2",
-    "object",
-    "put",
-    bucket + "/" + objectKey + ".manifest.json",
-    "--remote",
-    "--file",
-    manifestFile,
-  ]);
-  await rm(plain);
-  console.log(
-    "Encrypted streaming backup stored. Recovery key stays outside R2; apply a 7-day lifecycle policy to backups-stream/.",
-  );
+
+try {
+  // Offline restore: no Cloudflare configuration or credentials.
+  if (args.restore_file) {
+    if (!/^[a-f0-9]{64}$/i.test(args.sha256 || ""))
+      throw Error("Valid --sha256 required");
+
+    await mkdir(root, { mode: 0o700 });
+
+    try {
+      await decryptStream(
+        resolve(args.restore_file),
+        plain,
+        secret,
+        args.sha256
+      );
+    } catch (error) {
+      await rmdir(root);
+      throw error;
+    }
+
+    console.log(JSON.stringify({
+      ok: true,
+      status: "SQL_DECRYPTION_VERIFIED",
+      file: plain,
+      activation_allowed: false,
+      database_restored: false,
+      sessions_revoked: false,
+    }, null, 2));
+
+  } else {
+    if (!["staging","production"].includes(args.env))
+      throw Error("Valid --env required");
+
+    if (
+      process.env.CLOUDFLARE_ACCOUNT_ID !==
+      "c70fe8898cd70d754d0c61ff466ed76b"
+    )
+      throw Error("Unexpected Cloudflare account");
+
+    if (!process.env.CLOUDFLARE_API_TOKEN)
+      throw Error("Cloudflare API token required");
+
+    const { readConfig } = await import("./config.mjs");
+    const config = await readConfig();
+    const target = config.env?.[args.env];
+
+    if (
+      !target ||
+      /REPLACE|00000000-0000|sysone\.top/i.test(
+        JSON.stringify(target)
+      )
+    )
+      throw Error("Invalid target configuration");
+
+    const databases = target.d1_databases?.filter(
+      d => d.binding === "DB"
+    ) || [];
+
+    const buckets = target.r2_buckets?.filter(
+      r => r.binding === "FILES"
+    ) || [];
+
+    if (databases.length !== 1 || buckets.length !== 1)
+      throw Error("Ambiguous resource bindings");
+
+    const db = databases[0];
+    const bucket = buckets[0].bucket_name;
+
+    if (
+      !/^[a-f0-9-]{36}$/i.test(db.database_id || "") ||
+      !bucket
+    )
+      throw Error("Invalid database or bucket");
+
+    if (
+      args["confirm-database-id"] !== db.database_id ||
+      args["confirm-bucket"] !== bucket
+    )
+      throw Error("Explicit resource confirmation required");
+
+    if (args.env === "staging") {
+      if (
+        target.name !== "sysone-testlab-staging" ||
+        db.database_id !==
+          "19e9b4ec-d90e-48c3-86c3-7acfadcca8ee" ||
+        target.vars?.APP_ORIGIN !==
+          "https://bilimuz.dpdns.org" ||
+        bucket !== "sysone-testlab-staging"
+      )
+        throw Error("Unexpected staging target");
+    }
+
+    await mkdir(root, { mode: 0o700 });
+
+    let result;
+
+    try {
+      await run("npx", [
+        "--no-install", "wrangler",
+        "d1", "export", "DB",
+        "--env", args.env,
+        "--remote", "--output", plain,
+      ]);
+
+      if ((await stat(plain)).size === 0)
+        throw Error("Empty database export");
+
+      result = await encryptStream(
+        plain, encrypted, secret
+      );
+
+    } finally {
+      await rm(plain, { force: true });
+    }
+
+    const objectKey =
+      `backups-stream/${args.env}/` +
+      new Date().toISOString().replace(/[:.]/g,"-") +
+      `-${randomUUID()}.sql.aesgcm`;
+
+    const remote = bucket + "/" + objectKey;
+
+    const downloaded = resolve(root,"verification.aesgcm");
+    const manifestFile = resolve(root,"manifest.json");
+    const pending = resolve(root,"manifest.pending.json");
+    const downloadedManifest = resolve(root,"verification.json");
+
+    try {
+      await run("npx", [
+        "--no-install", "wrangler",
+        "r2", "object", "put", remote,
+        "--remote", "--file", encrypted,
+      ]);
+
+      await run("npx", [
+        "--no-install", "wrangler",
+        "r2", "object", "get", remote,
+        "--remote", "--file", downloaded,
+      ]);
+
+      if (
+        (await stat(downloaded)).size !== result.size ||
+        await sha256File(downloaded) !== result.sha256
+      )
+        throw Error("R2 backup verification failed");
+
+      const manifest = {
+        format_version: 2,
+        format: "S1BKP02",
+        environment: args.env,
+        database_id: db.database_id,
+        bucket,
+        created_at: new Date().toISOString(),
+        object_key: objectKey,
+        sha256: result.sha256,
+        size: result.size,
+        remote_verified: true,
+        sessions: "must revoke before activation",
+        activation_allowed: false,
+      };
+
+      await writeFile(
+        pending,
+        JSON.stringify(manifest,null,2) + "\n",
+        { mode: 0o600, flag: "wx" }
+      );
+
+      await run("npx", [
+        "--no-install", "wrangler",
+        "r2", "object", "put",
+        remote + ".manifest.json",
+        "--remote", "--file", pending,
+      ]);
+
+      await run("npx", [
+        "--no-install", "wrangler",
+        "r2", "object", "get",
+        remote + ".manifest.json",
+        "--remote", "--file", downloadedManifest,
+      ]);
+
+      if (
+        await sha256File(downloadedManifest) !==
+        await sha256File(pending)
+      )
+        throw Error("R2 manifest verification failed");
+
+      await link(pending, manifestFile);
+
+      console.log(JSON.stringify({
+        ok: true,
+        status: "STREAMING_BACKUP_VERIFIED",
+        ...manifest,
+      },null,2));
+
+    } finally {
+      for (const file of [
+        downloaded,
+        downloadedManifest,
+        pending,
+      ]) {
+        await rm(file,{force:true});
+      }
+    }
+  }
+
+} finally {
+  secret.fill(0);
 }
