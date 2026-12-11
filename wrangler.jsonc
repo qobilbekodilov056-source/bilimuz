@@ -68,7 +68,17 @@
           "pattern": "bilimuz.dpdns.org",
           "custom_domain": true
         }
-      ]
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "GAME_ROOMS",
+            "class_name": "GameRoom"
+          }
+        ]
+      },
+      "keep_vars": true,
+      "preview_urls": false
     },
     "production": {
       "name": "sysone-testlab",
@@ -91,7 +101,31 @@
           "binding": "FILES",
           "bucket_name": "sysone-testlab-production"
         }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "GAME_ROOMS",
+            "class_name": "GameRoom"
+          }
+        ]
+      }
+    }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "GAME_ROOMS",
+        "class_name": "GameRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "tug-arena-v1",
+      "new_sqlite_classes": [
+        "GameRoom"
       ]
     }
-  }
+  ]
 }
