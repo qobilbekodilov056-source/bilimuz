@@ -1208,7 +1208,16 @@ describe("Store consent, Owner moderation and operations", () => {
     expect((await submit("First answer")).status).toBe(200);
     const sub=await h.db.prepare("SELECT * FROM assignment_submissions WHERE assignment_id=?").bind(aid).first();
     const grade=(status,score)=>request(a,`teacher/assignments/${aid}/submissions/${sub.id}/grade`,{method:"PUT",data:{status,score,feedback:"Teacher feedback"}});
+    const preGrade = await request({},`public/assignments/shop/${code}`);
+    expect((await grade("graded",null)).status).toBe(422);
     expect((await grade("graded",90)).status).toBe(200);
+    const postGrade = await request({},`public/assignments/shop/${code}`);
+    expect(postGrade.data.xp-preGrade.data.xp).toBe(27);
+    expect(postGrade.data.balance-preGrade.data.balance).toBe(15);
+    expect((await grade("graded",90)).status).toBe(200);
+    const repeatedGrade = await request({},`public/assignments/shop/${code}`);
+    expect(repeatedGrade.data.xp).toBe(postGrade.data.xp);
+    expect(repeatedGrade.data.balance).toBe(postGrade.data.balance);
     expect((await submit("Forbidden edit")).status).toBe(409);
     expect((await h.db.prepare("SELECT answer_text FROM assignment_submissions WHERE id=?").bind(sub.id).first()).answer_text).toBe("First answer");
     expect((await grade("returned",null)).status).toBe(200);
@@ -1340,7 +1349,15 @@ describe("Store consent, Owner moderation and operations", () => {
     expect(pack.data.questions[0]).not.toHaveProperty("correct");
     const order = [pack.data.questions[0].version_id];
     const grade = {method:"POST",data:{order,answers:{[order[0]]:["A"]},duration_seconds:5}};
-    expect((await request(student,path+"/grade",grade)).status).toBe(200);
+    const firstGrade = await request(student,path+"/grade",grade);
+    expect(firstGrade.status,firstGrade.text).toBe(200);
+    expect(firstGrade.data.result.practice_saved).toBe(true);
+    expect(firstGrade.data.result.earned_coins).toBeGreaterThan(0);
+    const repeat = await request(student,path+"/grade",grade);
+    expect(repeat.data.result).toMatchObject({practice_saved:false,earned_coins:0});
+    const progress = await request({},"public/assignments/shop/A123456789ABCDEF0123456789ABCDEF");
+    expect(progress.data.balance).toBe(firstGrade.data.result.earned_coins);
+    expect(progress.data.xp).toBeGreaterThan(0);
     await h.db.prepare("INSERT INTO students(id,tenant_id,student_code,name,created_at) VALUES('education-duplicate',?,'A123456789ABCDEF0123456789ABCDEF','Duplicate',?)").bind(b.tid,tick()).run();
     expect((await request(student,path)).data.questions).toEqual([]);
     await h.db.prepare("DELETE FROM students WHERE id='education-duplicate'").run();
@@ -2722,7 +2739,7 @@ describe("Store consent, Owner moderation and operations", () => {
       BACKUP_ENCRYPTION_KEY:key,
     },2);
 
-    expect(Object.keys(backup.table_counts)).toHaveLength(48);
+    expect(Object.keys(backup.table_counts)).toHaveLength(49);
     expect(backup.table_counts.tenant_plans).toBe(2);
     expect(backup.table_counts.questions).toBe(302);
     expect(backup.table_counts.students).toBe(51);
@@ -2795,7 +2812,7 @@ describe("Store consent, Owner moderation and operations", () => {
       const report = JSON.parse(result.stdout);
 
       expect(report.ok).toBe(true);
-      expect(report.restored_tables).toBe(48);
+      expect(report.restored_tables).toBe(49);
       expect(report.restored_triggers).toBe(15);
       expect(report.exact_content_match).toBe(true);
       expect(report.foreign_key_errors).toBe(0);

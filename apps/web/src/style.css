@@ -8213,3 +8213,49 @@ dialog::-webkit-scrollbar,
 @media (prefers-reduced-motion: reduce) {
   .chat-room-item { transition: none; }
 }
+
+
+/* 0042: accessible, responsive homework review workspace. Scope to this dialog. */
+.modal.hw-review-modal {
+  width: min(1120px, calc(100vw - 32px)); max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px); padding: 24px;
+  color: #172c3b; background: #fff; color-scheme: light;
+  --ink: #172c3b; --muted: #42566a; --line: #c9d5df;
+}
+.hw-review-modal .modal-head { margin-bottom: 18px; }
+.hw-review-modal .modal-head h2 { font-size: 22px; overflow-wrap: anywhere; }
+.hw-review-modal .hw-review-summary { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; margin-bottom: 18px; }
+.hw-review-summary > div { background: #f1f6fa; border: 1px solid #c9d5df; border-radius: 12px; padding: 12px 16px; display: grid; gap: 6px; }
+.hw-review-summary small { color: #42566a; font-size: 13px; }
+.hw-review-summary strong { color: #172c3b; font-size: 25px; }
+.hw-review-toolbar { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
+.hw-review-toolbar .tabs-bar { margin: 0; flex: 1 1 470px; }
+.hw-review-toolbar input { flex: 1 1 210px; }
+.hw-review-modal .hw-subs-list { max-height: none; overflow: visible; gap: 16px; }
+.hw-review-modal .hw-sub-item { background: #fff; border: 1px solid #c9d5df; padding: 18px; }
+.hw-review-modal .hw-sub-head { color: #172c3b; font-size: 16px; }
+.hw-review-modal .hw-sub-body { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(260px,1fr); gap: 20px; padding-top: 16px; }
+.hw-review-answer, .hw-review-grade { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.hw-review-modal h3 { color: #172c3b; margin: 0; font-size: 16px; font-weight: 700; }
+.hw-review-grade { background: #f1f6fa; border: 1px solid #c9d5df; border-radius: 12px; padding: 16px; }
+.hw-review-modal .hw-answer-text { background: #f8fafc; border: 1px solid #c9d5df; color: #172c3b; font-size: 15px; line-height: 1.7; padding: 14px; }
+.hw-review-modal .hw-img-preview img { display: block; max-height: 420px; width: 100%; object-fit: contain; }
+.hw-review-modal .field { margin: 0; }
+.hw-review-modal .field label { color: #172c3b; font-size: 14px; font-weight: 650; }
+.hw-review-modal input, .hw-review-modal textarea { width: 100%; color: #172c3b; background: #fff; border: 1px solid #93a6b5; font-size: 15px; min-height: 44px; }
+.hw-review-modal input::placeholder, .hw-review-modal textarea::placeholder { color: #536779; opacity: 1; }
+.hw-review-modal textarea { resize: vertical; min-height: 125px; line-height: 1.6; }
+.hw-review-modal .muted, .hw-review-modal .field small { color: #42566a; font-size: 13px; }
+.hw-review-modal .btn { min-height: 40px; white-space: normal; }
+.hw-review-modal .btn.secondary { color: #172c3b; background: #fff; border: 1px solid #93a6b5; }
+.hw-review-modal .btn.primary { color: #fff; background: #166534; }
+.hw-review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hw-review-modal :is(button,input,textarea,a):focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
+@media (max-width: 760px) {
+  .modal.hw-review-modal { width: calc(100vw - 16px); max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); padding: 14px; }
+  .hw-review-modal .hw-review-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .hw-review-modal .hw-sub-body { grid-template-columns: minmax(0,1fr); }
+  .hw-review-modal .hw-sub-item { padding: 12px; }
+  .hw-review-modal .hw-review-actions > button { flex: 1 1 140px; }
+  .hw-review-modal input, .hw-review-modal textarea { font-size: 16px; }
+}

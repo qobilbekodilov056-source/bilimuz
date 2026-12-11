@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AppEnv, Ctx } from "./types";
 import { guardStudentLookup, invalidStudentLookup } from "./student-security";
 import { body, fail, first, id, now, rate, rows, stmt } from "./core";
+import { studentXp, homeworkGradeBonus } from "./student-progress";
 
 export const assignmentsTeacher = new Hono<AppEnv>();
 export const assignmentsPublic = new Hono<AppEnv>();
@@ -227,6 +228,7 @@ assignmentsTeacher.put("/:id/submissions/:subId/grade", async (c) => {
   );
   if (!sub) fail("Topshiriq topilmadi", 404);
   const d = await body(c, gradeSchema);
+  if (d.status === "graded" && d.score === null) fail("Baholash uchun ball kiriting", 422);
   if (d.score !== null && d.score > a.max_score) {
     fail(`Ball maksimal balldan (${a.max_score}) oshmasligi kerak`, 400);
   }
@@ -540,8 +542,7 @@ assignmentsPublic.get("/leaderboard/:code", async (c) => {
     `SELECT student_id,
       COUNT(*) tests_taken,
       ROUND(AVG(percentage), 1) avg_pct
-     FROM attempts
-     WHERE tenant_id=? AND status='submitted' AND student_id IS NOT NULL
+     FROM attempts WHERE tenant_id=? AND status='submitted' AND student_id IS NOT NULL
      GROUP BY student_id`,
     st.tenant_id,
   );
@@ -550,17 +551,20 @@ assignmentsPublic.get("/leaderboard/:code", async (c) => {
     testMap.set(r.student_id, { taken: Number(r.tests_taken || 0), avg: Number(r.avg_pct || 0) });
   }
 
+  const practiceStats = await rows(c.env.DB, `SELECT student_id,COUNT(*) taken,COALESCE(SUM(percentage),0) pct_sum,COALESCE(SUM(10+ROUND(percentage*0.5)),0) bonus FROM student_practice_results WHERE tenant_id=? GROUP BY student_id`,st.tenant_id);
+  const practiceMap = new Map(practiceStats.map(r=>[r.student_id,{taken:Number(r.taken),sum:Number(r.pct_sum),bonus:Number(r.bonus)}]));
+
   const hwStats = await rows(
     c.env.DB,
-    `SELECT student_id, COUNT(*) hw_done
-     FROM assignment_submissions
-     WHERE tenant_id=?
-     GROUP BY student_id`,
+    `SELECT s.student_id, COUNT(*) hw_done, ${homeworkGradeBonus} grade_bonus
+     FROM assignment_submissions s JOIN assignments a ON a.id=s.assignment_id AND a.tenant_id=s.tenant_id
+     WHERE s.tenant_id=?
+     GROUP BY s.student_id`,
     st.tenant_id,
   );
-  const hwMap = new Map<string, number>();
+  const hwMap = new Map<string, {done:number; bonus:number}>();
   for (const r of hwStats) {
-    hwMap.set(r.student_id, Number(r.hw_done || 0));
+    hwMap.set(r.student_id, {done:Number(r.hw_done || 0),bonus:Number(r.grade_bonus || 0)});
   }
 
   const cosMap = new Map<string, { banner: string; frame: string; avatar: string; title: string }>();
@@ -587,18 +591,21 @@ assignmentsPublic.get("/leaderboard/:code", async (c) => {
     .map((p: any) => {
       const a = attMap.get(p.id) || { total: 0, good: 0 };
       const t = testMap.get(p.id) || { taken: 0, avg: 0 };
-      const hw = hwMap.get(p.id) || 0;
+      const hw = hwMap.get(p.id) || {done:0,bonus:0};
       const attPct = a.total ? Math.round((a.good / a.total) * 100) : 0;
-      const xp = Math.round(t.avg * 5 + attPct * 2 + hw * 30 + t.taken * 10);
+      const practice = practiceMap.get(p.id) || {taken:0,sum:0,bonus:0};
+      const totalTests = t.taken + practice.taken;
+      const avgAll = totalTests ? Math.round((t.avg * t.taken + practice.sum) / totalTests * 10) / 10 : null;
+      const xp = studentXp(t.avg,t.taken,attPct,hw.done,hw.bonus,practice.bonus);
       return {
         id: p.id,
         name: p.name,
         note: p.note,
         is_me: p.id === st.id,
-        avg_test: t.taken ? t.avg : null,
-        tests_taken: t.taken,
+        avg_test: avgAll,
+        tests_taken: totalTests,
         att_pct: a.total ? attPct : null,
-        hw_done: hw,
+        hw_done: hw.done,
         xp,
         cosmetics: cosMap.get(p.id) || { banner: "default_navy", frame: "none", avatar: "initials", title: "" },
       };
@@ -734,17 +741,20 @@ async function computeEarnedCoins(db: any, st: any) {
       testCoinsSum += Math.round(base * mult);
     }
   }
+  const practice = await first(db, `SELECT COUNT(*) taken,COALESCE(SUM(percentage),0) pct_sum,COALESCE(SUM(earned_coins),0) coins,COALESCE(SUM(10+ROUND(percentage*0.5)),0) bonus FROM student_practice_results WHERE tenant_id=? AND student_id=?`,st.tenant_id,st.id);
+  const totalTaken = attemptRows.length + Number(practice?.taken || 0);
   const tst = {
-    tests_taken: attemptRows.length,
-    avg_pct: attemptRows.length ? Math.round((pctSum / attemptRows.length) * 10) / 10 : 0,
-    test_coins: testCoinsSum,
+    tests_taken: totalTaken,
+    avg_pct: totalTaken ? Math.round(((pctSum + Number(practice?.pct_sum || 0)) / totalTaken) * 10) / 10 : 0,
+    test_coins: testCoinsSum + Number(practice?.coins || 0),
   };
   const hw = await first(
     db,
     `SELECT COUNT(*) hw_done,
-            SUM(CASE WHEN s.status='graded' AND a.max_score > 0 AND (s.score * 100.0 / a.max_score) >= 80 THEN 35 ELSE 20 END) hw_coins
+            SUM(CASE WHEN s.status='graded' AND a.max_score > 0 AND (s.score * 100.0 / a.max_score) >= 80 THEN 35 ELSE 20 END) hw_coins,
+            ${homeworkGradeBonus} grade_bonus
      FROM assignment_submissions s
-     LEFT JOIN assignments a ON a.id = s.assignment_id
+     JOIN assignments a ON a.id=s.assignment_id AND a.tenant_id=s.tenant_id
      WHERE s.tenant_id=? AND s.student_id=?`,
     st.tenant_id,
     st.id,
@@ -752,10 +762,8 @@ async function computeEarnedCoins(db: any, st: any) {
   const totalDays = Number(att?.total_days || 0);
   const goodDays = Number(att?.good_days || 0);
   const attPct = totalDays ? Math.round((goodDays / totalDays) * 100) : 0;
-  const taken = Number(tst?.tests_taken || 0);
-  const avg = Number(tst?.avg_pct || 0);
   const hwDone = Number(hw?.hw_done || 0);
-  const xp = Math.round(avg * 5 + attPct * 2 + hwDone * 30 + taken * 10);
+  const xp = studentXp(attemptRows.length ? Math.round(pctSum/attemptRows.length*10)/10 : 0,attemptRows.length,attPct,hwDone,Number(hw?.grade_bonus || 0),Number(practice?.bonus || 0));
   // Strictly merit-based: 0 coins if student hasn't completed tests or homework!
   const testCoins = Number(tst?.test_coins || 0);
   const hwCoins = Number(hw?.hw_coins || 0);
@@ -844,10 +852,8 @@ async function buildDailyQuests(db: any, st: any, cos: any) {
   try {
     const tRow = await first(
       db,
-      `SELECT COUNT(*) cnt FROM attempts WHERE tenant_id=? AND student_id=? AND status='submitted' AND submitted_at>=?`,
-      st.tenant_id,
-      st.id,
-      todayStart,
+      `SELECT COUNT(*) cnt FROM (SELECT id FROM attempts WHERE tenant_id=? AND student_id=? AND status='submitted' AND submitted_at>=? UNION ALL SELECT id FROM student_practice_results WHERE tenant_id=? AND student_id=? AND submitted_at>=?)`,
+      st.tenant_id,st.id,todayStart,st.tenant_id,st.id,todayStart,
     );
     testsToday = Number(tRow?.cnt || 0);
   } catch { console.warn("QA09_QUEST_TEST_COUNT_READ"); }
@@ -903,15 +909,15 @@ async function buildDailyQuests(db: any, st: any, cos: any) {
       id: "q_test",
       icon: "🎯",
       title: pickedCard
-        ? `«${pickedCard.title}» testini yeching`
-        : `${subjectLabel} bo‘yicha kamida 5 ta test yeching`,
+        ? `Bugungi test: ${pickedCard.title} (yoki boshqa test)`
+        : `${subjectLabel} bo‘yicha kamida 1 ta testni yakunlang`,
       desc: pickedCard
         ? "O‘qituvchingiz bazasidan bugungi tanlangan test"
         : "Ochiq mashq testlaridan yo‘nalishingizga mos savollar",
       reward: 25,
       link: pickedCard ? `/t/${encodeURIComponent(pickedCard.slug)}` : "/practice",
       link_label: "Testga o‘tish",
-      auto_done: testsToday > 0 || cos.daily_quests?.practice_done_date === today,
+      auto_done: testsToday > 0,
       claimed: claimed.includes("q_test"),
     },
     {
@@ -1085,13 +1091,10 @@ assignmentsPublic.post("/shop/:code/quest-claim", async (c) => {
   if (d.quest_id === "q_test") {
     const tRow = await first(
       c.env.DB,
-      `SELECT COUNT(*) cnt FROM attempts WHERE tenant_id=? AND student_id=? AND status='submitted' AND submitted_at>=?`,
-      st.tenant_id,
-      st.id,
-      uzTodayStartSec(),
+      `SELECT COUNT(*) cnt FROM (SELECT id FROM attempts WHERE tenant_id=? AND student_id=? AND status='submitted' AND submitted_at>=? UNION ALL SELECT id FROM student_practice_results WHERE tenant_id=? AND student_id=? AND submitted_at>=?)`,
+      st.tenant_id,st.id,uzTodayStartSec(),st.tenant_id,st.id,uzTodayStartSec(),
     );
-    const practicedToday = cos.daily_quests?.practice_done_date === today;
-    if (!Number(tRow?.cnt || 0) && !practicedToday) {
+    if (!Number(tRow?.cnt || 0)) {
       fail("Avval bugun kamida 1 ta test yechib yakunlang!", 400);
     }
   }

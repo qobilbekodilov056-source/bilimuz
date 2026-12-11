@@ -1067,27 +1067,29 @@ exam.post("/practice/:slug/grade", async (c) => {
     });
   });
   const percentage = maxScore ? Math.round((score / maxScore) * 1000) / 10 : 0;
-  const pCode = access.student ? "" : String(d.student_code || "").trim().toUpperCase().replace(/[\s-]+/g, "");
-  if (pCode || access.student) {
-    try {
-      const matches = access.student ? [access.student] : await rows(
-        c.env.DB,
-        "SELECT s.id FROM students s JOIN tenants t ON t.id=s.tenant_id WHERE UPPER(REPLACE(REPLACE(s.student_code,'-',''),' ',''))=? AND s.status='active' AND t.status='active' LIMIT 2",
-        pCode,
-      );
-      const stu = matches.length === 1 ? matches[0] : null;
-      if (stu?.id) {
-        const uzToday = new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
-        await stmt(
-          c.env.DB,
-          `INSERT INTO student_cosmetics(student_id, daily_quests_json, updated_at) VALUES(?,?,?)
-           ON CONFLICT(student_id) DO UPDATE SET daily_quests_json=json_set(student_cosmetics.daily_quests_json,'$.practice_done_date',?), updated_at=excluded.updated_at`,
-          stu.id,
-          JSON.stringify({ practice_done_date: uzToday }),
-          now(), uzToday,
-        ).run();
-      }
-    } catch { console.warn("QA09_PRACTICE_QUEST_WRITE"); }
+  let creditedCoins = 0;
+  let practiceSaved = false;
+  if (access.student && maxScore > 0 && correctCount + incorrectCount > 0) {
+    const stu = access.student;
+    const ts = now();
+    const day = new Date((ts + 5 * 3600) * 1000).toISOString().slice(0, 10);
+    const coins = calcAttemptCoins(percentage, percentage >= s.pass_percent, s);
+    const saved = await stmt(c.env.DB, `INSERT INTO student_practice_results(
+      id,tenant_id,student_id,card_tenant_id,card_id,card_version,card_slug,card_title,category,
+      score,max_score,percentage,pass_percent,correct_count,incorrect_count,unanswered_count,
+      earned_coins,duration_seconds,submitted_at,reward_day)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (
+        SELECT 1 FROM students st JOIN tenants t ON t.id=st.tenant_id
+        WHERE st.id=? AND st.tenant_id=? AND st.status='active' AND t.status='active'
+        AND UPPER(REPLACE(REPLACE(st.student_code,'-',''),' ',''))=?
+      ) ON CONFLICT(tenant_id,student_id,card_tenant_id,card_id,reward_day) DO NOTHING`,
+      id(),stu.tenant_id,stu.id,card.tenant_id,card.id,release.version,card.slug,card.title,card.category || '',
+      score,maxScore,percentage,Number(s.pass_percent),correctCount,incorrectCount,unansweredCount,
+      coins,d.duration_seconds,ts,day,stu.id,stu.tenant_id,
+      String(c.req.header('x-student-code') || '').trim().toUpperCase().replace(/[\s-]+/g,''),
+    ).run();
+    practiceSaved = saved.meta.changes === 1;
+    creditedCoins = practiceSaved ? coins : 0;
   }
   try {
     const lpUser = access.principal;
@@ -1123,7 +1125,9 @@ exam.post("/practice/:slug/grade", async (c) => {
       percentage,
       passed: percentage >= s.pass_percent,
       reward: s.reward || "",
-      earned_coins: calcAttemptCoins(percentage, percentage >= s.pass_percent, s),
+      earned_coins: creditedCoins,
+      student_practice: Boolean(access.student),
+      practice_saved: practiceSaved,
       correct_count: correctCount,
       incorrect_count: incorrectCount,
       unanswered_count: unansweredCount,
@@ -1319,6 +1323,14 @@ exam.get("/parent/:code", async (c) => {
     pass_percent: Number(a.pass_percent), passed: Boolean(a.passed), reward: "",
     correct_count: Number(a.correct_count), incorrect_count: Number(a.incorrect_count), unanswered_count: Number(a.unanswered_count),
     violations_count: 0, auto_submitted: false, submitted_at: Number(a.submitted_at), duration_seconds: Number(a.duration_seconds),
+  });
+  const practice = await rows(c.env.DB, `SELECT * FROM student_practice_results WHERE tenant_id=? AND student_id=? AND submitted_at BETWEEN ? AND ? ORDER BY submitted_at DESC LIMIT 300`,student.tenant_id,student.id,fromTs,toTs);
+  for (const a of practice) tests.push({
+    id:a.id,title:a.card_title,slug:a.card_slug,category:a.category,
+    score:Number(a.score),max_score:Number(a.max_score),percentage:Number(a.percentage),
+    pass_percent:Number(a.pass_percent),passed:Number(a.percentage)>=Number(a.pass_percent),reward:'',
+    correct_count:Number(a.correct_count),incorrect_count:Number(a.incorrect_count),unanswered_count:Number(a.unanswered_count),
+    violations_count:0,auto_submitted:false,submitted_at:Number(a.submitted_at),duration_seconds:Number(a.duration_seconds),practice:true,
   });
   tests.sort((a, b) => b.submitted_at - a.submitted_at);
   const taken = tests.length;

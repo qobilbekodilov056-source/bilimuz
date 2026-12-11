@@ -72,11 +72,15 @@ export async function educationRead(c: Ctx, kind: EducationKind, item: Row) {
   let principal: Principal | null = null;
   try { principal = await authenticate(c); } catch { /* Preserve existing anonymous access rules. */ }
   const free = Number(item.price_uzs || 0) <= 0;
-  // Existing purchased content or account subscriptions remain usable even with a saved student code.
+  const testStudent = kind === "test" ? await educationStudent(c) : null;
+  if (testStudent && (free || await hasEducationGrant(c.env,kind,item))) {
+    return { student: testStudent, principal: null, unlocked: true, authenticated: true, via: free ? "student_free" : "student_education" };
+  }
+  // Existing purchased content or account subscriptions remain usable.
   if (principal && await canReadPaidContent(c.env,principal,kind,item)) {
     return { student: null, principal, unlocked: true, authenticated: true, via: free ? "free" : "purchase_or_subscription" };
   }
-  const student = await educationStudent(c);
+  const student = kind === "test" ? testStudent : await educationStudent(c);
   if (student) {
     const unlocked = free || await hasEducationGrant(c.env,kind,item);
     return { student, principal: null, unlocked, authenticated: true, via: unlocked ? (free ? "student_free" : "student_education") : "" };

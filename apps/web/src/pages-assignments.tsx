@@ -352,7 +352,8 @@ export function TeacherAssignmentsPage() {
 function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close: () => void }) {
   const data = useData(`/api/v2/teacher/assignments/${assignmentId}/submissions`);
   const toast = useToast();
-  const [filter, setFilter] = useState<"all" | "submitted" | "missing">("all");
+  const [filter, setFilter] = useState<"all" | "submitted" | "pending" | "graded" | "missing">("all");
+  const [search, setSearch] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { score: string; feedback: string }>>({});
 
@@ -360,6 +361,9 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
   const items: any[] = data.data?.items || [];
   const filtered = items.filter((it) => {
     const hasSub = !!(it.submission || it.test_attempt);
+    if (search.trim() && !String(it.student.name || "").toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) return false;
+    if (filter === "pending") return it.submission?.status === "submitted";
+    if (filter === "graded") return it.submission?.status === "graded" || !!it.test_attempt;
     if (filter === "submitted") return hasSub;
     if (filter === "missing") return !hasSub;
     return true;
@@ -367,6 +371,12 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
 
   async function saveGrade(subId: string, curScore: any, curFeedback: string, status: "graded" | "returned" = "graded") {
     const d = drafts[subId] || { score: curScore ?? "", feedback: curFeedback || "" };
+    if (savingId) return;
+    const score = Number(d.score);
+    if (status === "graded" && (String(d.score).trim() === "" || !Number.isInteger(score) || score < 0 || score > Number(a.max_score))) {
+      toast(`0 dan ${a.max_score} gacha butun ball kiriting`);
+      return;
+    }
     setSavingId(subId);
     try {
       await api(`/api/v2/teacher/assignments/${assignmentId}/submissions/${subId}/grade`, {
@@ -378,6 +388,7 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
         },
       });
       toast(status === "returned" ? "Qayta ishlashga yuborildi" : "Baho saqlandi");
+      setDrafts((prev) => { const next = { ...prev }; delete next[subId]; return next; });
       data.reload();
     } catch (e: any) {
       toast(e?.message || "Xatolik yuz berdi");
@@ -387,23 +398,34 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
   }
 
   return (
-    <Modal title={a ? `Topshiriqlar: ${a.title}` : "Topshiriqlarni tekshirish"} close={close}>
+    <Modal title={a ? `Topshiriqlar: ${a.title}` : "Topshiriqlarni tekshirish"} close={close} className="hw-review-modal">
       {data.loading ? (
         <Busy />
       ) : data.error ? (
         <ErrorBox error={data.error} retry={data.reload} />
       ) : (
         <div className="hw-subs-wrap">
-          <div className="tabs-bar" style={{ marginBottom: 12 }}>
+          <div className="hw-review-summary">
+            <div><small>O‘quvchilar</small><strong>{items.length}</strong></div>
+            <div><small>Topshirgan</small><strong>{items.filter((x) => x.submission || x.test_attempt).length}</strong></div>
+            <div><small>Tekshirilmagan</small><strong>{items.filter((x) => x.submission?.status === "submitted").length}</strong></div>
+            <div><small>Baholangan</small><strong>{items.filter((x) => x.submission?.status === "graded" || x.test_attempt).length}</strong></div>
+          </div>
+          <div className="hw-review-toolbar">
+          <div className="tabs-bar" aria-label="Topshiriq filtrlari">
             <button type="button" className={filter === "all" ? "btn primary tiny" : "btn secondary tiny"} onClick={() => setFilter("all")}>
               Hammasi ({items.length})
             </button>
             <button type="button" className={filter === "submitted" ? "btn primary tiny" : "btn secondary tiny"} onClick={() => setFilter("submitted")}>
               Topshirgan ({items.filter((x) => x.submission || x.test_attempt).length})
             </button>
+            <button type="button" className={filter === "pending" ? "btn primary" : "btn secondary"} onClick={() => setFilter("pending")}>Tekshirilmagan</button>
+            <button type="button" className={filter === "graded" ? "btn primary" : "btn secondary"} onClick={() => setFilter("graded")}>Baholangan</button>
             <button type="button" className={filter === "missing" ? "btn primary tiny" : "btn secondary tiny"} onClick={() => setFilter("missing")}>
               Topshirmagan ({items.filter((x) => !x.submission && !x.test_attempt).length})
             </button>
+          </div>
+          <input type="search" aria-label="O‘quvchini qidirish" placeholder="O‘quvchini qidiring…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
 
           {!filtered.length ? (
@@ -422,7 +444,7 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
                           <strong>{student.name}</strong>
                           {student.note && <span className="student-note-tag">{student.note}</span>}
                         </div>
-                        <small className="muted">{student.student_code}</small>
+
                       </div>
                       {sub ? (
                         <Pill tone={sub.status === "graded" ? "green" : "amber"}>
@@ -437,6 +459,8 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
 
                     {sub && (
                       <div className="hw-sub-body">
+                        <section className="hw-review-answer" aria-label="O‘quvchining javobi">
+                        <h3>O‘quvchining javobi</h3>
                         <small className="muted">Topshirildi: {fmtDateTime(sub.submitted_at)}</small>
                         {sub.answer_text && <pre className="hw-answer-text">{sub.answer_text}</pre>}
                         {sub.answer_link && (
@@ -456,36 +480,24 @@ function SubmissionsModal({ assignmentId, close }: { assignmentId: string; close
                           )
                         )}
 
-                        <div className="hw-grade-bar">
-                          <input
-                            type="number"
-                            min={0}
-                            max={a.max_score}
-                            placeholder={`Ball (0-${a.max_score})`}
-                            value={d!.score}
-                            onChange={(e) => setDrafts((p) => ({ ...p, [sub.id]: { ...d!, score: e.target.value } }))}
-                            style={{ width: 110 }}
-                          />
-                          <input
-                            type="text"
-                            placeholder="O‘qituvchi izohi (ixtiyoriy)"
-                            value={d!.feedback}
-                            onChange={(e) => setDrafts((p) => ({ ...p, [sub.id]: { ...d!, feedback: e.target.value } }))}
-                            style={{ flex: 1 }}
-                          />
-                          <button
-                            type="button"
-                            className="btn primary tiny"
-                            disabled={savingId === sub.id}
-                            onClick={() => void saveGrade(sub.id, sub.score, sub.feedback)}
-                          >
-                            {savingId === sub.id ? "…" : "Baholash"}
-                          </button>
-                          <button type="button" className="btn secondary tiny" disabled={savingId === sub.id}
-                            onClick={() => void saveGrade(sub.id, sub.score, sub.feedback, "returned")}>
-                            Qaytarish
-                          </button>
-                        </div>
+                        </section>
+                        <section className="hw-review-grade" aria-label="Baholash">
+                          <h3>Baholash</h3>
+                          <Field label={`Ball (maksimal ${a.max_score})`}>
+                            <input type="number" min={0} max={a.max_score} step={1} placeholder="Ball kiriting" value={d!.score}
+                              onChange={(e) => setDrafts((p) => ({ ...p, [sub.id]: { ...d!, score: e.target.value } }))} />
+                          </Field>
+                          <Field label="O‘qituvchi izohi" hint="Ixtiyoriy. O‘quvchi kabinetida ko‘rinadi.">
+                            <textarea rows={5} maxLength={1500} placeholder="Natija va tavsiyalaringizni yozing…" value={d!.feedback}
+                              onChange={(e) => setDrafts((p) => ({ ...p, [sub.id]: { ...d!, feedback: e.target.value } }))} />
+                          </Field>
+                          <div className="hw-review-actions">
+                            <button type="button" className="btn primary" disabled={savingId !== null} onClick={() => void saveGrade(sub.id, sub.score, sub.feedback)}>
+                              <CheckCircle2 size={17} /> {savingId === sub.id ? "Saqlanmoqda…" : "Bahoni saqlash"}
+                            </button>
+                            <button type="button" className="btn secondary" disabled={savingId !== null} onClick={() => void saveGrade(sub.id, sub.score, sub.feedback, "returned")}>Qayta ishlashga qaytarish</button>
+                          </div>
+                        </section>
                       </div>
                     )}
                   </div>
