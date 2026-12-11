@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { SignJWT,jwtVerify } from "jose";
-import { body,digest,equal,fail,first,id,now,rate,rows,scoped,stmt,token,turnstile,unb64 } from "./core";
+import { body,digest,fail,first,id,now,rate,rows,scoped,stmt,token,turnstile,unb64 } from "./core";
 import type { AppEnv,Ctx } from "./types";
 import { guardStudentLookup,invalidStudentLookup } from "./student-security";
-import { normalizeParentPhone,parentNameMatches,parentPhoneHash,PARENT_ACCESS_SECONDS,PARENT_REFRESH_IDLE_SECONDS,PARENT_OTP_SECONDS,PARENT_OTP_MAX_ATTEMPTS } from "./parent-policy";
+import { normalizeParentPhone,parentNameMatches,PARENT_ACCESS_SECONDS,PARENT_REFRESH_EXPIRES_AT } from "./parent-policy";
 
 import { listTuition,saveTuition,tuitionInput,tuitionMonth } from "./parent-tuition";
 import { groupLadder } from "./student-ladder";
@@ -15,11 +15,9 @@ const ID=z.string().min(1).max(120);
 const NAME=z.string().trim().min(2).max(120);
 const PHONE=z.string().min(9).max(40);
 const REFRESH=z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-const PHONE_ERROR="O‘quvchi ma’lumotlari yoki biriktirilgan telefon tasdiqlanmadi";
-const OTP_ERROR="Tasdiqlash kodi noto‘g‘ri yoki muddati tugagan";
+const LOGIN_ERROR="O‘quvchi kodi yoki F.I.Sh. mos kelmadi";
 const AUDIENCE="bilimuz-parent-app";
 type Contact={id:string;tenant_id:string;student_id:string;phone_hash:string;phone_last4:string};
-type Challenge=Contact & {parent_name:string;challenge_hash:string;expires_at:number;attempts:number};
 type Device={id:string;tenant_id:string;parent_id:string;generation:number;expires_at:number;display_name:string;phone_last4:string};
 
 function secret(value:string|undefined){
@@ -29,41 +27,7 @@ function secret(value:string|undefined){
   if(bytes.byteLength!==32)fail("Ota-ona xizmati hali sozlanmagan",503);
   return bytes;
 }
-const phoneKey=(c:Ctx)=>secret(c.env.PARENT_PHONE_HMAC_KEY);
-const otpKey=(c:Ctx)=>secret(c.env.PARENT_OTP_HMAC_KEY);
 const sessionKey=(c:Ctx)=>secret(c.env.PARENT_SESSION_HMAC_KEY);
-async function otpHash(c:Ctx,challengeId:string,otp:string){
-  const key=await crypto.subtle.importKey("raw",new Uint8Array(otpKey(c)),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
-  const bytes=await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(JSON.stringify(["bilimuz-parent-otp-v1",challengeId,otp])));
-  return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,"0")).join("");
-}
-function randomOtp(){
-  const v=new Uint32Array(1);
-  do{crypto.getRandomValues(v);}while(v[0]>=4294000000);
-  return String(v[0]%1000000).padStart(6,"0");
-}
-function smsConfig(c:Ctx){
-  const endpoint=c.env.PARENT_SMS_GATEWAY_URL,apiKey=c.env.PARENT_SMS_GATEWAY_TOKEN;
-  if(!endpoint||!apiKey)fail("SMS tasdiqlash xizmati hali sozlanmagan",503);
-  let url:URL;
-  try{url=new URL(endpoint);}catch{fail("SMS tasdiqlash xizmati hali sozlanmagan",503);}
-  if(url.protocol!=="https:"||url.username||url.password||url.hash)fail("SMS tasdiqlash xizmati hali sozlanmagan",503);
-  return {url:url.href,apiKey};
-}
-async function sendOtp(c:Ctx,phone:string,otp:string,cid:string){
-  const {url,apiKey}=smsConfig(c);
-  const controller=new AbortController();
-  const timeout=setTimeout(()=>controller.abort(),10000);
-  try{
-    const request=new Request(url,{method:"POST",redirect:"manual",signal:controller.signal,
-      headers:{"Content-Type":"application/json",Authorization:"Bearer "+apiKey},
-      body:JSON.stringify({to:phone,message:"BilimUZ tasdiqlash kodi: "+otp+". 5 daqiqa amal qiladi. Kodni boshqalarga bermang.",idempotency_key:cid})});
-    const r=c.env.PARENT_SMS_GATEWAY ? await c.env.PARENT_SMS_GATEWAY.fetch(request) : await fetch(request);
-    if(!r.ok){console.warn("PARENT_ENROLLMENT_GATEWAY_HTTP",r.status);return false;}
-    const response=await r.json() as {accepted?:boolean};
-    return response.accepted===true;
-  }catch(e){console.warn("PARENT_ENROLLMENT_GATEWAY_ERROR",e instanceof Error?e.name:"unknown");return false;}finally{clearTimeout(timeout);}
-}
 // All mobile mutations use the existing first-party Origin / X-Requested-With gate.
 // Parent authentication never accepts cookies or a raw student code.
 parentApp.use("*",async(c,next)=>{
@@ -103,16 +67,6 @@ parentTeacher.get("/students/:id/contacts",async c=>{
   const items=await rows(c.env.DB,"SELECT id,phone_last4,created_at,revoked_at FROM parent_contacts WHERE tenant_id=? AND student_id=? ORDER BY created_at DESC",s.tenant_id,s.id);
   return c.json({items});
 });
-parentTeacher.post("/students/:id/contacts",async c=>{
-  const s=await scoped(c,"students",ID.parse(c.req.param("id")));
-  if(s.status!=="active")fail("O‘quvchi faol emas",409);
-  const input=await body(c,z.object({phone:PHONE,guardian_contact_confirmed:z.literal(true)}).strict());
-  const phone=normalizeParentPhone(input.phone);
-  if(!phone)fail("Telefon raqamini tekshiring",422);
-  const hash=await parentPhoneHash(s.tenant_id,phone,phoneKey(c));
-  const contact=await first<Contact>(c.env.DB,"INSERT INTO parent_contacts(id,tenant_id,student_id,phone_hash,phone_last4,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(tenant_id,student_id,phone_hash) DO UPDATE SET revoked_at=NULL RETURNING id,tenant_id,student_id,phone_hash,phone_last4",id(),s.tenant_id,s.id,hash,phone.slice(-4),now());
-  return c.json({id:contact!.id,phone_last4:contact!.phone_last4},201);
-});
 parentTeacher.post("/students/:id/contacts/:contact/revoke",async c=>{
   const s=await scoped(c,"students",ID.parse(c.req.param("id")));
   await body(c,z.object({}).strict());
@@ -127,58 +81,47 @@ parentTeacher.post("/students/:id/contacts/:contact/revoke",async c=>{
   ]);
   return c.json({ok:true});
 });
+// The student's existing code and normalized name are the only enrollment credentials.
+// A supplied phone is unverified contact information, never an account lookup key.
+// A fresh device enrollment creates an independent parent identity; an existing
+// authenticated parent may explicitly link another child in the same tenant.
 parentApp.post("/registration/start",async c=>{
   await rate(c,"parent-registration",10,600);
   const input=await body(c,z.object({student_code:z.string().max(64),student_name:NAME,parent_name:NAME,phone:PHONE,consent:z.literal(true),turnstile_token:z.string().min(1).max(2048)}).strict());
   await turnstile(c,input.turnstile_token,"parent-registration");
   await guardStudentLookup(c);
   const code=normalizedCode(input.student_code),phone=normalizeParentPhone(input.phone);
-  if(!phone||!(/^[A-Z0-9]{6}$/.test(code)||/^[A-F0-9]{32}$/.test(code))){await invalidStudentLookup(c);fail(PHONE_ERROR,401);}
+  if(!phone)fail("Telefon raqamini tekshiring",422);
+  if(!(/^[A-Z0-9]{6}$/.test(code)||/^[A-F0-9]{32}$/.test(code))){await invalidStudentLookup(c);fail(LOGIN_ERROR,401);}
   const candidates=await rows<{id:string;tenant_id:string;name:string}>(c.env.DB,"SELECT s.id,s.tenant_id,s.name FROM students s JOIN tenants t ON t.id=s.tenant_id WHERE UPPER(REPLACE(REPLACE(s.student_code,'-',''),' ',''))=? AND s.status='active' AND t.status='active' LIMIT 2",code);
-  if(candidates.length!==1||!parentNameMatches(candidates[0].name,input.student_name)){await invalidStudentLookup(c);fail(PHONE_ERROR,401);}
-  const s=candidates[0],hash=await parentPhoneHash(s.tenant_id,phone,phoneKey(c));
-  const pc=await first<Contact>(c.env.DB,"SELECT * FROM parent_contacts WHERE tenant_id=? AND student_id=? AND phone_hash=? AND revoked_at IS NULL",s.tenant_id,s.id,hash);
-  if(!pc){await invalidStudentLookup(c);fail(PHONE_ERROR,401);}
-  await rate(c,"parent-sms-contact",3,900,pc.id);
-  await rate(c,"parent-sms-phone",5,3600,hash);
-  smsConfig(c);otpKey(c);sessionKey(c);
-  const cid=id(),otp=randomOtp(),ts=now(),hashOtp=await otpHash(c,cid,otp);
-  // One active challenge per contact: supersede earlier challenges in a serialized batch.
-  await c.env.DB.batch([
-    stmt(c.env.DB,"UPDATE parent_registration_challenges SET consumed_at=? WHERE tenant_id=? AND contact_id=? AND consumed_at IS NULL",ts,s.tenant_id,pc.id),
-    stmt(c.env.DB,"INSERT INTO parent_registration_challenges(id,tenant_id,student_id,contact_id,phone_hash,parent_name,challenge_hash,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)",cid,s.tenant_id,s.id,pc.id,hash,input.parent_name,hashOtp,ts,ts+PARENT_OTP_SECONDS),
-  ]);
-  if(!await sendOtp(c,phone,otp,cid)){
-    await stmt(c.env.DB,"UPDATE parent_registration_challenges SET consumed_at=? WHERE id=? AND consumed_at IS NULL",now(),cid).run();
-    fail("SMS yuborilmadi. Qayta urinib ko‘ring.",503);
-  }
-  const marked=await stmt(c.env.DB,"UPDATE parent_registration_challenges SET sent_at=? WHERE id=? AND consumed_at IS NULL AND expires_at>?",now(),cid,now()).run();
-  if(marked.meta.changes!==1)fail("Tasdiqlash so‘rovi yangilangan. Qayta urinib ko‘ring.",409);
-  return c.json({challenge_id:cid,expires_at:ts+PARENT_OTP_SECONDS},202);
-});
-parentApp.post("/registration/verify",async c=>{
-  await rate(c,"parent-verify",30,600);
-  const input=await body(c,z.object({challenge_id:ID,otp:z.string().regex(/^[0-9]{6}$/)}).strict());
-  const ts=now();
-  // Count attempts atomically, including simultaneous wrong requests.
-  const ch=await first<Challenge>(c.env.DB,"UPDATE parent_registration_challenges SET attempts=attempts+1 WHERE id=? AND sent_at IS NOT NULL AND consumed_at IS NULL AND expires_at>? AND attempts<? RETURNING id,tenant_id,student_id,contact_id,phone_hash,parent_name,challenge_hash,expires_at,attempts",input.challenge_id,ts,PARENT_OTP_MAX_ATTEMPTS);
-  if(!ch||!await equal(await otpHash(c,input.challenge_id,input.otp),ch.challenge_hash))fail(OTP_ERROR,401);
+  if(candidates.length!==1||!parentNameMatches(candidates[0].name,input.student_name)){await invalidStudentLookup(c);fail(LOGIN_ERROR,401);}
+  const s=candidates[0],ts=now();
   sessionKey(c);
-  const marker=await digest(token()),parentId=id(),deviceId=id(),refresh=token(),refreshHash=await digest(refresh);
-  const expiry=ts+PARENT_REFRESH_IDLE_SECONDS;
-  // Mark this specific successful verification with an unpredictable digest.
-  // Every dependent write is conditional on that marker in the same D1 batch.
-  // It cannot be reused by a concurrent verify, even within the same second.
-  const guard="SELECT c.tenant_id,c.student_id,c.contact_id,c.phone_hash,c.parent_name,pc.phone_last4 FROM parent_registration_challenges c JOIN parent_contacts pc ON pc.tenant_id=c.tenant_id AND pc.id=c.contact_id AND pc.student_id=c.student_id AND pc.phone_hash=c.phone_hash JOIN students s ON s.tenant_id=c.tenant_id AND s.id=c.student_id JOIN tenants t ON t.id=c.tenant_id WHERE c.id=? AND c.challenge_hash=? AND "+contactLive;
-  const result=await c.env.DB.batch([
-    stmt(c.env.DB,"UPDATE parent_registration_challenges SET consumed_at=?,challenge_hash=? WHERE id=? AND challenge_hash=? AND consumed_at IS NULL AND sent_at IS NOT NULL AND expires_at>? AND attempts<=? AND EXISTS(SELECT 1 FROM parent_contacts pc JOIN students s ON s.tenant_id=pc.tenant_id AND s.id=pc.student_id JOIN tenants t ON t.id=pc.tenant_id WHERE pc.id=parent_registration_challenges.contact_id AND pc.tenant_id=parent_registration_challenges.tenant_id AND "+contactLive+")",ts,marker,input.challenge_id,ch.challenge_hash,ts,PARENT_OTP_MAX_ATTEMPTS),
-    stmt(c.env.DB,"INSERT INTO parent_accounts(id,tenant_id,display_name,phone_hash,phone_last4,created_at,verified_at) SELECT ?,g.tenant_id,g.parent_name,g.phone_hash,g.phone_last4,?,? FROM ("+guard+") g WHERE 1 ON CONFLICT(tenant_id,phone_hash) DO UPDATE SET verified_at=excluded.verified_at WHERE parent_accounts.status='active'",parentId,ts,ts,input.challenge_id,marker),
-    stmt(c.env.DB,"INSERT INTO parent_student_links(tenant_id,parent_id,student_id,contact_id,phone_hash,linked_at,consent_at) SELECT g.tenant_id,p.id,g.student_id,g.contact_id,g.phone_hash,?,? FROM ("+guard+") g JOIN parent_accounts p ON p.tenant_id=g.tenant_id AND p.phone_hash=g.phone_hash WHERE p.status='active' ON CONFLICT(tenant_id,parent_id,student_id) DO UPDATE SET contact_id=excluded.contact_id,phone_hash=excluded.phone_hash,linked_at=excluded.linked_at,consent_at=excluded.consent_at,revoked_at=NULL",ts,ts,input.challenge_id,marker),
-    stmt(c.env.DB,"INSERT INTO parent_devices(id,tenant_id,parent_id,refresh_hash,created_at,last_seen_at,expires_at) SELECT ?,g.tenant_id,p.id,?,?,?,? FROM ("+guard+") g JOIN parent_accounts p ON p.tenant_id=g.tenant_id AND p.phone_hash=g.phone_hash JOIN parent_student_links l ON l.tenant_id=g.tenant_id AND l.parent_id=p.id AND l.student_id=g.student_id AND l.contact_id=g.contact_id WHERE p.status='active' AND l.revoked_at IS NULL",deviceId,refreshHash,ts,ts,expiry,input.challenge_id,marker),
-  ]);
-  if(result[0].meta.changes!==1||result[3].meta.changes!==1)fail(OTP_ERROR,401);
+  await rate(c,"parent-registration-student",10,600,s.id);
+  const existing=c.req.header("authorization")?await parentSession(c):null;
+  if(existing&&existing.tenant_id!==s.tenant_id)fail(LOGIN_ERROR,401);
+  const account=existing?await first<{id:string;phone_hash:string;phone_last4:string}>(c.env.DB,"SELECT id,phone_hash,phone_last4 FROM parent_accounts WHERE tenant_id=? AND id=? AND status='active'",s.tenant_id,existing.parent_id):null;
+  if(existing&&!account)fail("Mobil sessiya tugagan. Qayta kiring.",401);
+  const parentId=account?.id??id(),hash=account?.phone_hash??await digest(token()),last4=account?.phone_last4??phone.slice(-4);
+  const contactId=id(),deviceId=id(),refresh=token(),refreshHash=await digest(refresh);
+  const guard="EXISTS(SELECT 1 FROM students s JOIN tenants t ON t.id=s.tenant_id WHERE s.id=? AND s.tenant_id=? AND s.name=? AND UPPER(REPLACE(REPLACE(s.student_code,'-',''),' ',''))=? AND s.status='active' AND t.status='active')";
+  const guardArgs=[s.id,s.tenant_id,s.name,code];
+  const accountGuard=existing?" AND EXISTS(SELECT 1 FROM parent_devices d JOIN parent_accounts p ON p.tenant_id=d.tenant_id AND p.id=d.parent_id WHERE d.id=? AND d.tenant_id=? AND d.parent_id=? AND d.generation=? AND d.revoked_at IS NULL AND d.expires_at>? AND p.status='active' AND "+activeLink+")":"";
+  const accountArgs=existing?[existing.id,existing.tenant_id,existing.parent_id,existing.generation,ts]:[];
+  const writes=[];
+  if(!existing)writes.push(stmt(c.env.DB,"INSERT INTO parent_accounts(id,tenant_id,display_name,phone_hash,phone_last4,created_at,verified_at,phone_number) SELECT ?,?,?,?,?,?,0,? WHERE "+guard,parentId,s.tenant_id,input.parent_name,hash,last4,ts,phone,...guardArgs));
+  writes.push(stmt(c.env.DB,"INSERT INTO parent_contacts(id,tenant_id,student_id,phone_hash,phone_last4,created_at) SELECT ?,?,?,?,?,? WHERE "+guard+accountGuard+" ON CONFLICT(tenant_id,student_id,phone_hash) DO NOTHING",contactId,s.tenant_id,s.id,hash,last4,ts,...guardArgs,...accountArgs));
+  writes.push(stmt(c.env.DB,"INSERT INTO parent_student_links(tenant_id,parent_id,student_id,contact_id,phone_hash,linked_at,consent_at) SELECT pc.tenant_id,?,pc.student_id,pc.id,pc.phone_hash,?,? FROM parent_contacts pc WHERE pc.tenant_id=? AND pc.student_id=? AND pc.phone_hash=? AND pc.revoked_at IS NULL AND "+guard+accountGuard+" AND EXISTS(SELECT 1 FROM parent_accounts p WHERE p.tenant_id=pc.tenant_id AND p.id=? AND p.phone_hash=pc.phone_hash AND p.status='active') ON CONFLICT(tenant_id,parent_id,student_id) DO NOTHING",parentId,ts,ts,s.tenant_id,s.id,hash,...guardArgs,...accountArgs,parentId));
+  if(!existing)writes.push(stmt(c.env.DB,"INSERT INTO parent_devices(id,tenant_id,parent_id,refresh_hash,created_at,last_seen_at,expires_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM parent_student_links l WHERE l.tenant_id=? AND l.parent_id=? AND l.student_id=? AND l.revoked_at IS NULL)",deviceId,s.tenant_id,parentId,refreshHash,ts,ts,PARENT_REFRESH_EXPIRES_AT,s.tenant_id,parentId,s.id));
+  const result=await c.env.DB.batch(writes);
+  if(existing){
+    const linked=await first(c.env.DB,"SELECT l.student_id FROM parent_student_links l JOIN parent_contacts pc ON pc.tenant_id=l.tenant_id AND pc.id=l.contact_id AND pc.student_id=l.student_id AND pc.phone_hash=l.phone_hash JOIN students s ON s.tenant_id=l.tenant_id AND s.id=l.student_id JOIN tenants t ON t.id=l.tenant_id WHERE l.tenant_id=? AND l.parent_id=? AND l.student_id=? AND l.revoked_at IS NULL AND "+contactLive,s.tenant_id,parentId,s.id);
+    if(!linked)fail(LOGIN_ERROR,401);
+    return c.json({ok:true});
+  }
+  if(result[result.length-1].meta.changes!==1)fail(LOGIN_ERROR,401);
   const d=await first<Device>(c.env.DB,deviceSelect+" AND d.id=?",now(),deviceId);
-  if(!d)fail(OTP_ERROR,401);
+  if(!d)fail(LOGIN_ERROR,401);
   return c.json(await issue(c,d,refresh),201);
 });
 parentApp.post("/refresh",async c=>{
@@ -186,7 +129,7 @@ parentApp.post("/refresh",async c=>{
   const input=await body(c,z.object({device_id:ID,refresh_token:REFRESH}).strict());
   sessionKey(c);
   const ts=now(),hash=await digest(input.refresh_token),next=token(),nextHash=await digest(next);
-  const r=await stmt(c.env.DB,"UPDATE parent_devices AS d SET refresh_hash=?,generation=generation+1,last_seen_at=?,expires_at=? WHERE d.id=? AND d.refresh_hash=? AND d.revoked_at IS NULL AND d.expires_at>? AND EXISTS(SELECT 1 FROM parent_accounts p WHERE p.id=d.parent_id AND p.tenant_id=d.tenant_id AND p.status='active') AND "+activeLink,nextHash,ts,ts+PARENT_REFRESH_IDLE_SECONDS,input.device_id,hash,ts).run();
+  const r=await stmt(c.env.DB,"UPDATE parent_devices AS d SET refresh_hash=?,generation=generation+1,last_seen_at=?,expires_at=? WHERE d.id=? AND d.refresh_hash=? AND d.revoked_at IS NULL AND d.expires_at>? AND EXISTS(SELECT 1 FROM parent_accounts p WHERE p.id=d.parent_id AND p.tenant_id=d.tenant_id AND p.status='active') AND "+activeLink,nextHash,ts,PARENT_REFRESH_EXPIRES_AT,input.device_id,hash,ts).run();
   if(r.meta.changes!==1)fail("Mobil sessiya tugagan. Qayta kiring.",401);
   const d=await first<Device>(c.env.DB,deviceSelect+" AND d.id=? AND d.refresh_hash=?",now(),input.device_id,nextHash);
   if(!d)fail("Mobil sessiya tugagan. Qayta kiring.",401);
@@ -195,7 +138,8 @@ parentApp.post("/refresh",async c=>{
 parentApp.get("/profile",async c=>{
   const d=await parentSession(c);
   const children=await rows(c.env.DB,"SELECT s.id,s.name,s.group_id,g.name group_name FROM parent_student_links l JOIN parent_contacts pc ON pc.tenant_id=l.tenant_id AND pc.id=l.contact_id AND pc.student_id=l.student_id AND pc.phone_hash=l.phone_hash JOIN students s ON s.tenant_id=l.tenant_id AND s.id=l.student_id JOIN tenants t ON t.id=l.tenant_id LEFT JOIN groups g ON g.tenant_id=s.tenant_id AND g.id=s.group_id WHERE l.tenant_id=? AND l.parent_id=? AND l.revoked_at IS NULL AND "+contactLive+" ORDER BY s.name",d.tenant_id,d.parent_id);
-  return c.json({parent:{id:d.parent_id,name:d.display_name,phone_last4:d.phone_last4},children});
+  const info=await first<{phone_number:string|null}>(c.env.DB,"SELECT phone_number FROM parent_accounts WHERE tenant_id=? AND id=?",d.tenant_id,d.parent_id);
+  return c.json({parent:{id:d.parent_id,name:d.display_name,phone_last4:d.phone_last4,phone_number:info?.phone_number??null},children});
 });
 parentApp.post("/logout",async c=>{
   // Revoke using the current refresh credential even when access JWT has expired.

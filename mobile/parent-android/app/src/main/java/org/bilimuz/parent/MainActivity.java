@@ -71,12 +71,13 @@ public final class MainActivity extends Activity {
   EditText phone=field("Telefon raqami",InputType.TYPE_CLASS_PHONE);phone.setText("+998");
   EditText parent=field("Ota-onaning ism-familiyasi",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_WORDS);
   CheckBox consent=new CheckBox(this);consent.setText("Farzandimning ta’lim ma’lumotlarini kuzatishga roziman.");consent.setTextColor(ink);add(content,consent,12);
-  add(content,button("Davom etish",true,()->{
+  add(content,button("Kirish",true,()->{
    if(val(code).isEmpty()||val(student).length()<2||val(parent).length()<2||val(phone).length()<9||!consent.isChecked()){message("Barcha maydonlarni to‘ldiring va rozilikni belgilang.",true);return;}
    final String c=val(code),n=val(student),p=val(phone),pn=val(parent);
-   challenge(token->run(()->api.start(ParentApi.obj("student_code",c,"student_name",n,"phone",p,"parent_name",pn,"consent",true,"turnstile_token",token)),r->verify(r.optString("challenge_id"))));
+   final boolean linkExisting=profile!=null;
+   challenge(token->run(()->{api.start(ParentApi.obj("student_code",c,"student_name",n,"phone",p,"parent_name",pn,"consent",true,"turnstile_token",token),linkExisting);return true;},r->loadProfile()));
   }),12);
-  caption("Profil faqat tasdiqlangan ota-ona kontaktiga ulanadi. Telefon raqami oddiy xabarlar yuborish uchun ishlatilmaydi.");
+  caption("Telefon raqami faqat ma’lumot uchun. O‘quvchi kodi va F.I.Sh. mos bo‘lsa, profil ochiladi.");
   add(content,button("Saqlangan sessiyani qayta ochish",false,()->run(()->api.restore(),ok->{if(ok)loadProfile();else message("Saqlangan sessiya yo‘q.",false);})),0);
  }
  private void challenge(Consumer<String> done){
@@ -96,15 +97,9 @@ public final class MainActivity extends Activity {
   dialog.setOnDismissListener(d->{web.stopLoading();web.destroy();});
   dialog.show();dialog.getWindow().setLayout(-1,dp(440));web.loadUrl(ParentApi.ORIGIN+"/parent-verify.html");
  }
- private void verify(String challenge){
-  shell("Telefonni tasdiqlash");caption("Bir martalik tasdiqlash kodini kiriting. Kod 5 daqiqa amal qiladi.");
-  EditText otp=field("Tasdiqlash kodi",InputType.TYPE_CLASS_NUMBER);
-  add(content,button("Profilni ochish",true,()->{String value=val(otp);if(!value.matches("[0-9]{6}")){message("6 raqamli kod kiriting.",true);return;}run(()->{api.verify(challenge,value);return true;},ok->loadProfile());}),10);
-  add(content,button("Orqaga",false,this::login),0);
- }
  private JSONArray array(JSONObject o,String key){JSONArray a=o==null?null:o.optJSONArray(key);return a==null?new JSONArray():a;}
  private String display(JSONObject o,String key){return o==null||o.isNull(key)?"—":o.optString(key,"—");}
- private void loadProfile(){run(()->api.get("/profile"),p->{profile=p;JSONArray children=array(p,"children");boolean found=false;for(int i=0;i<children.length();i++)if(childId.equals(children.optJSONObject(i).optString("id")))found=true;if(!found)childId=children.length()>0?children.optJSONObject(0).optString("id"):"";tab="home";navigate(tab);});}
+ private void loadProfile(){run(()->{try{return api.get("/profile");}catch(ParentApi.ApiError e){if(e.status==401){api.forget();return null;}throw e;}},p->{if(p==null){profile=null;overview=null;childId="";login();return;}profile=p;JSONArray children=array(p,"children");boolean found=false;for(int i=0;i<children.length();i++)if(childId.equals(children.optJSONObject(i).optString("id")))found=true;if(!found)childId=children.length()>0?children.optJSONObject(0).optString("id"):"";tab="home";navigate(tab);});}
  private String path(String part){return "/children/"+Uri.encode(childId)+"/"+part;}
  private void navigation(){
   LinearLayout row=horizontal();String[] labels={"Bosh","Vazifalar","Natijalar","To‘lov","Profil"},ids={"home","tasks","results","tuition","profile"};
@@ -144,5 +139,5 @@ public final class MainActivity extends Activity {
  private void renderTasks(JSONObject r){JSONArray a=array(r,"items");if(a.length()==0)caption("Hozircha uy vazifalari yo‘q.");for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);LinearLayout c=card(display(x,"title"));detail(c,display(x,"description"));detail(c,"Muddat: "+date(x.optLong("due_at")));String state=x.optString("submission_status");detail(c,"graded".equals(state)?"Baholangan":"submitted".equals(state)?"Topshirilgan":"returned".equals(state)?"Qaytarilgan":"Topshirish holati: "+(x.isNull("submission_status")?"Topshirilmagan":state));if(!x.isNull("score"))detail(c,"Baho: "+display(x,"score")+"/"+display(x,"max_score"));if(!x.isNull("feedback"))detail(c,display(x,"feedback"));}}
  private void renderResults(JSONObject r){JSONArray a=array(r,"items");if(a.length()==0)caption("E’lon qilingan test natijalari yo‘q.");for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);LinearLayout c=card(display(x,"title"));add(c,text(display(x,"percentage")+"%",26,green,true),4);detail(c,"To‘g‘ri: "+display(x,"correct_count")+"  ·  Xato: "+display(x,"incorrect_count")+"  ·  Javobsiz: "+display(x,"unanswered_count"));detail(c,"Ball: "+display(x,"score")+"/"+display(x,"max_score")+"  ·  "+x.optLong("duration_seconds")+" soniya");detail(c,date(x.optLong("submitted_at")));}}
  private void renderTuition(JSONObject r){JSONArray a=array(r,"items");if(a.length()==0)caption("Oylik to‘lov hali belgilanmagan.");for(int i=0;i<a.length();i++){JSONObject x=a.optJSONObject(i);LinearLayout c=card(display(x,"billing_month"));String state=x.optString("status");String label=x.optBoolean("exempt")?"To‘lovdan ozod":"paid".equals(state)?"To‘langan":"partial".equals(state)?"Qisman to‘langan":"overdue".equals(state)?"Muddati o‘tgan":"To‘lanmagan";add(c,text(label,15,x.optLong("balance_uzs")==0?green:0xffa25e15,true),8);add(c,text(money(x.optLong("balance_uzs")),28,ink,true),3);detail(c,"Qolgan to‘lov");detail(c,"Oylik narx: "+money(x.optLong("amount_uzs")));if(x.optLong("discount_uzs")>0)detail(c,"Yutuq chegirmasi: −"+money(x.optLong("discount_uzs"))+" · "+display(x,"discount_reason"));detail(c,"Yakuniy summa: "+money(x.optLong("total_uzs")));detail(c,"To‘langan: "+money(x.optLong("paid_uzs")));if(x.optBoolean("exempt"))detail(c,display(x,"exemption_reason"));else detail(c,"Muddat: "+display(x,"due_date"));}}
- private void renderProfile(){JSONObject p=profile.optJSONObject("parent");LinearLayout c=card(display(p,"name"));detail(c,"Telefon: +998 ••••• "+display(p,"phone_last4"));JSONArray children=array(profile,"children");for(int i=0;i<children.length();i++)detail(c,display(children.optJSONObject(i),"name"));caption("Sessiya Android Keystore yordamida himoyalangan holda saqlanadi.");add(content,button("Farzand qo‘shish",false,this::login),9);add(content,button("Chiqish",false,()->new AlertDialog.Builder(this).setMessage("Ushbu qurilma sessiyasini bekor qilasizmi?").setPositiveButton("Chiqish",(d,w)->run(()->{api.logout();return true;},ok->{profile=null;overview=null;childId="";login();})).setNegativeButton("Bekor qilish",null).show()),0);}
+ private void renderProfile(){JSONObject p=profile.optJSONObject("parent");LinearLayout c=card(display(p,"name"));detail(c,"Telefon: "+(p.isNull("phone_number")?"+998 ••••• "+display(p,"phone_last4"):display(p,"phone_number")));JSONArray children=array(profile,"children");for(int i=0;i<children.length();i++)detail(c,display(children.optJSONObject(i),"name"));caption("Sessiya Android Keystore yordamida himoyalangan holda saqlanadi.");add(content,button("Farzand qo‘shish",false,this::login),9);add(content,button("Chiqish",false,()->new AlertDialog.Builder(this).setMessage("Ushbu qurilma sessiyasini bekor qilasizmi?").setPositiveButton("Chiqish",(d,w)->run(()->{api.logout();return true;},ok->{profile=null;overview=null;childId="";login();})).setNegativeButton("Bekor qilish",null).show()),0);}
 }

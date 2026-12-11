@@ -31,8 +31,13 @@ final class ParentApi {
    return value;
   }finally{conn.disconnect();}
  }
- JSONObject start(JSONObject input)throws Exception{return request("/registration/start",input,null);}
- void verify(String challenge,String otp)throws Exception{setSession(request("/registration/verify",obj("challenge_id",challenge,"otp",otp),null));}
+ void start(JSONObject input,boolean linkExisting)throws Exception{
+  if(linkExisting){
+   if(session==null)throw new ApiError(401,"Qayta kiring");
+   if(session.optLong("expires_at")<System.currentTimeMillis()/1000+45)refresh();
+   request("/registration/start",input,session.getString("access_token"));
+  }else setSession(request("/registration/start",input,null));
+ }
  private void refresh()throws Exception{
   if(session==null)throw new ApiError(401,"Qayta kiring");
   try{setSession(request("/refresh",obj("device_id",session.getString("device_id"),"refresh_token",session.getString("refresh_token")),null));}

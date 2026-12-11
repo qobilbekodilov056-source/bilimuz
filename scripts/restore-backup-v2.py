@@ -143,7 +143,7 @@ try:
             )
         ]
 
-        added_nullable = {"assignments": "target_student_id", "archived_results": "student_id"}.get(table)
+        added_nullable = {"assignments": "target_student_id", "archived_results": "student_id", "parent_accounts": "phone_number"}.get(table)
         for row in data[table]:
             if added_nullable and isinstance(row, dict) and set(row) == set(columns) - {added_nullable}:
                 row[added_nullable] = None
