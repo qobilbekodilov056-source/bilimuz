@@ -1,0 +1,42 @@
+import {describe,it,expect,beforeAll,afterAll} from "vitest";
+import {harness} from "./harness.mjs";
+
+describe("recurring tuition and quick payment safety",()=>{
+ let h,a,b;
+ beforeAll(async()=>{h=await harness({parent:true});a=await h.seedTeacher("Auto Tuition A");b=await h.seedTeacher("Auto Tuition B");});
+ afterAll(async()=>{await h?.close();});
+ it("creates invoices once, honors scope precedence and protects payment revisions",async()=>{
+  const root="/api/v2/teacher";
+  const req=(t,path,method="GET",data)=>h.request(root+path,{...t,method,data});
+  const group=async t=>{const r=await req(t,"/groups","POST",{name:"Automation Group"});expect(r.status).toBe(201);return r.data.id;};
+  const ga=await group(a),gb=await group(b);
+  const student=async(t,name,g)=>{const r=await req(t,"/students","POST",{name,group_id:g});expect(r.status).toBe(201);return r.data.id;};
+  const general=await student(a,"General Student",null),grouped=await student(a,"Group Student",ga),exempt=await student(a,"Exempt Student",ga),foreign=await student(b,"Foreign Student",gb);
+  const month=new Date(Date.now()+5*3600000).toISOString().slice(0,7);
+  const base="/parent-center/tuition/automation";
+  const rule={scope_type:"all",scope_id:"",enabled:true,amount_uzs:200000,create_day:1,due_day:20,create_time:"00:00",include_new:true,exempt:false,effective_month:month};
+  expect((await req(a,base,"PUT",rule)).status).toBe(200);
+  expect((await req(a,base,"PUT",{...rule,scope_type:"group",scope_id:ga,amount_uzs:180000})).status).toBe(200);
+  expect((await req(a,base,"PUT",{...rule,scope_type:"student",scope_id:exempt,amount_uzs:0,exempt:true})).status).toBe(200);
+  expect((await req(a,base,"PUT",{...rule,scope_type:"group",scope_id:gb})).status).toBe(404);
+  const run=()=>req(a,base+"/run","POST",{});
+  expect((await run()).data).toMatchObject({changed:3});
+  expect((await run()).data).toMatchObject({changed:0});
+  const path=id=>"/parent-center/students/"+id+"/tuition";
+  const list=async(t,id)=>(await req(t,path(id))).data.items;
+  expect((await list(a,general))[0]).toMatchObject({amount_uzs:200000,revision:1});
+  expect((await list(a,grouped))[0]).toMatchObject({amount_uzs:180000});
+  expect((await list(a,exempt))[0]).toMatchObject({exempt:true,balance_uzs:0});
+  expect(await list(b,foreign)).toHaveLength(0);
+  const receive=path(general)+"/"+month+"/receive";
+  const payment={amount_uzs:80000,expected_revision:1};
+  const first=await req(a,receive,"POST",payment);
+  expect(first.status).toBe(200);expect(first.data).toMatchObject({paid_uzs:80000,balance_uzs:120000,revision:2});
+  expect((await req(a,receive,"POST",payment)).status).toBe(409);
+  expect((await req(a,receive,"POST",{amount_uzs:120001,expected_revision:2})).status).toBe(409);
+  expect((await req(a,receive,"POST",{amount_uzs:120000,expected_revision:2})).data).toMatchObject({paid_uzs:200000,balance_uzs:0,status:"paid"});
+  const history=await req(a,path(general)+"/"+month+"/history");
+  expect(history.status).toBe(200);expect(history.data.items.map(r=>r.paid_uzs)).toEqual([200000,80000]);
+  expect((await req(b,receive,"POST",payment)).status).toBe(404);
+ },60000);
+});
