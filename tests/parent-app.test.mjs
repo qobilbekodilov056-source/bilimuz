@@ -83,6 +83,9 @@ it("records monthly tuition, isolates parents and handles full payments and exem
  const paid=await write({...record,paid_uzs:240000,expected_revision:1});
  expect(paid.status,paid.text).toBe(200);
  expect(paid.data).toMatchObject({status:"paid",balance_uzs:0,reminder:null});
+ expect((await write({...record,paid_uzs:240000,expected_revision:1})).status).toBe(409);
+ const audited=(await h.db.prepare("SELECT previous_paid_uzs,paid_uzs,revision FROM tuition_payment_audit WHERE tenant_id=? AND student_id=? AND billing_month=? ORDER BY revision").bind(a.tid,"parent-child-a","2026-12").all()).results;
+ expect(audited).toEqual([{previous_paid_uzs:0,paid_uzs:100000,revision:1},{previous_paid_uzs:100000,paid_uzs:240000,revision:2}]);
  const exempt=await h.request(path+"/2027-01",{...a,method:"PUT",data:{...record,due_date:"2027-01-25",paid_uzs:0,exempt:true,exemption_reason:"Scholarship"}});
  expect(exempt.status,exempt.text).toBe(200);
  expect(exempt.data).toMatchObject({status:"exempt",balance_uzs:0,reminder:null});

@@ -26,7 +26,7 @@ it("deduplicates tuition reminders, delivers once per active device, and hides s
  expect((await h.request(path,{...a,method:"PUT",data:{...record,paid_uzs:300000,expected_revision:1}})).status).toBe(200);
  expect((await parentInbox(env,a.tid,"notice-child",v.parent.id)).some(e=>e.title==="Bugun to‘lov kuni")).toBe(false);
  await runParentNotifications(env);expect(sendParentPush).toHaveBeenCalledTimes(4);
- expect((await parentInbox(env,a.tid,"notice-child",v.parent.id))[0]).toMatchObject({title:"Oylik to‘lov tasdiqlandi"});
+ expect(await parentInbox(env,a.tid,"notice-child",v.parent.id)).toEqual(expect.arrayContaining([expect.objectContaining({title:"Oylik to‘lov tasdiqlandi"})]));
 },60000);
 it("enforces parent chat policy, signed announcements, teacher tenant isolation and revocation",async()=>{
  h=await harness({chat:true,parent:true});

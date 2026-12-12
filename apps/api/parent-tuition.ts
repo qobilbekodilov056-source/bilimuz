@@ -40,12 +40,12 @@ export async function saveTuition(c:Ctx,tenant:string,student:string,month:strin
  const ts=now(),actor=c.get("principal").userId;
  const fields=[d.due_date,d.amount_uzs,d.discount_uzs,d.discount_uzs>0?d.discount_reason:"",d.paid_uzs,d.exempt?1:0,d.exempt?d.exemption_reason:"",actor];
  const live="EXISTS(SELECT 1 FROM students s JOIN tenants t ON t.id=s.tenant_id WHERE s.id=? AND s.tenant_id=? AND s.status='active' AND t.status='active')";
- const r=d.expected_revision===0?
- await stmt(c.env.DB,"INSERT INTO parent_tuition(id,tenant_id,student_id,billing_month,due_date,amount_uzs,discount_uzs,discount_reason,paid_uzs,exempt,exemption_reason,updated_by,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE "+live+" ON CONFLICT(tenant_id,student_id,billing_month) DO NOTHING",id(),tenant,student,month,...fields,ts,ts,student,tenant).run():
- await stmt(c.env.DB,"UPDATE parent_tuition SET due_date=?,amount_uzs=?,discount_uzs=?,discount_reason=?,paid_uzs=?,exempt=?,exemption_reason=?,updated_by=?,updated_at=?,revision=revision+1 WHERE tenant_id=? AND student_id=? AND billing_month=? AND revision=? AND "+live,...fields,ts,tenant,student,month,d.expected_revision,student,tenant).run();
- if(r.meta.changes!==1)fail("To‘lov ma’lumoti o‘zgargan yoki o‘quvchi faol emas. Yangilang.",409);
- const item=await first<TuitionRecord>(c.env.DB,"SELECT "+columns+" FROM parent_tuition WHERE tenant_id=? AND student_id=? AND billing_month=?",tenant,student,month);
- return tuitionView(item!);
+ // D1 meta.changes can include trigger side effects. RETURNING identifies only the invoice written.
+ const item=d.expected_revision===0?
+ await first<TuitionRecord>(c.env.DB,"INSERT INTO parent_tuition(id,tenant_id,student_id,billing_month,due_date,amount_uzs,discount_uzs,discount_reason,paid_uzs,exempt,exemption_reason,updated_by,created_at,updated_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE "+live+" ON CONFLICT(tenant_id,student_id,billing_month) DO NOTHING RETURNING "+columns,id(),tenant,student,month,...fields,ts,ts,student,tenant):
+ await first<TuitionRecord>(c.env.DB,"UPDATE parent_tuition SET due_date=?,amount_uzs=?,discount_uzs=?,discount_reason=?,paid_uzs=?,exempt=?,exemption_reason=?,updated_by=?,updated_at=?,revision=revision+1 WHERE tenant_id=? AND student_id=? AND billing_month=? AND revision=? AND "+live+" RETURNING "+columns,...fields,ts,tenant,student,month,d.expected_revision,student,tenant);
+ if(!item)fail("To‘lov ma’lumoti o‘zgargan yoki o‘quvchi faol emas. Yangilang.",409);
+ return tuitionView(item);
 }
 
 /** Apply a single monthly price atomically to every eligible active student.
