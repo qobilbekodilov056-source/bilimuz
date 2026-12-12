@@ -3199,9 +3199,9 @@ export function StorePage({ publicView = false }: { publicView?: boolean }) {
               />
             </div>
           ) : (
-            <div className="cards-grid">
+            <div className="cards-grid market-test-grid">
               {marketCards.data.items.map((c: any) => (
-                <article className="panel test-card" key={c.slug}>
+                <article className="panel test-card market-test-card" key={c.slug}>
                   <div className="test-card-top">
                     <Pill tone="green">{c.category || "Market testi"}</Pill>
                     <small className="muted">{c.author_name}</small>
@@ -3221,10 +3221,9 @@ export function StorePage({ publicView = false }: { publicView?: boolean }) {
                     <span>{c.duration_minutes} daqiqa</span>
                     <span>{c.pass_percent}% o‘tish</span>
                   </div>
-                  <div className="actions">
+                  <div className={`actions market-test-actions${publicView ? "" : " market-test-actions-studio"}`}>
                     <Link
                       className="btn primary"
-                      style={{ flex: 1 }}
                       to={"/practice/" + encodeURIComponent(c.slug)}
                     >
                       Testni yechish

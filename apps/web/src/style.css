@@ -8318,3 +8318,54 @@ dialog::-webkit-scrollbar,
 @media(max-width:540px){.aligned-test-cards .fixed-card-actions .btn{height:38px}}
 .lp-parent-download{scroll-margin-top:90px}
 .lp-parent-hero-link{display:inline-flex;align-items:center;gap:7px;margin-top:12px;font-weight:600}
+
+/* Store test cards: keep the action row anchored regardless of optional rewards or text length. */
+.market-test-grid { align-items: stretch; }
+.market-test-grid .market-test-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 10px;
+}
+.market-test-card .test-card-top {
+  gap: 8px;
+  align-items: flex-start;
+  margin-bottom: 8px;
+}
+.market-test-card .test-card-top .pill,
+.market-test-card .test-card-top small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.market-test-card .test-card-top small { text-align: right; }
+.market-test-card h2,
+.market-test-card > p { margin: 0; overflow-wrap: anywhere; }
+.market-test-card h2 { line-height: 1.4; min-height: 2.8em; }
+.market-test-card > p { line-height: 1.5; min-height: 3em; }
+.market-test-card .card-reward { align-self: flex-start; margin: 0; overflow-wrap: anywhere; }
+.market-test-card .card-reward svg { flex-shrink: 0; }
+.market-test-card .market-card-stats { margin-top: auto; margin-bottom: 0; }
+.market-test-card .test-card-details { margin-bottom: 8px; }
+.market-test-card .market-test-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(96px, 36%);
+  align-items: stretch;
+  gap: 8px;
+}
+.market-test-card .market-test-actions-studio {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.market-test-card .market-test-actions-studio > .primary { grid-column: 1 / -1; }
+.market-test-card .market-test-actions > .btn {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
