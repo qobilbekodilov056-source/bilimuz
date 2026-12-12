@@ -44,3 +44,33 @@ export async function saveTuition(c:Ctx,tenant:string,student:string,month:strin
  const item=await first<TuitionRecord>(c.env.DB,"SELECT "+columns+" FROM parent_tuition WHERE tenant_id=? AND student_id=? AND billing_month=?",tenant,student,month);
  return tuitionView(item!);
 }
+
+/** Apply a single monthly price atomically to every eligible active student.
+ * Existing payment, discount and exemption records are never overwritten. */
+export const bulkTuitionInput=z.object({
+ billing_month:tuitionMonth,
+ due_date:z.string().refine(validCalendarDate),
+ amount_uzs:money.refine(v=>v>0),
+ group_id:z.string().min(1).max(120).nullable().default(null),
+ update_unpaid:z.boolean().default(false),
+}).strict();
+export async function bulkSetTuition(c:Ctx,tenant:string,d:z.infer<typeof bulkTuitionInput>){
+ const ts=now(),actor=c.get("principal").userId;
+ const scope="FROM students s JOIN tenants t ON t.id=s.tenant_id AND t.status='active' WHERE s.tenant_id=? AND s.status='active' AND (? IS NULL OR s.group_id=?)";
+ const scopeArgs=[tenant,d.group_id,d.group_id];
+ const result=await c.env.DB.batch([
+  stmt(c.env.DB,"SELECT COUNT(*) AS total "+scope,...scopeArgs),
+  stmt(c.env.DB,`INSERT INTO parent_tuition(id,tenant_id,student_id,billing_month,due_date,amount_uzs,discount_uzs,discount_reason,paid_uzs,exempt,exemption_reason,updated_by,created_at,updated_at)
+  SELECT lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||'-8'||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))),
+    s.tenant_id,s.id,?,?,?,0,'',0,0,'',?,?,? ${scope}
+  ON CONFLICT(tenant_id,student_id,billing_month) DO UPDATE SET
+    amount_uzs=excluded.amount_uzs,due_date=excluded.due_date,updated_by=excluded.updated_by,updated_at=excluded.updated_at,revision=parent_tuition.revision+1
+  WHERE ?=1 AND parent_tuition.paid_uzs=0 AND parent_tuition.discount_uzs=0 AND parent_tuition.exempt=0
+    AND parent_tuition.amount_uzs>0 AND parent_tuition.revision<2147483647
+    AND (parent_tuition.amount_uzs<>excluded.amount_uzs OR parent_tuition.due_date<>excluded.due_date)`,
+    d.billing_month,d.due_date,d.amount_uzs,actor,ts,ts,...scopeArgs,d.update_unpaid?1:0),
+ ]);
+ const total=Number((result[0].results[0] as {total:number}).total);
+ const changed=result[1].meta.changes;
+ return {total,changed,unchanged:total-changed,billing_month:d.billing_month};
+}

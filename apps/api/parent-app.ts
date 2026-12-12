@@ -6,7 +6,7 @@ import type { AppEnv,Ctx } from "./types";
 import { guardStudentLookup,invalidStudentLookup } from "./student-security";
 import { normalizeParentPhone,parentNameMatches,PARENT_ACCESS_SECONDS,PARENT_REFRESH_EXPIRES_AT } from "./parent-policy";
 
-import { listTuition,saveTuition,tuitionInput,tuitionMonth,tashkentDate } from "./parent-tuition";
+import { listTuition,saveTuition,tuitionInput,tuitionMonth,tashkentDate,bulkTuitionInput,bulkSetTuition } from "./parent-tuition";
 import { groupLadder } from "./student-ladder";
 import {chatReady,firebase} from "./chat-firebase";
 import {proof,readMessage,type Message} from "./chat";
@@ -72,7 +72,7 @@ parentTeacher.get("/overview",async c=>{
  if(!tenant)fail("O‘qituvchi sessiyasi talab qilinadi",403);
  c.header("Cache-Control","no-store");
  const offset=z.coerce.number().int().min(0).max(1000000).parse(c.req.query("offset")||"0");
- const today=tashkentDate(),month=today.slice(0,7);
+ const today=tashkentDate(),month=tuitionMonth.parse(c.req.query("month")||today.slice(0,7));
  const cte=`WITH roster AS (
  SELECT s.id,s.name,s.group_id,g.name group_name,
  (SELECT COUNT(DISTINCT l.parent_id) FROM parent_student_links l
@@ -178,6 +178,14 @@ parentApp.post("/logout",async c=>{
   return c.json({ok:true});
 });
 
+parentTeacher.post("/tuition/bulk",async c=>{
+ const tenant=c.get("principal").tenantId;
+ if(!tenant)fail("O‘qituvchi sessiyasi talab qilinadi",403);
+ const d=await body(c,bulkTuitionInput);
+ if(d.group_id)await scoped(c,"groups",d.group_id);
+ await rate(c,"teacher-bulk-tuition",10,60,c.get("principal").userId);
+ return c.json(await bulkSetTuition(c,tenant,d));
+});
 parentTeacher.get("/students/:id/tuition",async c=>{
  const s=await scoped(c,"students",ID.parse(c.req.param("id")));
  return c.json(await listTuition(c,s.tenant_id,s.id));

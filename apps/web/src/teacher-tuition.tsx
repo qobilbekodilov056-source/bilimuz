@@ -50,17 +50,20 @@ function TuitionEditor({path,month,row,onSave}:{path:string;month:string;row:Tui
  <button className="btn primary" disabled={busy}>{busy?"Saqlanmoqda…":"Saqlash"}</button>
  </form>;
 }
-export function TeacherTuitionDialog({student,close}:{student:{id:string;name:string};close:()=>void}){
+export function TuitionPeriod({month,onChange}:{month:string;onChange:(month:string)=>void}){
+ return <div className="tuition-period">
+ <Field label="To‘lov oyi"><select value={month.slice(5)} onChange={e=>onChange(month.slice(0,4)+"-"+e.target.value)}>{months.map((name,i)=><option key={name} value={String(i+1).padStart(2,"0")}>{name}</option>)}</select></Field>
+ <Field label="Yil"><select value={month.slice(0,4)} onChange={e=>onChange(e.target.value+"-"+month.slice(5))}>{years.map(y=><option key={y} value={y}>{y}</option>)}</select></Field>
+ </div>;
+}
+export function TeacherTuitionDialog({student,close,initialMonth}:{student:{id:string;name:string};close:()=>void;initialMonth?:string}){
  const path="/api/v2/teacher/parent-center/students/"+encodeURIComponent(student.id)+"/tuition";
  const data=useData<{items:Tuition[];today:string}>(path);
- const [month,setMonth]=useState(new Date(Date.now()+5*3600000).toISOString().slice(0,7));
+ const [month,setMonth]=useState(initialMonth||new Date(Date.now()+5*3600000).toISOString().slice(0,7));
  const items=data.data?.items||[],row=items.find(x=>x.billing_month===month);
  return <Modal title={"Oylik to‘lovlar · "+student.name} close={close} className="tuition-modal">
  {data.loading?<Busy/>:data.error?<ErrorBox error={data.error} retry={data.reload}/>:<>
- <div className="tuition-period">
- <Field label="To‘lov oyi"><select value={month.slice(5)} onChange={e=>setMonth(month.slice(0,4)+"-"+e.target.value)}>{months.map((name,i)=><option key={name} value={String(i+1).padStart(2,"0")}>{name}</option>)}</select></Field>
- <Field label="Yil"><select value={month.slice(0,4)} onChange={e=>setMonth(e.target.value+"-"+month.slice(5))}>{years.map(y=><option key={y} value={y}>{y}</option>)}</select></Field>
- </div>
+ <TuitionPeriod month={month} onChange={setMonth}/>
  <TuitionEditor key={month+":"+(row?.revision||0)} path={path} month={month} row={row} onSave={data.reload}/>
  {items.length>0&&<details className="tuition-history"><summary>To‘lovlar tarixi ({items.length})</summary>{items.map(r=><button key={r.billing_month} type="button" className="tuition-history-row" onClick={()=>setMonth(r.billing_month)}><strong>{r.billing_month}</strong><span>{label(r.status)}</span><span>{money(r.balance_uzs)}</span></button>)}</details>}
  </>}
