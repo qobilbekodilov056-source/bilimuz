@@ -1612,6 +1612,7 @@ teacher.post("/market-cards/:slug/copy", async (c) => {
     slug,
   );
   if (!card) fail("Market test kartasi topilmadi", 404);
+  if(JSON.parse(card.settings_json||"{}").tuition_reward)fail("Chegirmali test faqat o‘z workspace ichida ishlaydi",403);
 
   const qRows = await rows(
     c.env.DB,

@@ -276,7 +276,8 @@ async function childActivity(c:Ctx,s:Awaited<ReturnType<typeof linkedChild>>){
  "SELECT a.id,a.title,a.due_at,a.max_score,a.created_at,sub.status submission_status,sub.score,sub.graded_at FROM assignments a LEFT JOIN assignment_submissions sub ON sub.tenant_id=a.tenant_id AND sub.assignment_id=a.id AND sub.student_id=? WHERE a.tenant_id=? AND a.status<>'archived' AND (a.group_id IS NULL OR a.group_id=?) AND (a.target_student_id IS NULL OR a.target_student_id=?) ORDER BY a.created_at DESC LIMIT 50",s.id,s.tenant_id,s.group_id,s.id);
  const results=await rows<{id:string;title:string;percentage:number;score:number;max_score:number;submitted_at:number}>(c.env.DB,
  "SELECT a.id,ca.title,a.percentage,a.score,a.max_score,a.submitted_at FROM attempts a JOIN cards ca ON ca.tenant_id=a.tenant_id AND ca.id=a.card_id WHERE a.tenant_id=? AND a.student_id=? AND a.status='submitted' AND CASE WHEN json_valid(ca.settings_json) THEN json_extract(ca.settings_json,'$.show_results')=1 ELSE 0 END ORDER BY a.submitted_at DESC LIMIT 30",s.tenant_id,s.id);
- const tuition=(await listTuition(c,s.tenant_id,s.id)).items.slice(0,6);
+ const finance=await listTuition(c,s.tenant_id,s.id);
+ const tuition=finance.items.slice(0,6);
  const items:{id:string;kind:"assignment"|"result"|"tuition";title:string;body:string;ts:number}[]=[];
  for(const a of tasks){
   const graded=a.submission_status==="graded";
@@ -285,6 +286,7 @@ async function childActivity(c:Ctx,s:Awaited<ReturnType<typeof linkedChild>>){
  }
  for(const a of results)items.push({id:"result:"+a.id,kind:"result",title:"Test natijasi",body:a.title+" · "+a.percentage+"% · "+a.score+"/"+a.max_score+" ball",ts:a.submitted_at*1000});
  for(const a of tuition)items.push({id:"tuition:"+a.id,kind:"tuition",title:a.exempt?"To‘lovdan ozod":a.status==="paid"?"To‘lov tasdiqlandi":a.status==="overdue"?"To‘lov muddati o‘tdi":"Oylik to‘lov",body:a.billing_month+" · "+(a.exempt?"Imtiyoz":a.status==="paid"?"To‘langan":"Qoldiq: "+a.balance_uzs+" so‘m · "+a.due_date),ts:a.updated_at*1000});
+ for(const p of finance.prizes.slice(0,12))if(p.status==="pending"||p.status==="applied")items.push({id:"prize:"+p.card_id,kind:"tuition",title:"Test yutug‘i",body:p.card_title+" · "+p.percent+"% · "+p.billing_month+" oyi"+(p.status==="applied"?" · "+p.applied_uzs+" so‘m qo‘llandi":""),ts:Number(p.decided_at)*1000});
  return items.sort((a,b)=>a.ts-b.ts||a.id.localeCompare(b.id)).slice(-80);
 }
 parentApp.get("/children/:id/activity",async c=>{

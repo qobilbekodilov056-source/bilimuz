@@ -38,11 +38,47 @@ export async function collectTuitionNotices(env:Bindings){
  WHERE NOT EXISTS(SELECT 1 FROM parent_notice_events n WHERE n.id='tuition:'||q.id||':'||q.due_date||':'||q.stage)
  ORDER BY q.due_date DESC LIMIT 200`,ts,ts+3*86400,today,today,today,today).run();
 }
+export async function collectFinancialNotices(env:Bindings){
+ const since=now()-3*86400;
+ await env.DB.batch([
+  stmt(env.DB,`INSERT OR IGNORE INTO parent_notice_events(id,tenant_id,student_id,kind,source_id,stage,created_at,expires_at)
+  SELECT 'invoice:'||r.id,r.tenant_id,r.student_id,'tuition',r.id,'invoice_created',r.created_at,r.created_at+3*86400
+  FROM parent_tuition r JOIN students s ON s.tenant_id=r.tenant_id AND s.id=r.student_id JOIN tenants t ON t.id=r.tenant_id
+  WHERE r.created_at>? AND r.exempt=0 AND r.amount_uzs>0 AND s.status='active' AND t.status='active'
+  AND NOT EXISTS(SELECT 1 FROM parent_notice_events n WHERE n.id='invoice:'||r.id)
+  ORDER BY r.created_at LIMIT 200`,since),
+  stmt(env.DB,`INSERT OR IGNORE INTO parent_notice_events(id,tenant_id,student_id,kind,source_id,stage,created_at,expires_at)
+  SELECT 'payment:'||a.id,a.tenant_id,a.student_id,'tuition',a.id,'payment_recorded',a.created_at,a.created_at+3*86400
+  FROM tuition_payment_audit a JOIN students s ON s.tenant_id=a.tenant_id AND s.id=a.student_id JOIN tenants t ON t.id=a.tenant_id
+  WHERE a.created_at>? AND s.status='active' AND t.status='active'
+  AND NOT EXISTS(SELECT 1 FROM parent_notice_events n WHERE n.id='payment:'||a.id)
+  ORDER BY a.created_at LIMIT 200`,since),
+  stmt(env.DB,`INSERT OR IGNORE INTO parent_notice_events(id,tenant_id,student_id,kind,source_id,stage,created_at,expires_at)
+  SELECT 'prize:'||p.card_id,p.tenant_id,p.student_id,'tuition',p.card_id,'prize_won',p.decided_at,p.decided_at+3*86400
+  FROM tuition_prizes p JOIN students s ON s.tenant_id=p.tenant_id AND s.id=p.student_id JOIN tenants t ON t.id=p.tenant_id
+  WHERE p.decided_at>? AND p.status IN ('pending','applied') AND s.status='active' AND t.status='active'
+  AND NOT EXISTS(SELECT 1 FROM parent_notice_events n WHERE n.id='prize:'||p.card_id)
+  ORDER BY p.decided_at LIMIT 200`,since),
+ ]);
+}
 async function currentNotice(env:Bindings,e:Event){
  if(e.kind==="tuition"){
+  if(e.stage==="prize_won"){
+   const p=await first<{card_title:string;percent:number;billing_month:string;status:string}>(env.DB,"SELECT card_title,percent,billing_month,status FROM tuition_prizes WHERE tenant_id=? AND student_id=? AND card_id=?",e.tenant_id,e.student_id,e.source_id);
+   if(!p||!["pending","applied"].includes(p.status))return null;
+   return {id:e.id,kind:e.kind,title:"Testdan "+p.percent+"% chegirma yutildi!",body:p.card_title+" · "+p.billing_month+" oyi uchun",created_at:e.created_at};
+  }
+  if(e.stage==="payment_recorded"){
+   const a=await first<{billing_month:string;previous_paid_uzs:number;paid_uzs:number;balance_uzs:number}>(env.DB,`SELECT a.billing_month,a.previous_paid_uzs,a.paid_uzs,MAX(0,r.amount_uzs-r.discount_uzs-r.paid_uzs) balance_uzs FROM tuition_payment_audit a JOIN parent_tuition r ON r.tenant_id=a.tenant_id AND r.student_id=a.student_id AND r.billing_month=a.billing_month WHERE a.id=? AND a.tenant_id=? AND a.student_id=? AND a.revision=(SELECT MAX(x.revision) FROM tuition_payment_audit x WHERE x.tenant_id=a.tenant_id AND x.student_id=a.student_id AND x.billing_month=a.billing_month)`,e.source_id,e.tenant_id,e.student_id);
+   if(!a)return null;
+   const delta=a.paid_uzs-a.previous_paid_uzs;
+   return {id:e.id,kind:e.kind,title:delta<0?"To‘lov qaydi tuzatildi":a.balance_uzs===0?"Oylik to‘lov tasdiqlandi":"Qisman to‘lov qabul qilindi",body:a.billing_month+" · Jami to‘langan: "+a.paid_uzs+" so‘m · Qoldiq: "+a.balance_uzs+" so‘m",created_at:e.created_at};
+  }
   const r=await first<TuitionRecord>(env.DB,"SELECT * FROM parent_tuition WHERE id=? AND tenant_id=? AND student_id=?",e.source_id,e.tenant_id,e.student_id);
-  if(!r||r.due_date!==e.due_date)return null;
+  if(!r)return null;
   const v=tuitionView(r);
+  if(e.stage==="invoice_created")return v.balance_uzs>0?{id:e.id,kind:e.kind,title:"Yangi oylik to‘lov hisoblandi",body:v.billing_month+" · Qoldiq: "+v.balance_uzs+" so‘m · "+v.due_date,created_at:e.created_at}:null;
+  if(r.due_date!==e.due_date)return null;
   if(!v.reminder||v.reminder.stage!==e.stage)return null;
   return {id:e.id,kind:e.kind,title:v.reminder.title,body:"Qolgan to‘lov: "+v.balance_uzs+" so‘m · "+v.due_date,created_at:e.created_at};
  }
@@ -62,6 +98,7 @@ export async function parentInbox(env:Bindings,tenant:string,student:string,pare
 export async function runParentNotifications(env:Bindings){
  if(env.PARENT_APP_ENABLED!=="true")return;
  await collectTuitionNotices(env);
+ await collectFinancialNotices(env);
  if(env.PARENT_PUSH_ENABLED!=="true")return;
  const ts=now();
  await stmt(env.DB,`INSERT OR IGNORE INTO parent_notice_deliveries(event_id,device_id,next_at)
