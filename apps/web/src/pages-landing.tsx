@@ -184,6 +184,7 @@ export function LandingPage() {
               )}
             </div>
 
+            <a className="lp-parent-hero-link" href={cfg.parent_apk_enabled?"/api/v2/app/bilimuz-parent.apk":"#parent-app"} download={cfg.parent_apk_enabled?"BilimUZ-Parent.apk":undefined}><ArrowDownToLine size={17}/> BilimUZ Parent — ota-onalar ilovasi</a>
             <div className="lp-trust-strip">
               <span><ShieldCheck size={15} /> Anti-cheat nazorat</span>
               <span><FileText size={15} /> Excel &amp; Word import</span>
@@ -362,11 +363,12 @@ export function LandingPage() {
           </div>
 
           <div className="lp-spot-copy">
-            <div className="lp-parent-download">
+            <div className="lp-parent-download" id="parent-app">
               <span className="lp-apk-badge">OTA-ONALAR UCHUN · ANDROID</span>
               <h3>BilimUZ Parent</h3>
               <p>Farzandingizning test natijalari, davomat, reyting, uy vazifalari va oylik to‘lovlarini kuzating.</p>
-              {cfg.parent_apk_enabled ? <a className="lp-apk-btn" href="/api/v2/app/bilimuz-parent.apk" download="BilimUZ-Parent.apk"><ArrowDownToLine size={15}/> Ota-ona ilovasini yuklab olish</a> : <span className="lp-parent-pending">Ilova sinov bosqichida</span>}
+              {cfg.parent_apk_enabled ? <a className="lp-apk-btn" href="/api/v2/app/bilimuz-parent.apk" download="BilimUZ-Parent.apk"><ArrowDownToLine size={15}/> Android uchun yuklab olish (APK)</a> : <span className="lp-parent-pending">Yuklab olish nashri hali faollashtirilmagan</span>}
+              <small style={{display:"block",marginTop:8}}>Android 7.0+ · Bepul · Rasmiy BilimUZ ilovasi</small>
             </div>
             <h2>{spotlightData.title}</h2>
             <p>{spotlightData.text}</p>
@@ -456,6 +458,7 @@ export function LandingPage() {
               <Link to="/studio">O‘qituvchi studiosi</Link>
               <Link to="/student">O‘quvchi kabineti</Link>
               {cfg.parent_enabled && <Link to="/parent">Ota-ona kabineti</Link>}
+              <a href={cfg.parent_apk_enabled?"/api/v2/app/bilimuz-parent.apk":"#parent-app"} download={cfg.parent_apk_enabled?"BilimUZ-Parent.apk":undefined}>BilimUZ Parent (Android)</a>
               {cfg.assignments_enabled && <Link to="/vazifalar">Uyga vazifalar</Link>}
             </div>
 

@@ -68,7 +68,7 @@ function publicCard(r: Row) {
     duration_minutes: s.duration_minutes,
     pass_percent: s.pass_percent,
     access_mode: s.access_mode,
-    roster_required: !!r.group_id,
+    roster_required: !!r.group_id || !!s.tuition_reward,
     starts_at: s.starts_at,
     ends_at: s.ends_at,
     status: r.status,

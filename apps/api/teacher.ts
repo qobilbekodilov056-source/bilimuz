@@ -710,6 +710,7 @@ teacher.post("/cards/:id/status", async (c) => {
   if (d.status === "active" && !r.published_version) {
     const s = JSON.parse(r.settings_json) as CardSettings;
     await validateRefs(c, s);
+    if(s.tuition_reward&&(!s.ends_at||s.ends_at<=now()))fail("Chegirmali testning tugash muddatini kelajakdagi vaqtga belgilang",422);
     const candidates = await rows(
       c.env.DB,
       `SELECT q.id,q.level,v.id version_id FROM questions q JOIN question_versions v ON v.tenant_id=q.tenant_id AND v.question_id=q.id AND v.version=q.content_version WHERE q.tenant_id=? AND q.archived=0 AND (?='' OR q.category=?) AND (?='' OR q.topic=?) AND (?='auto' OR q.id IN (SELECT value FROM json_each(?))) ORDER BY q.created_at LIMIT 5001`,
@@ -750,7 +751,7 @@ teacher.post("/cards/:id/status", async (c) => {
       stmt(
         c.env.DB,
         "UPDATE cards SET published_version=1,status='active',market_status=CASE WHEN market_status='none' AND ?='open' AND group_id IS NULL THEN 'pending' ELSE market_status END,updated_at=? WHERE tenant_id=? AND id=? AND published_version=0 AND changes()>0",
-        s.access_mode,
+        s.tuition_reward?"private":s.access_mode,
         now(),
         tid,
         r.id,
@@ -819,6 +820,7 @@ teacher.post("/cards/:id/duplicate", async (c) => {
     cid = id();
   const s = JSON.parse(r.settings_json);
   s.title = (s.title + " (nusxa)").slice(0, 130);
+  s.tuition_reward=null;
   await stmt(
     c.env.DB,
     "INSERT INTO cards(id,tenant_id,slug,title,settings_json,pin_hash,group_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -888,6 +890,7 @@ teacher.delete("/cards/:id", async (c) => {
   const tid = c.get("principal").tenantId!;
   const card = await scoped(c, "cards", c.req.param("id"));
   const s = JSON.parse(card.settings_json || "{}");
+  if(s.tuition_reward&&card.published_version&&!await first(c.env.DB,"SELECT card_id FROM tuition_prizes WHERE tenant_id=? AND card_id=?",tid,card.id))fail("Chegirmali test yakuniy g‘olibi aniqlanmaguncha kartani o‘chirib bo‘lmaydi",409);
   const passPercent = Number(s.pass_percent ?? 70);
   const category = String(s.category || "");
   const submitted = await rows(

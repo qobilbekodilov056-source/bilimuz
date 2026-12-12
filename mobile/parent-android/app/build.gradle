@@ -24,7 +24,7 @@ def addFirebaseFields={ config, values ->
 android {
  namespace 'org.bilimuz.parent'
  compileSdk 34
- defaultConfig { applicationId 'org.bilimuz.parent'; minSdk 24; targetSdk 34; versionCode 3; versionName '0.3.0' }
+ defaultConfig { applicationId 'org.bilimuz.parent'; minSdk 24; targetSdk 34; versionCode 4; versionName '0.4.0' }
  signingConfigs { release { if (System.getenv('PARENT_KEYSTORE_FILE')) { storeFile file(System.getenv('PARENT_KEYSTORE_FILE')); storePassword System.getenv('PARENT_KEYSTORE_PASSWORD'); keyAlias System.getenv('PARENT_KEY_ALIAS'); keyPassword System.getenv('PARENT_KEY_PASSWORD') } } }
  buildFeatures { buildConfig true }
  buildTypes {

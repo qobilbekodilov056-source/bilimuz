@@ -59,7 +59,10 @@
     "parent_student_chat_permissions",
     "student_profile_photos",
     "parent_tuition",
-    "parent_notice_events"
+    "parent_notice_events",
+    "tuition_automation_rules",
+    "tuition_payment_audit",
+    "tuition_prizes"
   ],
   "excluded": [
     "sessions",

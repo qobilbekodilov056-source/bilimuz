@@ -1,6 +1,6 @@
 import { z } from "zod";
 // Browser CSP disallows Function/eval. Keep the Worker configuration unchanged.
-if(typeof window !== "undefined") z.config({jitless:true});
+if(typeof Reflect.get(globalThis,"document") !== "undefined") z.config({jitless:true});
 export const levels = ["easy", "medium", "hard", "expert"] as const;
 export const kinds = ["single", "multiple", "truefalse", "code"] as const;
 export const levelNames: Record<string, string> = {

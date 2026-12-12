@@ -35,7 +35,8 @@ try:
         "Unsupported backup format"
     )
 
-    pre_notices = [t for t in included if t != "parent_notice_events"]
+    pre_smart_tuition = [t for t in included if not t.startswith("tuition_")]
+    pre_notices = [t for t in pre_smart_tuition if t != "parent_notice_events"]
     pre_notice_excluded = [t for t in excluded if t not in {"parent_push_tokens", "parent_notice_deliveries"}]
     pre_tuition = [t for t in pre_notices if t != "parent_tuition"]
     pre_photo = [t for t in pre_tuition if t != "student_profile_photos"]
@@ -46,7 +47,7 @@ try:
     pre_textbooks = [t for t in pre_practice if t not in {"teacher_textbooks", "teacher_textbook_groups"}]
     legacy_included = [t for t in pre_textbooks if t != "teacher_trials"]
     require(
-        backup["included_tables"] in [included, pre_notices, pre_tuition, pre_photo, pre_parent, pre_duels, pre_practice, pre_textbooks, legacy_included],
+        backup["included_tables"] in [included, pre_smart_tuition, pre_notices, pre_tuition, pre_photo, pre_parent, pre_duels, pre_practice, pre_textbooks, legacy_included],
         "Included table mismatch"
     )
 
@@ -118,6 +119,9 @@ try:
         "student_quota",
         "group_quota",
         "official_publication_insert_guard",
+        "tuition_payment_audit_insert",
+        "tuition_payment_audit_update",
+        "tuition_prize_apply",
     ]
 
     require(

@@ -2393,7 +2393,7 @@ export function Cards() {
         </div>
       ) : (
         <>
-          <div className="cards-grid">
+          <div className="cards-grid aligned-test-cards">
             {result.data.items.map((r: any) => (
               <article className="panel test-card" key={r.id}>
                 <div className="test-card-top">
@@ -2404,9 +2404,9 @@ export function Cards() {
                     {statusName[r.status]}
                   </Pill>
                 </div>
-                <h2>{r.title}</h2>
-                <p>{r.description || r.category || "Shaxsiy test kartasi"}</p>
-                {r.reward && <div className="card-reward" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Trophy size={14} color="#d97706" /> Yutuq: {r.reward}</div>}
+                <h2 title={r.title}>{r.title}</h2>
+                <p title={r.description || r.category || "Shaxsiy test kartasi"}>{r.description || r.category || "Shaxsiy test kartasi"}</p>
+                {(r.reward||r.tuition_reward)&&<div className="card-reward" title={r.reward||""}><Trophy size={14}/><span>{r.tuition_reward?r.tuition_reward.percent+"% · Keyingi oy · 1 g‘olib":r.reward}</span></div>}
                 {(r.market_status && r.market_status !== "none") || r.market_solves > 0 ? (
                   <div className="market-mini-bar">
                     {r.market_status === "approved" && <Pill tone="green">Marketda</Pill>}
@@ -2432,88 +2432,16 @@ export function Cards() {
                   </span>
                 </div>
                 <div className="test-code">{r.slug}</div>
-                <div className="card-buttons">
-                  <button
-                    className="btn secondary tiny"
-                    onClick={() => void action(r, "copy")}
-                  >
-                    <Copy size={14} />
-                    Havola
-                  </button>
-                  {!r.published_version && (
-                    <button
-                      className="btn secondary tiny"
-                      onClick={() => setEdit(r)}
-                    >
-                      <Pencil size={14} />
-                      Tahrir
-                    </button>
-                  )}
-                  <button
-                    className="btn secondary tiny"
-                    disabled={busy}
-                    onClick={() => void action(r, "duplicate")}
-                  >
-                    Nusxa
-                  </button>
-                  <Link
-                    className="btn secondary tiny"
-                    to={"/studio/analytics?card=" + r.id}
-                  >
-                    Natijalar
-                  </Link>
-                  {r.status !== "active" && r.status !== "archived" && (
-                    <button
-                      className="btn primary tiny"
-                      disabled={busy}
-                      onClick={() => void action(r, "active")}
-                    >
-                      Faollashtirish
-                    </button>
-                  )}
-                  {r.status === "active" && (
-                    <button
-                      className="btn secondary tiny"
-                      disabled={busy}
-                      onClick={() => void action(r, "closed")}
-                    >
-                      Yopish
-                    </button>
-                  )}
-                  {r.status !== "archived" && (
-                    <button
-                      className="btn ghost tiny"
-                      disabled={busy}
-                      onClick={() => void action(r, "archived")}
-                    >
-                      Arxiv
-                    </button>
-                  )}
-                  {r.status === "active" && (
-                    <button
-                      type="button"
-                      className="btn secondary tiny"
-                      disabled={busy}
-                      onClick={() => void sendTgNotify(r)}
-                      title="Guruhdagi ulangan Telegram chatlarga test havolasini yuborish"
-                    >
-                      <Send size={13} color="#0284c7" /> Telegram
-                    </button>
-                  )}
-                  <button
-                    className="btn ghost tiny"
-                    onClick={() => setCommentsCard(r)}
-                  >
-                    Fikrlar
-                  </button>
-                  <button
-                    className="btn danger tiny"
-                    disabled={busy}
-                    onClick={() => void action(r, "delete")}
-                  >
-                    <Trash2 size={14} />
-                    O‘chirish
-                  </button>
+                <div className="card-buttons fixed-card-actions">
+                  <button className="btn secondary tiny" onClick={()=>void action(r,"copy")}><Copy size={14}/>Havola</button>
+                  <button className="btn secondary tiny" disabled={!!r.published_version||busy} title={r.published_version?"E’lon qilingan karta. Tahrirlash uchun nusxa oling.":"Kartani tahrirlash"} onClick={()=>setEdit(r)}><Pencil size={14}/>Tahrir</button>
+                  <button className="btn secondary tiny" disabled={busy} onClick={()=>void action(r,"duplicate")}>Nusxa</button>
+                  <Link className="btn secondary tiny" to={"/studio/analytics?card="+r.id}>Natijalar</Link>
+                  <button className={r.status==="active"?"btn secondary tiny":"btn primary tiny"} disabled={busy||r.status==="archived"} onClick={()=>void action(r,r.status==="active"?"closed":"active")}>{r.status==="active"?"Yopish":"Faollashtirish"}</button>
+                  <button className="btn secondary tiny" disabled={busy||r.status==="archived"} onClick={()=>void action(r,"archived")}>Arxiv</button>
+                  <button type="button" className="btn secondary tiny" disabled={busy||r.status!=="active"} onClick={()=>void sendTgNotify(r)} title="Telegram chatlarga test havolasini yuborish"><Send size={13}/>Telegram</button>
+                  <button className="btn secondary tiny" onClick={()=>setCommentsCard(r)}>Fikrlar</button>
+                  <button className="btn danger tiny" disabled={busy} onClick={()=>void action(r,"delete")}><Trash2 size={14}/>O‘chirish</button>
                 </div>
               </article>
             ))}
