@@ -80,3 +80,5 @@
 @media(min-width:901px) and (min-height:650px){.parent-center .pc-roster{max-height:none}}
 @media(max-width:1250px){.parent-center .pc-stat{grid-template-columns:18px minmax(0,1fr) auto}}
 @media(max-width:540px){.pc-bulk-grid{grid-template-columns:1fr}.parent-center .pc-list-tools{width:100%}.parent-center .pc-search{max-width:none;flex:1}.parent-center .pc-heading p{display:none}}
+
+.pc-quick-pay{display:flex;align-items:center;gap:6px;flex:0 0 auto}.pc-quick-pay input{width:100px;min-width:0;padding:5px 8px;min-height:32px;font-size:12px}.pc-finance{display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;margin-bottom:8px}.pc-finance>div{flex:1 1 110px;border:1px solid var(--pc-line);border-radius:9px;background:var(--surface,#fff);padding:6px 9px}.pc-finance small,.pc-finance strong{display:block}.pc-finance small{font-size:11px}.pc-finance strong{font-size:13px}.pc-status small{font-weight:400}.pc-roster-row>.pc-quick-pay{flex:0 0 auto;min-width:0}

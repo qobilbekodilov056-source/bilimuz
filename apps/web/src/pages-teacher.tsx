@@ -1,4 +1,5 @@
 import { TeacherTuitionDialog } from "./teacher-tuition";
+import {TuitionAutomationSettings} from "./tuition-automation-settings";
 import {TeacherParentChatDialog} from "./teacher-parent-chat";
 import { RosterExportButton, JournalTextbooks } from "./private-textbooks";
 import { EducationStudio } from "./education-studio";
@@ -3674,6 +3675,7 @@ export function SettingsPage() {
           </button>
         </form>
       </section>
+      <TuitionAutomationSettings />
       <section className="panel settings-panel">
         <h2>Ma’lumotlaringiz</h2>
         <p>

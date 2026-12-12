@@ -8,6 +8,7 @@ import { normalizeParentPhone,parentNameMatches,PARENT_ACCESS_SECONDS,PARENT_REF
 
 import { listTuition,saveTuition,tuitionInput,tuitionMonth,tashkentDate,bulkTuitionInput,bulkSetTuition } from "./parent-tuition";
 import { groupLadder } from "./student-ladder";
+import {ruleInput,saveRule,listRules,receiveInput,receiveTuition,generateMonthlyTuition} from "./tuition-automation";
 import {chatReady,firebase} from "./chat-firebase";
 import {proof,readMessage,type Message} from "./chat";
 import {channels,channelInput,modeInput,parentRooms} from "./parent-room-policy";
@@ -79,6 +80,7 @@ parentTeacher.get("/overview",async c=>{
  JOIN parent_contacts pc ON pc.tenant_id=l.tenant_id AND pc.id=l.contact_id AND pc.student_id=l.student_id AND pc.phone_hash=l.phone_hash
  JOIN parent_accounts p ON p.tenant_id=l.tenant_id AND p.id=l.parent_id
  WHERE l.tenant_id=s.tenant_id AND l.student_id=s.id AND l.revoked_at IS NULL AND pc.revoked_at IS NULL AND p.status='active') parent_count,
+ COALESCE(pt.amount_uzs,0) amount_uzs,COALESCE(pt.discount_uzs,0) discount_uzs,COALESCE(pt.paid_uzs,0) paid_uzs,COALESCE(pt.exempt,0) exempt,COALESCE(pt.revision,0) revision,
  CASE WHEN pt.id IS NULL THEN 'unset' WHEN pt.exempt=1 THEN 'exempt'
  WHEN pt.amount_uzs-pt.discount_uzs-pt.paid_uzs<=0 THEN 'paid'
  WHEN pt.due_date<? THEN 'overdue' WHEN pt.paid_uzs>0 THEN 'partial' ELSE 'unpaid' END tuition_status,
@@ -87,7 +89,7 @@ parentTeacher.get("/overview",async c=>{
  LEFT JOIN groups g ON g.tenant_id=s.tenant_id AND g.id=s.group_id
  LEFT JOIN parent_tuition pt ON pt.tenant_id=s.tenant_id AND pt.student_id=s.id AND pt.billing_month=?
  WHERE s.tenant_id=? AND s.status='active') `;
- const summary=await first(c.env.DB,cte+"SELECT COUNT(*) total,COALESCE(SUM(parent_count>0),0) linked,COALESCE(SUM(parent_count=0),0) unlinked,COALESCE(SUM(tuition_status IN ('unpaid','partial')),0) pending,COALESCE(SUM(tuition_status='overdue'),0) overdue,COALESCE(SUM(tuition_status='exempt'),0) exempt FROM roster",today,month,tenant);
+ const summary=await first(c.env.DB,cte+"SELECT COALESCE(SUM(amount_uzs),0) gross_uzs,COALESCE(SUM(CASE WHEN exempt=1 THEN amount_uzs ELSE discount_uzs END),0) discounts_uzs,COALESCE(SUM(paid_uzs),0) collected_uzs,COALESCE(SUM(balance_uzs),0) outstanding_uzs,COUNT(*) total,COALESCE(SUM(parent_count>0),0) linked,COALESCE(SUM(parent_count=0),0) unlinked,COALESCE(SUM(tuition_status IN ('unpaid','partial')),0) pending,COALESCE(SUM(tuition_status='overdue'),0) overdue,COALESCE(SUM(tuition_status='exempt'),0) exempt FROM roster",today,month,tenant);
  const items=await rows(c.env.DB,cte+"SELECT * FROM roster ORDER BY name,id LIMIT 50 OFFSET ?",today,month,tenant,offset);
  return c.json({summary,items,month,offset,limit:50});
 });
@@ -178,6 +180,28 @@ parentApp.post("/logout",async c=>{
   return c.json({ok:true});
 });
 
+parentTeacher.get("/tuition/automation",async c=>{
+ const tenant=c.get("principal").tenantId;if(!tenant)fail("Workspace talab qilinadi",403);
+ return c.json({items:await listRules(c,tenant)});
+});
+parentTeacher.put("/tuition/automation",async c=>{
+ const tenant=c.get("principal").tenantId;if(!tenant)fail("Workspace talab qilinadi",403);
+ await saveRule(c,tenant,await body(c,ruleInput));
+ return c.json({ok:true});
+});
+parentTeacher.post("/tuition/automation/run",async c=>{
+ const tenant=c.get("principal").tenantId;if(!tenant)fail("Workspace talab qilinadi",403);
+ await rate(c,"tuition-automation-run",5,60,c.get("principal").userId);
+ return c.json({changed:await generateMonthlyTuition(c.env,Date.now(),tenant)});
+});
+parentTeacher.post("/students/:id/tuition/:month/receive",async c=>{
+ const s=await scoped(c,"students",ID.parse(c.req.param("id")));
+ return c.json(await receiveTuition(c,s.tenant_id,s.id,tuitionMonth.parse(c.req.param("month")),await body(c,receiveInput)));
+});
+parentTeacher.get("/students/:id/tuition/:month/history",async c=>{
+ const s=await scoped(c,"students",ID.parse(c.req.param("id")));
+ return c.json({items:await rows(c.env.DB,"SELECT id,previous_paid_uzs,paid_uzs,revision,created_at FROM tuition_payment_audit WHERE tenant_id=? AND student_id=? AND billing_month=? ORDER BY revision DESC LIMIT 100",s.tenant_id,s.id,tuitionMonth.parse(c.req.param("month")))});
+});
 parentTeacher.post("/tuition/bulk",async c=>{
  const tenant=c.get("principal").tenantId;
  if(!tenant)fail("O‘qituvchi sessiyasi talab qilinadi",403);
