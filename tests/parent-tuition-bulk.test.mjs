@@ -35,8 +35,10 @@ describe("bulk monthly tuition tenant and payment safety",()=>{
   const extraGroup=await request(a,"/groups","POST",{name:"Pagination Group"});
   expect(extraGroup.status).toBe(201);
   // A pagination fixture needs a subscription that allows more than 50 students.
-  // Keep the actual quota trigger enabled; only this isolated tenant receives Ultra.
-  await h.db.prepare("INSERT INTO tenant_plans(tenant_id,plan,expires_at,note,updated_at) VALUES(?,'ultra',?,'pagination fixture',?) ON CONFLICT(tenant_id) DO UPDATE SET plan=excluded.plan,expires_at=excluded.expires_at,note=excluded.note,updated_at=excluded.updated_at").bind(a.tid,tick()+86400,tick()).run();
+  // Keep the actual quota trigger enabled; only this isolated tenant receives Pro.
+  await h.db.prepare("INSERT INTO tenant_plans(tenant_id,plan,expires_at,note,updated_at) VALUES(?,'pro',?,'pagination fixture',?) ON CONFLICT(tenant_id) DO UPDATE SET plan=excluded.plan,expires_at=excluded.expires_at,note=excluded.note,updated_at=excluded.updated_at").bind(a.tid,tick()+86400,tick()).run();
+  const limits=await h.db.prepare("SELECT plan,max_students FROM tenant_effective_limits WHERE tenant_id=?").bind(a.tid).first();
+  expect(limits).toMatchObject({plan:"pro",max_students:300});
   // Seed the roster directly: do not bypass production rate limits for HTTP requests.
   const pageIds=Array.from({length:51},()=>randomUUID());
   await h.db.batch(pageIds.map((id,i)=>h.db.prepare("INSERT INTO students(id,tenant_id,group_id,student_code,name,note,created_at) VALUES(?,?,?,?,?,?,?)").bind(id,a.tid,extraGroup.data.id,randomBytes(16).toString("hex").toUpperCase(),"Pagination Student "+String(i).padStart(2,"0"),"",tick())));
