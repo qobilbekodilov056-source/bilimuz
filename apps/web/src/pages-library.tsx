@@ -502,7 +502,11 @@ export function LibraryBookReader() {
   return (
     <div className="lib-reader-wrap">
       <div className="lib-reader-top">
-        <SmartBackLink fallback={questReturnUrl || "/library"} label={questReturnUrl ? "Questga qaytish (Coin olish)" : "Orqaga"} style={{ margin: 0 }} />
+        {questReturnUrl ? (
+          <Link to={questReturnUrl} className="back-link" style={{ margin: 0 }}><ArrowLeft size={17} /> Questga qaytish (Coin olish)</Link>
+        ) : (
+          <SmartBackLink fallback="/library" style={{ margin: 0 }} />
+        )}
         <div className="lib-reader-tools">
           <button
             type="button"
