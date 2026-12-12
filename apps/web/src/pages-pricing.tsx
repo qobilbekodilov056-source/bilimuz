@@ -1,11 +1,10 @@
 import { Link } from "react-router-dom";
 import {
-  ArrowLeft,
   GraduationCap,
   Presentation,
   ShieldCheck,
 } from "lucide-react";
-import { Busy, Pill, useData } from "./ui";
+import { Busy, Pill, useData, SmartBackLink } from "./ui";
 import { TeacherBillingPage } from "./pages-billing";
 import { LearnerBillingStandalone } from "./pages-learner";
 
@@ -16,15 +15,12 @@ export function StandalonePricingPage() {
   const isOwner = isLoggedIn && user.scope === "owner";
   const isLearner = isLoggedIn && !isOwner && user.account_type === "learner";
   const isTeacher = isLoggedIn && !isOwner && user.account_type !== "learner";
-  const backPath = isOwner ? "/owner" : isLearner ? "/learner" : isTeacher ? "/studio" : "/";
 
   return (
     <div style={{ minHeight: "100vh", background: "#f4f7f8", padding: "24px 16px 64px" }}>
       <div style={{ maxWidth: 1120, margin: "0 auto" }}>
         <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 24, flexWrap: "wrap" }}>
-          <Link to={backPath} className="btn secondary tiny" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <ArrowLeft size={15} /> {isLoggedIn ? "Kabinetga qaytish" : "Bosh sahifa"}
-          </Link>
+          <SmartBackLink className="btn secondary tiny" style={{ display: "inline-flex", alignItems: "center", gap: 6 }} />
           <Link to="/" style={{ display: "inline-flex", alignItems: "center", gap: 8, textDecoration: "none", color: "#11191e", fontWeight: 800, fontSize: 17 }}>
             <img src="/logo.png" alt="Bilim UZ" style={{ width: 32, height: 32, borderRadius: 8 }} />
             Bilim UZ

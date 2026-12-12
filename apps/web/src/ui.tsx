@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import {
   cloneElement,
   createContext,
@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactElement,
@@ -227,8 +228,51 @@ export function useDebounce(value: string, delay = 300) {
   return v;
 }
 
-let _cachedHomePath: string | null = null;
-let _cachedHomeAt = 0;
+// Back navigation belongs to the browser history entry, not the signed-in role.
+type BackEntry = { key: string; idx: number; delta: number };
+function readBackEntry(key: string): BackEntry | null {
+  const state = window.history.state;
+  const entry = state?.bilimuzBack as BackEntry | undefined;
+  return entry && entry.key === key && entry.idx === state.idx &&
+    Number.isSafeInteger(entry.idx) && Number.isSafeInteger(entry.delta) &&
+    entry.delta >= 0 && entry.delta <= entry.idx ? entry : null;
+}
+
+// Mount once above Routes so loading/error boundaries cannot reset navigation.
+export function NavigationHistory({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const action = useNavigationType();
+  const previous = useRef<(BackEntry & { pathname: string }) | null>(null);
+
+  useLayoutEffect(() => {
+    const state = window.history.state;
+    const idx = state?.idx;
+    if (!Number.isSafeInteger(idx) || idx < 0) {
+      previous.current = null;
+      return;
+    }
+    const known = readBackEntry(location.key);
+    const prior = previous.current;
+    let delta = known?.delta ?? 0;
+    if (!known && prior) {
+      if (action === "PUSH" && idx === prior.idx + 1) {
+        // Query/hash navigation within a page (e.g. a book chapter) is not a new origin.
+        delta = prior.pathname !== location.pathname ? 1 : prior.delta > 0 ? prior.delta + 1 : 0;
+      } else if (action === "REPLACE" && idx === prior.idx) {
+        delta = prior.delta;
+      }
+    }
+    const entry: BackEntry = { key: location.key, idx, delta };
+    previous.current = { ...entry, pathname: location.pathname };
+    if (!known) {
+      try {
+        window.history.replaceState({ ...state, bilimuzBack: entry }, "");
+      } catch { /* If browser history storage is blocked, use the explicit fallback. */ }
+    }
+  }, [location.key, location.pathname, action]);
+
+  return <>{children}</>;
+}
 
 export function SmartBackLink({
   fallback = "/",
@@ -241,52 +285,23 @@ export function SmartBackLink({
   className?: string;
   style?: import("react").CSSProperties;
 }) {
-  const [target, setTarget] = useState<string>(() => {
-    try {
-      const code = localStorage.getItem("bilimuz_student_code");
-      if (code) return "/student/" + encodeURIComponent(code);
-    } catch { /* Use the cached or fallback navigation path when storage is unavailable. */ }
-    if (_cachedHomePath && Date.now() - _cachedHomeAt < 30_000) return _cachedHomePath;
-    return fallback;
-  });
-
-  useEffect(() => {
-    try {
-      const code = localStorage.getItem("bilimuz_student_code");
-      if (code) {
-        setTarget("/student/" + encodeURIComponent(code));
-        return;
-      }
-    } catch { /* Use the cached or fallback navigation path when storage is unavailable. */ }
-    if (_cachedHomePath && Date.now() - _cachedHomeAt < 30_000) {
-      setTarget(_cachedHomePath);
-      return;
-    }
-    let alive = true;
-    fetch("/api/v2/auth/me", { credentials: "same-origin" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: any) => {
-        if (!alive) return;
-        const u = d?.user;
-        const next = !u
-          ? fallback
-          : u.scope === "owner"
-            ? "/owner"
-            : u.account_type === "learner"
-              ? "/learner"
-              : "/studio";
-        _cachedHomePath = next;
-        _cachedHomeAt = Date.now();
-        setTarget(next);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [fallback]);
-
+  const location = useLocation();
+  const navigate = useNavigate();
   return (
-    <Link to={target} className={className} style={style}>
+    <Link
+      to={fallback}
+      replace
+      className={className}
+      style={style}
+      onClick={(event) => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const entry = readBackEntry(location.key);
+        if (entry && entry.delta > 0) {
+          event.preventDefault();
+          navigate(-entry.delta);
+        }
+      }}
+    >
       <ArrowLeft size={16} />
       {label}
     </Link>

@@ -55,7 +55,7 @@ import {
   Pill,
   useData,
   useDebounce,
-  useToast } from "./ui";
+  useToast, SmartBackLink } from "./ui";
 import { useAccount, usePlan } from "./app-context";
 const base = "/api/v2/teacher";
 const date = (n: number) =>
@@ -3401,9 +3401,7 @@ export function StorePage({ publicView = false }: { publicView?: boolean }) {
   );
   return publicView ? (
     <div className="public-store">
-      <Link to="/" className="back-link">
-        ← Bilim UZ
-      </Link>
+      <SmartBackLink />
       {content}
     </div>
   ) : (

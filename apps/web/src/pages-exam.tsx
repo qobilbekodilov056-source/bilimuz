@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { api, uuidToken, ApiError, studentEducationHeaders } from "./api";
 import { openCertificatePrint } from "./cert-pdf";
-import { Busy, ErrorBox, Field, Modal, Pill, useData } from "./ui";
+import { Busy, ErrorBox, Field, Modal, Pill, useData, SmartBackLink } from "./ui";
 type Answer = {
   position: number;
   selected: string[];
@@ -92,10 +92,7 @@ export function ExamPage() {
     );
   return (
     <div className="exam-join">
-      <Link to="/" className="back-link">
-        <ArrowLeft size={17} />
-        Bilim UZ
-      </Link>
+      <SmartBackLink />
       {card.loading ? (
         <Busy />
       ) : card.error ? (
@@ -1331,9 +1328,7 @@ function ExamResult({ data, slug }: { data: any; slug: string }) {
         studentName={r.student_name}
         scorePercent={r.percentage}
       />
-      <Link className="btn secondary" to="/">
-        Bosh sahifaga qaytish
-      </Link>
+      <SmartBackLink className="btn secondary" />
     </div>
   );
 }
@@ -1359,10 +1354,7 @@ export function PracticeCatalog() {
   });
   return (
     <div className="exam-join">
-      <Link to="/" className="back-link">
-        <ArrowLeft size={17} />
-        Bosh sahifa
-      </Link>
+      <SmartBackLink />
       <div className="panel" style={{ marginBottom: 20 }}>
         <span className="eyebrow">RO‘YXATDAN O‘TMASDAN MASHQ</span>
         <h1>Ochiq test kartochkalari</h1>
@@ -1734,10 +1726,7 @@ export function PracticeExam() {
   if (pack.error)
     return (
       <div className="exam-join">
-        <Link to={questReturnUrl || "/practice"} className="back-link">
-          <ArrowLeft size={17} />
-          Ochiq testlar
-        </Link>
+        <SmartBackLink fallback={questReturnUrl || "/practice"} />
         <ErrorBox error={pack.error} retry={pack.reload} />
       </div>
     );
@@ -1748,10 +1737,7 @@ export function PracticeExam() {
   if (card?.auth_required) {
     return (
       <div className="exam-join">
-        <Link to={questReturnUrl || "/practice"} className="back-link">
-          <ArrowLeft size={17} />
-          Ochiq testlar
-        </Link>
+        <SmartBackLink fallback={questReturnUrl || "/practice"} />
         <div className="panel" style={{ maxWidth: 520, margin: "16px auto", textAlign: "center", display: "flex", flexDirection: "column", gap: 14, padding: "32px 24px" }}>
           <Pill tone="blue"><KeyRound size={13} color="#0284c7" /> RO‘YXATDAN O‘TISH TALAB ETILADI</Pill>
           <h1 style={{ margin: 0 }}>{card.title}</h1>
@@ -1773,10 +1759,7 @@ export function PracticeExam() {
   if (card?.locked) {
     return (
       <div className="exam-join">
-        <Link to={questReturnUrl || "/practice"} className="back-link">
-          <ArrowLeft size={17} />
-          Ochiq testlar
-        </Link>
+        <SmartBackLink fallback={questReturnUrl || "/practice"} />
         <div className="panel" style={{ maxWidth: 540, margin: "16px auto", display: "flex", flexDirection: "column", gap: 14 }}>
           <Pill tone="amber"><Lock size={13} color="#d97706" /> PULLIK MAXSUS TEST</Pill>
           <h1 style={{ margin: 0 }}>{card.title}</h1>
@@ -1931,9 +1914,7 @@ export function PracticeExam() {
                 <ArrowLeft size={16} /> Questga qaytish (Coin olish)
               </Link>
             ) : (
-              <Link to="/practice" className="btn secondary">
-                Boshqa testlar
-              </Link>
+              <SmartBackLink fallback="/practice" className="btn secondary" />
             )}
           </div>
         </div>
@@ -2011,10 +1992,7 @@ export function PracticeExam() {
   if (!guest) {
     return (
       <div className="exam-join">
-        <Link to={questReturnUrl || "/practice"} className="back-link">
-          <ArrowLeft size={17} />
-          Ochiq testlar
-        </Link>
+        <SmartBackLink fallback={questReturnUrl || "/practice"} />
         <div className="exam-join-grid">
           <section>
             <span className="eyebrow">RO‘YXATDAN O‘TMASDAN MASHQ</span>

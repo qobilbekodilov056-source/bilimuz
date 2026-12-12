@@ -43,7 +43,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "./api";
-import { Busy, ErrorBox, ToastProvider, useData } from "./ui";
+import { Busy, ErrorBox, ToastProvider, useData, NavigationHistory, SmartBackLink } from "./ui";
 const AuthPage = lazy(() => import("./pages-auth").then(m => ({ default: m.AuthPage })));
 const TokenPage = lazy(() => import("./pages-auth").then(m => ({ default: m.TokenPage })));
 const Dashboard = lazy(() => import("./pages-teacher").then(m => ({ default: m.Dashboard })));
@@ -104,9 +104,7 @@ function ProGate({ title, desc, children }: { title: string; desc: string; child
         <Link to="/pricing" className="btn primary">
           <Zap size={15} /> Ustoz Pro ga o‘tish
         </Link>
-        <Link to="/studio" className="btn secondary">
-          Boshqaruvga qaytish
-        </Link>
+        <SmartBackLink fallback="/studio" className="btn secondary" />
       </div>
     </div>
   );
@@ -118,9 +116,7 @@ function FeatureGate({ enabled, title, children }: { enabled: boolean; title: st
     <div className="policy-page" style={{ textAlign: "center", padding: "64px 20px" }}>
       <h1>{title} vaqtincha yopiq</h1>
       <p className="muted">Ushbu bo‘lim platforma administratori tomonidan vaqtincha o‘chirib qo‘yilgan.</p>
-      <Link to="/" className="btn primary" style={{ marginTop: 14, display: "inline-flex" }}>
-        Bosh sahifaga qaytish
-      </Link>
+      <SmartBackLink className="btn primary" style={{ marginTop: 14, display: "inline-flex" }} />
     </div>
   );
 }
@@ -679,7 +675,7 @@ function App() {
   return (
     <ToastProvider>
       <ConfigContext.Provider value={cfg}><BrowserRouter>
-        <RouteBoundary><Suspense fallback={<Busy />}><Routes>
+        <NavigationHistory><RouteBoundary><Suspense fallback={<Busy />}><Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/privacy" element={<Privacy />} />
           <Route path="/login" element={<AuthPage mode="login" />} />
@@ -732,11 +728,11 @@ function App() {
             element={
               <div className="policy-page">
                 <h1>Sahifa topilmadi</h1>
-                <Link to="/">Bosh sahifaga qaytish</Link>
+                <SmartBackLink />
               </div>
             }
           />
-        </Routes></Suspense></RouteBoundary>
+        </Routes></Suspense></RouteBoundary></NavigationHistory>
       </BrowserRouter></ConfigContext.Provider>
     </ToastProvider>
   );

@@ -424,9 +424,7 @@ export function ChatPage({ studioMode = false, cabinetMode = false, parentMode =
           Jonli chat xavfsiz server ulanishi va Firebase ruxsatlari tasdiqlangandan keyin ishga tushadi.
         </p>
         {!studioMode && !cabinetMode && (
-          <Link to="/" className="btn primary">
-            Bosh sahifaga qaytish
-          </Link>
+          <SmartBackLink className="btn primary" />
         )}
       </div>
     );

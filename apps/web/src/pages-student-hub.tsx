@@ -37,7 +37,7 @@ import { StudentDuelPanel } from "./student-duel-panel";
 import { useStudentNoticeSound } from "./student-notice-sound";
 import { StudentProfileAvatar,StudentPhotoDialog } from "./student-profile-photo";
 import "./student-workspace.css";
-import { Busy, Empty, ErrorBox, Field, Modal, Pill, useData, useToast } from "./ui";
+import { Busy, Empty, ErrorBox, Field, Modal, Pill, useData, useToast, SmartBackLink } from "./ui";
 import { openCertificatePrint } from "./cert-pdf";
 import {
   SHOP_CATALOG,
@@ -467,9 +467,7 @@ export function StudentCabinetPage() {
     return (
       <div className="student-workspace mg-backdrop">
         <div className="mg-login-card">
-          <Link to="/" className="mg-back-pill">
-            <ArrowLeft size={15} /> Bosh sahifa
-          </Link>
+          <SmartBackLink className="mg-back-pill" />
           <div className="mg-brand-hero">
             <span className="mg-logo-orb">B</span>
             <div>

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
-  ArrowLeft,
   ExternalLink,
   Gamepad2,
   Maximize2,
@@ -224,9 +223,7 @@ export function GamePlayPage() {
   if (data.error || !g) {
     return (
       <div className="exam-join">
-        <Link to="/games" className="back-link">
-          <ArrowLeft size={17} /> O‘yinlarga qaytish
-        </Link>
+        <SmartBackLink fallback="/games" />
         <ErrorBox error={data.error || new Error("O‘yin topilmadi")} retry={data.reload} />
       </div>
     );
@@ -238,9 +235,7 @@ export function GamePlayPage() {
     <div className="game-player-shell" ref={wrapRef}>
       <header className="game-player-bar">
         <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-          <Link to="/games" className="btn secondary tiny">
-            <ArrowLeft size={15} /> O‘yinlar
-          </Link>
+          <SmartBackLink fallback="/games" className="btn secondary tiny" />
           <strong className="game-player-title">{g.title}</strong>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

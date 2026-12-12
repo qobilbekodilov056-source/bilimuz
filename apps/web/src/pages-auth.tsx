@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   GraduationCap,
@@ -11,7 +10,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { api } from "./api";
-import { Busy, ErrorBox, Field, useData } from "./ui";
+import { Busy, ErrorBox, Field, useData, SmartBackLink } from "./ui";
 declare global {
   interface Window {
     turnstile?: {
@@ -262,10 +261,7 @@ export function AuthPage({
   return (
     <div className="auth-page">
       <section className="auth-story">
-        <Link to="/" className="back-link">
-          <ArrowLeft size={17} />
-          Bosh sahifa
-        </Link>
+        <SmartBackLink />
         <div>
           <span className="eyebrow">BILIM UZ</span>
           <h1>

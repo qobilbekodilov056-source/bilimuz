@@ -482,10 +482,7 @@ export function LibraryBookReader() {
   if (data.error || !book) {
     return (
       <div className="exam-join">
-        <Link to="/library" className="back-link">
-          <ArrowLeft size={17} />
-          Kutubxonaga qaytish
-        </Link>
+        <SmartBackLink fallback="/library" />
         <ErrorBox error={data.error || new Error("Kitob topilmadi")} retry={data.reload} />
       </div>
     );
@@ -505,10 +502,7 @@ export function LibraryBookReader() {
   return (
     <div className="lib-reader-wrap">
       <div className="lib-reader-top">
-        <Link to={questReturnUrl || "/library"} className="back-link" style={{ margin: 0 }}>
-          <ArrowLeft size={17} />
-          {questReturnUrl ? "Questga qaytish (Coin olish)" : "Kutubxona"}
-        </Link>
+        <SmartBackLink fallback={questReturnUrl || "/library"} label={questReturnUrl ? "Questga qaytish (Coin olish)" : "Orqaga"} style={{ margin: 0 }} />
         <div className="lib-reader-tools">
           <button
             type="button"
@@ -558,7 +552,7 @@ export function LibraryBookReader() {
                   <button
                     type="button"
                     className={idx === activeIdx ? "active" : ""}
-                    onClick={() => setParams({ ch: ch.id })}
+                    onClick={() => setParams((prev) => { const next = new URLSearchParams(prev); next.set("ch", ch.id); return next; }, { replace: true })}
                   >
                     <span>{idx + 1}.</span> {ch.title}
                   </button>
@@ -688,7 +682,7 @@ export function LibraryBookReader() {
                   <button
                     type="button"
                     className="btn secondary"
-                    onClick={() => setParams({ ch: chapters[activeIdx - 1].id })}
+                    onClick={() => setParams((prev) => { const next = new URLSearchParams(prev); next.set("ch", chapters[activeIdx - 1].id); return next; }, { replace: true })}
                   >
                     <ArrowLeft size={16} /> Oldingi bob
                   </button>
@@ -699,7 +693,7 @@ export function LibraryBookReader() {
                   <button
                     type="button"
                     className="btn primary"
-                    onClick={() => setParams({ ch: chapters[activeIdx + 1].id })}
+                    onClick={() => setParams((prev) => { const next = new URLSearchParams(prev); next.set("ch", chapters[activeIdx + 1].id); return next; }, { replace: true })}
                   >
                     Keyingi bob <ArrowRight size={16} />
                   </button>
