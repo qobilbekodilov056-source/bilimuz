@@ -1,5 +1,6 @@
 import {describe,it,expect,beforeAll,afterAll} from "vitest";
-import {harness} from "./harness.mjs";
+import {harness,tick} from "./harness.mjs";
+import {randomUUID,randomBytes} from "node:crypto";
 
 describe("bulk monthly tuition tenant and payment safety",()=>{
  let h,a,b;
@@ -33,7 +34,9 @@ describe("bulk monthly tuition tenant and payment safety",()=>{
   // The roster endpoint returns at most 50 students; the bulk write is not paginated.
   const extraGroup=await request(a,"/groups","POST",{name:"Pagination Group"});
   expect(extraGroup.status).toBe(201);
-  const pageIds=await Promise.all(Array.from({length:51},(_,i)=>student(a,"Pagination Student "+String(i).padStart(2,"0"),extraGroup.data.id)));
+  // Seed the roster directly: do not bypass production rate limits for HTTP requests.
+  const pageIds=Array.from({length:51},()=>randomUUID());
+  await h.db.batch(pageIds.map((id,i)=>h.db.prepare("INSERT INTO students(id,tenant_id,group_id,student_code,name,note,created_at) VALUES(?,?,?,?,?,?,?)").bind(id,a.tid,extraGroup.data.id,randomBytes(16).toString("hex").toUpperCase(),"Pagination Student "+String(i).padStart(2,"0"),"",tick())));
   expect((await request(a,bulk,"POST",{...d,group_id:extraGroup.data.id})).data).toMatchObject({total:51,changed:51,unchanged:0});
   expect((await request(a,path(pageIds[50]))).data.items[0]).toMatchObject({amount_uzs:250000});
  },60000);

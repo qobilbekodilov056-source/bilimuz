@@ -466,7 +466,6 @@ export function StudentCabinetPage() {
   if (!activeCode) {
     return (
       <div className="student-workspace mg-backdrop">
-      {photoOpen&&session&&<StudentPhotoDialog key={session.student_id} studentId={session.student_id} version={session.photo_version??null} close={()=>setPhotoOpen(false)} onChange={version=>setSession(current=>current?{...current,photo_version:version}:current)}/> }
         <div className="mg-login-card">
           <Link to="/" className="mg-back-pill">
             <ArrowLeft size={15} /> Bosh sahifa
@@ -965,6 +964,7 @@ export function StudentCabinetPage() {
                         <p className="mg-muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
                           Bilim Coinlaringizga banner, ramka, avatar va unvonlar sotib oling!
                         </p>
+                        <button type="button" className="btn secondary tiny" style={{marginTop:8}} onClick={()=>setPhotoOpen(true)}>Shaxsiy avatar yuklash</button>
                       </div>
                       <div className="shop-wallet-box">
                         <small>Balansingiz</small>
@@ -1199,6 +1199,7 @@ export function StudentCabinetPage() {
         {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")setTab("chat");else if(n.kind==="duel"){setDuelOpponent("");setDuelId(n.id.split(":")[1]||"");setTab("duel");}else setTab("hw");}}>
           {n.kind==="chat"?<MessageCircle size={19}/>:n.kind==="duel"?<Swords size={19}/>:n.kind==="grade"?<CheckCircle2 size={19}/>:<ClipboardList size={19}/>}<span><strong>{n.title}</strong><small>{n.detail}</small><small>{fmtDateTime(n.ts)}</small></span>{!readIds.includes(n.id)&&<span className="student-notice-dot" aria-label="O‘qilmagan"/>}</button>)}</div>}
       </Modal>}
+      {photoOpen&&session&&<StudentPhotoDialog key={session.student_id} studentId={session.student_id} version={session.photo_version??null} close={()=>setPhotoOpen(false)} onChange={version=>setSession(current=>current?{...current,photo_version:version}:current)}/> }
       {/* Code Switcher Modal */}
       {showCodeModal && (
         <Modal title="Boshqa o‘quvchi profiliga kirish" close={() => {setShowCodeModal(false);setChallenge("");setChallengeVersion(v=>v+1);}}>

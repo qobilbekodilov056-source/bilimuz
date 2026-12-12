@@ -73,6 +73,9 @@ const PLAN_FEATURES: Record<string, { tagline: string; features: string[] }> = {
 
 export function TeacherBillingPage() {
   const toast = useToast();
+  const support = useData<{support_telegram?:string;support_email?:string}>("/api/v2/config");
+  const handle=(support.data?.support_telegram||"").trim().replace(/^https:\/\/(?:www\.)?t\.me\//i,"").replace(/^@/,"").replace(/\/$/,"");
+  const supportUrl=/^[A-Za-z0-9_]{5,32}$/.test(handle)?"https://t.me/"+handle:null;
   const data = useData("/api/v2/teacher/billing/status");
   const [months, setMonths] = useState(1);
   const [activeOrder, setActiveOrder] = useState<any>(null);
@@ -304,6 +307,10 @@ export function TeacherBillingPage() {
         </section>
       )}
 
+      <section className="panel" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",padding:"12px 16px",margin:"12px 0"}}>
+        <div><strong>Tarifni faollashtirishda yordam kerakmi?</strong><p className="muted" style={{margin:"4px 0 0"}}>To‘lov yoki tarif bo‘yicha administrator bilan bog‘laning.</p></div>
+        {supportUrl?<a className="btn primary" href={supportUrl} target="_blank" rel="noopener noreferrer">Telegram · Adminga murojaat qiling ↗</a>:support.data?.support_email?<a className="btn secondary" href={"mailto:"+support.data.support_email}>Adminga murojaat qiling</a>:<small className="muted">Support manzili hozir mavjud emas.</small>}
+      </section>
       {/* CENTERED CURATED PRICING HEADER (Reference Style) */}
       <div className="bp-pricing-head">
         <span className="bp-pricing-pill"><CreditCard size={13} /> Tarif rejalari</span>

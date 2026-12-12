@@ -65,7 +65,7 @@ export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankCh
             try{sessionStorage.removeItem(draftKey);}catch{/* optional */}
           }
         }else{
-          const r=await api<{items:Duel[]}>(base+"/",{signal:request.signal});
+          const r=await api<{items:Duel[]}>(base,{signal:request.signal});
           if(!stopped)setItems(r.items);
         }
         if(!stopped)setError(null);
