@@ -11,7 +11,7 @@ describe("bulk monthly tuition tenant and payment safety",()=>{
   const g=await group(a),foreign=await group(b);
   const student=async(teacher,name,group_id)=>{const r=await request(teacher,"/students","POST",{name,group_id});expect(r.status).toBe(201);return r.data.id;};
   const missing=await student(a,"Missing Tuition",g),protectedId=await student(a,"Protected Tuition",g),plain=await student(a,"Plain Tuition",g),outside=await student(a,"Other Group",null),inactive=await student(a,"Inactive Student",g),other=await student(b,"Foreign Student",foreign);
-  await h.db.prepare("UPDATE students SET status='inactive' WHERE id=? AND tenant_id=?").bind(inactive,a.tid).run();
+  await h.db.prepare("UPDATE students SET status='archived' WHERE id=? AND tenant_id=?").bind(inactive,a.tid).run();
   const month="2026-12",due="2026-12-25",path=id=>"/parent-center/students/"+id+"/tuition";
   const initial={due_date:due,amount_uzs:200000,discount_uzs:15000,discount_reason:"Reward",paid_uzs:10000,expected_revision:0};
   expect((await request(a,path(protectedId)+"/"+month,"PUT",initial)).status).toBe(200);
@@ -30,5 +30,11 @@ describe("bulk monthly tuition tenant and payment safety",()=>{
   expect((await request(b,path(other))).data.items).toHaveLength(0);
   expect((await request(a,bulk,"POST",{...d,group_id:null})).data).toMatchObject({total:4,changed:1,unchanged:3});
   expect((await request(a,path(outside))).data.items[0]).toMatchObject({amount_uzs:250000});
- });
+  // The roster endpoint returns at most 50 students; the bulk write is not paginated.
+  const extraGroup=await request(a,"/groups","POST",{name:"Pagination Group"});
+  expect(extraGroup.status).toBe(201);
+  const pageIds=await Promise.all(Array.from({length:51},(_,i)=>student(a,"Pagination Student "+String(i).padStart(2,"0"),extraGroup.data.id)));
+  expect((await request(a,bulk,"POST",{...d,group_id:extraGroup.data.id})).data).toMatchObject({total:51,changed:51,unchanged:0});
+  expect((await request(a,path(pageIds[50]))).data.items[0]).toMatchObject({amount_uzs:250000});
+ },60000);
 });
