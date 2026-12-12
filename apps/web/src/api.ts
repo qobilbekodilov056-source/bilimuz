@@ -56,6 +56,9 @@ export async function api<T = any>(
     body:
       options.form ||
       (options.data !== undefined ? JSON.stringify(options.data) : undefined),
+  }).catch((error:unknown)=>{
+    if(error instanceof DOMException && error.name==="AbortError")throw error;
+    throw new ApiError(0,"Server bilan aloqa uzildi. Internetni tekshiring. Saqlash so‘rovi yuborilgan bo‘lsa, qayta bosishdan oldin ro‘yxatni yangilang.");
   });
   let data: any;
   try {

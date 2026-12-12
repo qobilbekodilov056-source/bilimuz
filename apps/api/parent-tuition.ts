@@ -31,9 +31,12 @@ const columns="id,billing_month,due_date,amount_uzs,discount_uzs,discount_reason
 export async function listTuition(c:Ctx,tenant:string,student:string){
  const items=await rows<TuitionRecord>(c.env.DB,"SELECT "+columns+" FROM parent_tuition WHERE tenant_id=? AND student_id=? ORDER BY billing_month DESC LIMIT 120",tenant,student);
  const today=tashkentDate();
- return {today,currency:"UZS",items:items.map(row=>tuitionView(row,today))};
+ const prizes=await rows(c.env.DB,"SELECT card_id,card_title,percent,billing_month,status,applied_uzs,decided_at FROM tuition_prizes WHERE tenant_id=? AND student_id=? ORDER BY decided_at DESC LIMIT 120",tenant,student);
+ return {today,currency:"UZS",items:items.map(row=>tuitionView(row,today)),prizes};
 }
 export async function saveTuition(c:Ctx,tenant:string,student:string,month:string,d:z.infer<typeof tuitionInput>){
+ const applied=await first<{total:number}>(c.env.DB,"SELECT COALESCE(SUM(applied_uzs),0) total FROM tuition_prizes WHERE tenant_id=? AND student_id=? AND billing_month=? AND status='applied'",tenant,student,month);
+ if(d.discount_uzs<Number(applied?.total||0))fail("Tasdiqlangan test yutug‘i chegirmasini kamaytirib bo‘lmaydi",422);
  const ts=now(),actor=c.get("principal").userId;
  const fields=[d.due_date,d.amount_uzs,d.discount_uzs,d.discount_uzs>0?d.discount_reason:"",d.paid_uzs,d.exempt?1:0,d.exempt?d.exemption_reason:"",actor];
  const live="EXISTS(SELECT 1 FROM students s JOIN tenants t ON t.id=s.tenant_id WHERE s.id=? AND s.tenant_id=? AND s.status='active' AND t.status='active')";

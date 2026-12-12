@@ -5,6 +5,7 @@ import { pickUniqueAmount } from "./billing";
 import { insertOrder } from "./billing-integrity";
 import { canReadPaidContent } from "./content-access";
 import { educationRead } from "./student-education";
+import { cabinetSession } from "./student-cabinet";
 function calcAttemptCoins(pct: number, passed: boolean, s: any): number {
   const custom = Number(s?.reward_coins || 0);
   if (passed && custom > 0) return custom;
@@ -60,6 +61,7 @@ function publicCard(r: Row) {
     description: s.description,
     reward: s.reward || "",
     reward_coins: Number(s.reward_coins || 0),
+    tuition_reward: s.tuition_reward || null,
     price_uzs: Number(r.price_uzs || 0),
     category: s.category,
     question_count: s.question_count,
@@ -256,6 +258,11 @@ exam.post("/cards/:slug/attempts", async (c) => {
     (card.group_id && (!student || student.group_id !== card.group_id))
   )
     fail("O‘quvchi kodi yoki guruh mos kelmadi", 403);
+  if(s.tuition_reward){
+    const verified=await cabinetSession(c);
+    if(!student||!verified||verified.student.id!==student.id||verified.student.tenant_id!==card.tenant_id)
+      fail("Chegirmali testni o‘quvchi kabinetidan, o‘z kodingiz bilan boshlang",403);
+  }
   if (!student && d.name.trim().length < 2)
     fail("Ism va familiyangizni kiriting", 422);
   const name = student?.name || d.name.replace(/\s+/g, " ");

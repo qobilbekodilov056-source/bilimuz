@@ -1,4 +1,6 @@
 import { z } from "zod";
+// Browser CSP disallows Function/eval. Keep the Worker configuration unchanged.
+if(typeof window !== "undefined") z.config({jitless:true});
 export const levels = ["easy", "medium", "hard", "expert"] as const;
 export const kinds = ["single", "multiple", "truefalse", "code"] as const;
 export const levelNames: Record<string, string> = {
@@ -75,6 +77,11 @@ export const cardSchema = z
     description: z.string().max(1200).default(""),
     reward: z.string().max(500).default(""),
     reward_coins: z.number().int().min(0).max(5000).default(0),
+    tuition_reward: z.object({
+      percent:z.number().int().min(1).max(100),
+      min_percent:z.number().min(0).max(100),
+      max_minutes:z.number().int().min(1).max(360),
+    }).strict().nullable().default(null),
     category: z.string().max(100).default(""),
     topic: z.string().max(120).default(""),
     mode: z.enum(["auto", "manual"]).default("auto"),
@@ -131,6 +138,11 @@ export const cardSchema = z
         path: ["ends_at"],
         message: "Tugash boshlanishdan keyin bo‘lsin",
       });
+    if(x.tuition_reward){
+      if(!x.ends_at)c.addIssue({code:"custom",path:["ends_at"],message:"Chegirmali test uchun yakuniy muddat majburiy"});
+      if(x.anti_cheat==="off")c.addIssue({code:"custom",path:["anti_cheat"],message:"Chegirmali testda nazoratni yoqing"});
+      if(x.tuition_reward.min_percent<x.pass_percent)c.addIssue({code:"custom",path:["tuition_reward","min_percent"],message:"Yutuq foizi o‘tish foizidan kam bo‘lmasin"});
+    }
     if (x.show_answers && !x.show_results)
       c.addIssue({
         code: "custom",

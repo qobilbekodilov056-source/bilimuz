@@ -1693,16 +1693,17 @@ function CardEditor({
     setBusy(true);
     setError(null);
     try {
-      const parsed = cardSchema.parse({
+      const validation = cardSchema.safeParse({
         ...value,
         question_count:
           value.mode === "manual"
             ? value.selected_ids.length
             : value.question_count,
       });
+      if(!validation.success)throw new Error(validation.error.issues.map(i=>i.message).join("; "));
       await api(base + "/cards" + (card ? "/" + card.id : ""), {
         method: card ? "PUT" : "POST",
-        data: parsed,
+        data: validation.data,
       });
       saved();
       close();
@@ -1765,6 +1766,17 @@ function CardEditor({
             placeholder="Masalan: 80%+ natija uchun sertifikat yoki +5 bonus ball"
           />
         </Field>
+        <section className="panel" style={{padding:12,marginBottom:12}}>
+          <label style={{display:"flex",gap:8,alignItems:"center",fontWeight:600}}><input type="checkbox" checked={!!value.tuition_reward} onChange={e=>setValue(v=>({...v,tuition_reward:e.target.checked?{percent:15,min_percent:Math.max(95,v.pass_percent),max_minutes:v.duration_minutes}:null,...(e.target.checked?{anti_cheat:v.anti_cheat==="off"?"monitor":v.anti_cheat,show_leaderboard:true,show_answers:false}: {})}))}/> Oylik to‘lov chegirmasi — 1 g‘olib</label>
+          {value.tuition_reward&&<>
+            <div className="form-grid">
+              <Field label="Chegirma (%)"><input type="number" min={1} max={100} required value={value.tuition_reward.percent} onChange={e=>set("tuition_reward",{...value.tuition_reward,percent:Number(e.target.value)})}/></Field>
+              <Field label="Minimal natija (%)"><input type="number" min={value.pass_percent} max={100} required value={value.tuition_reward.min_percent} onChange={e=>set("tuition_reward",{...value.tuition_reward,min_percent:Number(e.target.value)})}/></Field>
+              <Field label="Maksimal vaqt (daqiqa)"><input type="number" min={1} max={360} required value={value.tuition_reward.max_minutes} onChange={e=>set("tuition_reward",{...value.tuition_reward,max_minutes:Number(e.target.value)})}/></Field>
+            </div>
+            <p className="muted">Testning tugash vaqtini belgilang. Yakunda shartlarni bajargan o‘quvchilar orasida eng yuqori natija, teng natijada eng qisqa vaqt g‘olibni aniqlaydi. Bitta karta — bitta g‘olib. Chegirma faqat test tugagan oydan keyingi oy uchun amal qiladi. O‘quvchi kabineti sessiyasi va qayd etilgan qoidabuzarliklarsiz yakunlash talab qilinadi.</p>
+          </>}
+        </section>
         <Field label="Mukofot Bilim Coin (0 = test darajasi va foizga qarab avtomatik)">
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <input

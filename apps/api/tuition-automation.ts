@@ -2,6 +2,7 @@ import {z} from "zod";
 import type {Bindings,Ctx} from "./types";
 import {fail,first,now,rows,scoped,stmt} from "./core";
 import {tashkentDate,tuitionMonth,tuitionView,type TuitionRecord} from "./parent-tuition";
+import {applyTuitionPrizes} from "./tuition-prizes";
 
 export const ruleInput=z.object({
  scope_type:z.enum(["all","group","student"]),
@@ -56,6 +57,7 @@ export async function generateMonthlyTuition(env:Bindings,at=Date.now(),tenant?:
 }
 export const receiveInput=z.object({amount_uzs:z.number().int().min(1).max(1000000000),expected_revision:z.number().int().min(1).max(2147483646)}).strict();
 export async function receiveTuition(c:Ctx,tenant:string,student:string,month:string,d:z.infer<typeof receiveInput>){
+ await applyTuitionPrizes(c.env,tenant);
  const item=await first<TuitionRecord>(c.env.DB,`UPDATE parent_tuition SET paid_uzs=paid_uzs+?,revision=revision+1,updated_at=?,updated_by=?
  WHERE tenant_id=? AND student_id=? AND billing_month=? AND revision=? AND exempt=0 AND amount_uzs-discount_uzs-paid_uzs>=?
  AND EXISTS(SELECT 1 FROM students s JOIN tenants t ON t.id=s.tenant_id AND t.status='active' WHERE s.tenant_id=? AND s.id=? AND s.status='active')

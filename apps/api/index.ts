@@ -33,6 +33,7 @@ import {
 import { runDailyMaintenance } from "./backup";
 import {runParentNotifications} from "./parent-notifications";
 import {generateMonthlyTuition} from "./tuition-automation";
+import {settleTuitionPrizes,applyTuitionPrizes} from "./tuition-prizes";
 const app = new Hono<AppEnv>();
 app.use("*", async (c, next) => {
   const reqUrl = new URL(c.req.url);
@@ -556,7 +557,9 @@ export default {
     ctx.waitUntil(
       (async () => {
         await finalizeExpired(env);
+        await settleTuitionPrizes(env).catch(()=>console.warn("TUITION_PRIZE_SETTLEMENT_FAILED"));
         await generateMonthlyTuition(env).catch(()=>console.warn("TUITION_AUTOMATION_CYCLE_FAILED"));
+        await applyTuitionPrizes(env).catch(()=>console.warn("TUITION_PRIZE_APPLICATION_FAILED"));
         await runParentNotifications(env).catch(()=>console.warn("PARENT_NOTIFICATION_CYCLE_FAILED"));
         if (event.cron === "17 2 * * *") {
           await runDailyMaintenance(env);
