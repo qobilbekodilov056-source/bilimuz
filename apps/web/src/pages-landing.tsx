@@ -110,8 +110,8 @@ export function LandingPage() {
 
   return (
     <div className="lp-wrap lp-3screen">
-      {/* ==================== 1-SAHIFA: HERO + HAMKORLAR ==================== */}
-      <div className="lp-screen lp-screen-1">
+      {/* 1. Navigation + education tools and role spotlight */}
+      <div className="lp-screen lp-screen-2" style={{paddingTop:0}}>
         <div className="lp-screen-inner">
         {/* 1. CLEAN TOP DOCK NAVIGATION */}
         <header className="lp-header">
@@ -158,92 +158,9 @@ export function LandingPage() {
           </div>
         )}
 
-        {/* 2. EDITORIAL SPLIT HERO */}
-        <section className="lp-hero">
-          <div className="lp-hero-left">
-            <span className="lp-eyebrow">
-              <span className="lp-eyebrow-dot" /> ZAMONAVIY TA’LIM EKOTIZIMI · BILIM UZ
-            </span>
-            <h1 className="lp-hero-title">
-              Bilimni baholang.
-              <br />
-              <span>Imkoniyatni oching.</span>
-            </h1>
-            <p className="lp-hero-desc">
-              Onlayn va oflayn testlar, kurs jurnali, raqamli kutubxona, jonli sinf chati va
-              o‘quvchilarning interaktiv profili — barchasi bitta tezkor va tartibli platformada.
-            </p>
-            <div className="lp-hero-actions">
-              <Link to="/studio" className="lp-pill-cta lg">
-                Bepul boshlash <ArrowRight size={16} />
-              </Link>
-              {cfg.practice_enabled && (
-                <Link to="/practice" className="lp-pill-outline lg">
-                  Ochiq testlar
-                </Link>
-              )}
-            </div>
-
-            <a className="lp-parent-hero-link" href={cfg.parent_apk_enabled?"/api/v2/app/bilimuz-parent.apk":"#parent-app"} download={cfg.parent_apk_enabled?"BilimUZ-Parent.apk":undefined}><ArrowDownToLine size={17}/> BilimUZ Parent — ota-onalar ilovasi</a>
-            <div className="lp-trust-strip">
-              <span><ShieldCheck size={15} /> Anti-cheat nazorat</span>
-              <span><FileText size={15} /> Excel &amp; Word import</span>
-              <span><Award size={15} /> QR-kodli PDF sertifikat</span>
-            </div>
-          </div>
-
-          {/* RIGHT HERO: CLEAN TEST-CODE-ONLY CARD WITH FLOATING ORBS */}
-          <div className="lp-hero-right">
-            <div className="lp-hero-aura" aria-hidden="true" />
-            <span className="lp-float-orb orb-1" aria-hidden="true"><Sparkles size={15} /></span>
-            <span className="lp-float-orb orb-2" aria-hidden="true"><ShieldCheck size={15} /></span>
-            <span className="lp-float-chip chip-1" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Award size={15} color="#d97706" /> QR Sertifikat</span>
-            <span className="lp-float-chip chip-2" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><Zap size={13} color="#d97706" /> Tezkor tahlil</span>
-
-            <div className="lp-test-card">
-              <div className="lp-test-card-head">
-                <span className="lp-test-icon">
-                  <ClipboardList size={24} />
-                </span>
-                <div>
-                  <small>IMTIHONGA KIRISH</small>
-                  <h2>Testga tayyormisiz?</h2>
-                </div>
-              </div>
-              <p className="lp-test-sub">
-                O‘qituvchingiz bergan test kodini kiriting va sinovni boshlang.
-              </p>
-              <form onSubmit={onHeroSubmit} className="lp-test-form">
-                <label>
-                  <span>Test kodi</span>
-                  <input
-                    value={slug}
-                    onChange={(e) => setSlug(e.target.value)}
-                    placeholder="Masalan: KP-48291"
-                    required
-                    maxLength={80}
-                  />
-                </label>
-                <button type="submit" className="lp-pill-cta full">
-                  Testga kirish <ArrowRight size={16} />
-                </button>
-              </form>
-              <small className="lp-test-foot">
-                Test muddati, vaqt chegarasi va qoidalari kirishda ko‘rsatiladi.
-              </small>
-            </div>
-          </div>
-        </section>
-
-        </div>
-      </div>
-
-      {/* ==================== 2-SAHIFA: BENTO + SPOTLIGHT ==================== */}
-      <div className="lp-screen lp-screen-2">
-        <div className="lp-screen-inner">
           <div className="lp-section-head">
             <span className="lp-eyebrow"><span className="lp-eyebrow-dot" /> IMKONIYATLAR</span>
-            <h2>Barcha ta’lim vositalari — bir joyda</h2>
+            <h1 style={{margin:"4px 0 0",fontSize:"clamp(24px, 3vw, 34px)",letterSpacing:"-0.7px",color:"#0f172a",fontWeight:700}}>Barcha ta’lim vositalari — bir joyda</h1>
           </div>
         {/* 3. BENTO SHOWCASE ROW (2 Large White Cards + 8-Tile Dynamic Mosaic) */}
         <section className="lp-bento-row">
@@ -394,6 +311,89 @@ export function LandingPage() {
               >
                 Ota-ona
               </button>
+            </div>
+          </div>
+        </section>
+
+        </div>
+      </div>
+
+      {/* 2. Test access and original editorial hero */}
+      <div className="lp-screen lp-screen-1" id="test-access">
+        <div className="lp-screen-inner">
+        {/* 2. EDITORIAL SPLIT HERO */}
+        <section className="lp-hero">
+          <div className="lp-hero-left">
+            <span className="lp-eyebrow">
+              <span className="lp-eyebrow-dot" /> ZAMONAVIY TA’LIM EKOTIZIMI · BILIM UZ
+            </span>
+            <h2 className="lp-hero-title">
+              Bilimni baholang.
+              <br />
+              <span>Imkoniyatni oching.</span>
+            </h2>
+            <p className="lp-hero-desc">
+              Onlayn va oflayn testlar, kurs jurnali, raqamli kutubxona, jonli sinf chati va
+              o‘quvchilarning interaktiv profili — barchasi bitta tezkor va tartibli platformada.
+            </p>
+            <div className="lp-hero-actions">
+              <Link to="/studio" className="lp-pill-cta lg">
+                Bepul boshlash <ArrowRight size={16} />
+              </Link>
+              {cfg.practice_enabled && (
+                <Link to="/practice" className="lp-pill-outline lg">
+                  Ochiq testlar
+                </Link>
+              )}
+            </div>
+
+            <a className="lp-parent-hero-link" href={cfg.parent_apk_enabled?"/api/v2/app/bilimuz-parent.apk":"#parent-app"} download={cfg.parent_apk_enabled?"BilimUZ-Parent.apk":undefined}><ArrowDownToLine size={17}/> BilimUZ Parent — ota-onalar ilovasi</a>
+            <div className="lp-trust-strip">
+              <span><ShieldCheck size={15} /> Anti-cheat nazorat</span>
+              <span><FileText size={15} /> Excel &amp; Word import</span>
+              <span><Award size={15} /> QR-kodli PDF sertifikat</span>
+            </div>
+          </div>
+
+          {/* RIGHT HERO: CLEAN TEST-CODE-ONLY CARD WITH FLOATING ORBS */}
+          <div className="lp-hero-right">
+            <div className="lp-hero-aura" aria-hidden="true" />
+            <span className="lp-float-orb orb-1" aria-hidden="true"><Sparkles size={15} /></span>
+            <span className="lp-float-orb orb-2" aria-hidden="true"><ShieldCheck size={15} /></span>
+            <span className="lp-float-chip chip-1" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Award size={15} color="#d97706" /> QR Sertifikat</span>
+            <span className="lp-float-chip chip-2" style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><Zap size={13} color="#d97706" /> Tezkor tahlil</span>
+
+            <div className="lp-test-card">
+              <div className="lp-test-card-head">
+                <span className="lp-test-icon">
+                  <ClipboardList size={24} />
+                </span>
+                <div>
+                  <small>IMTIHONGA KIRISH</small>
+                  <h2>Testga tayyormisiz?</h2>
+                </div>
+              </div>
+              <p className="lp-test-sub">
+                O‘qituvchingiz bergan test kodini kiriting va sinovni boshlang.
+              </p>
+              <form onSubmit={onHeroSubmit} className="lp-test-form">
+                <label>
+                  <span>Test kodi</span>
+                  <input
+                    value={slug}
+                    onChange={(e) => setSlug(e.target.value)}
+                    placeholder="Masalan: KP-48291"
+                    required
+                    maxLength={80}
+                  />
+                </label>
+                <button type="submit" className="lp-pill-cta full">
+                  Testga kirish <ArrowRight size={16} />
+                </button>
+              </form>
+              <small className="lp-test-foot">
+                Test muddati, vaqt chegarasi va qoidalari kirishda ko‘rsatiladi.
+              </small>
             </div>
           </div>
         </section>
