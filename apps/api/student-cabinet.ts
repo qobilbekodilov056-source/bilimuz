@@ -3,11 +3,12 @@ import { z } from "zod";
 import { SignJWT, jwtVerify } from "jose";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import type { AppEnv, Ctx } from "./types";
-import { body, digest, fail, now, rate, rows, first, settings, turnstile } from "./core";
+import { body, digest, fail, now, rate, rows, first, settings, turnstile, unb64 } from "./core";
 import { guardStudentLookup, invalidStudentLookup } from "./student-security";
 import { chatReady, firebase } from "./chat-firebase";
 import { hasTeacherFeature } from "./plan-engine";
 import { photoVersion,readPhoto,uploadPhoto,deletePhoto } from "./student-photo";
+import { studentLessonRanking } from "./lesson-points";
 
 export const studentCabinetRoutes = new Hono<AppEnv>();
 export const STUDENT_CABINET_TTL = 7200;
@@ -61,7 +62,7 @@ studentCabinetRoutes.post("/login",async c=>{
 studentCabinetRoutes.get("/session",async c=>{
   const s=await cabinetSession(c);
   if (!s) fail("O‘quvchi sessiyasi tugagan",401);
-  return c.json({student_id:s.student.id,code:normalize(s.student.student_code),expires_at:s.expires_at,photo_version:await photoVersion(c,{id:String(s.student.id),tenant_id:String(s.student.tenant_id)})});
+  return c.json({student_id:s.student.id,code:normalize(s.student.student_code),expires_at:s.expires_at,photo_version:await photoVersion(c,{id:String(s.student.id),tenant_id:String(s.student.tenant_id)}),photo_shared:!!(await first(c.env.DB,"SELECT share_group FROM student_profile_photos WHERE tenant_id=? AND student_id=? AND share_group=1",s.student.tenant_id,s.student.id))});
 });
 studentCabinetRoutes.post("/logout",c=>{
   deleteCookie(c,COOKIE,cookieOptions(c));
@@ -78,6 +79,10 @@ studentCabinetRoutes.get("/notifications",async c=>{
     ...assignments.map(a=>({id:"assignment:"+a.id,kind:"assignment",title:"Yangi vazifa",detail:String(a.title),ts:Number(a.created_at)})),
     ...grades.map(g=>({id:"grade:"+g.id+":"+g.graded_at,kind:"grade",title:g.status==="returned"?"Vazifa qaytarildi":"Vazifa baholandi",detail:String(g.title),ts:Number(g.graded_at)}))
   ];
+  const points=await rows(c.env.DB,"SELECT id,points,topic,reason,created_at,revoked_at FROM lesson_points WHERE tenant_id=? AND student_id=? AND (created_at>=? OR revoked_at>=?) ORDER BY COALESCE(revoked_at,created_at) DESC LIMIT 30",st.tenant_id,st.id,since,since);
+  for(const p of points)events.push({id:"lesson:"+p.id+(p.revoked_at?":revoked":""),kind:"lesson",title:p.revoked_at?"Dars balli bekor qilindi":"+"+p.points+" dars balli",detail:String(p.reason||p.topic||"Darsdagi faollik"),ts:Number(p.revoked_at||p.created_at)});
+  const awards=await rows(c.env.DB,"SELECT r.season_id,r.reward,se.title,se.finalized_at FROM lesson_season_results r JOIN lesson_seasons se ON se.tenant_id=r.tenant_id AND se.id=r.season_id WHERE r.tenant_id=? AND r.student_id=? AND r.reward!='' AND se.finalized_at>=? LIMIT 20",st.tenant_id,st.id,since);
+  for(const a of awards)events.push({id:"lesson-award:"+a.season_id,kind:"lesson",title:"Reyting yutug‘i",detail:String(a.title)+" · "+String(a.reward),ts:Number(a.finalized_at)});
   const duels=st.group_id ? await rows(c.env.DB,`SELECT d.id,d.subject,d.topic,d.status,d.created_ms,d.completed_ms,d.challenger_id,CASE WHEN d.left_id=? THEN r.name ELSE l.name END opponent_name FROM student_duels d JOIN students l ON l.tenant_id=d.tenant_id AND l.id=d.left_id JOIN students r ON r.tenant_id=d.tenant_id AND r.id=d.right_id WHERE d.tenant_id=? AND d.group_id=? AND (d.left_id=? OR d.right_id=?) AND ((d.status='invited' AND d.challenger_id!=? AND d.expires_ms>?) OR (d.status IN ('ready','running') AND d.expires_ms>?) OR (d.status='completed' AND d.completed_ms>=?)) ORDER BY d.created_ms DESC LIMIT 20`,st.id,st.tenant_id,st.group_id,st.id,st.id,st.id,Date.now(),Date.now(),since*1000) : [];
   for(const d of duels){
     events.push({id:"duel:"+d.id+":"+d.status,kind:"duel",title:d.status==="invited"?"Duel taklifi":d.status==="completed"?"Duel yakunlandi":d.status==="ready"?"Duelga tayyorlaning":"Duel boshlandi",detail:String(d.opponent_name)+" · "+String(d.topic||d.subject),ts:Math.floor(Number(d.completed_ms||d.created_ms)/1000)});
@@ -107,3 +112,18 @@ async function photoOwner(c:Ctx){
 studentCabinetRoutes.get("/photo/:id",async c=>readPhoto(c,await photoOwner(c)));
 studentCabinetRoutes.post("/photo/:id",async c=>uploadPhoto(c,await photoOwner(c)));
 studentCabinetRoutes.delete("/photo/:id",async c=>deletePhoto(c,await photoOwner(c)));
+
+studentCabinetRoutes.get("/lesson-points",async c=>{
+ const s=await cabinetSession(c);if(!s)fail("O‘quvchi sessiyasi tugagan",401);
+ await rate(c,"student-lesson-ranking",12,60,s.student.id);
+ return studentLessonRanking(c,{id:String(s.student.id),tenant_id:String(s.student.tenant_id),group_id:s.student.group_id==null?null:String(s.student.group_id)});
+});
+studentCabinetRoutes.get("/group-photo/:id",async c=>{
+ const s=await cabinetSession(c);if(!s)fail("O‘quvchi sessiyasi tugagan",401);
+ await rate(c,"student-group-photo",240,60,s.student.id);
+ if(!s.student.group_id)fail("Profil rasmi topilmadi",404);
+ const photo=await first(c.env.DB,`SELECT p.image_b64 FROM student_profile_photos p JOIN students st ON st.id=p.student_id AND st.tenant_id=p.tenant_id WHERE p.tenant_id=? AND p.student_id=? AND st.group_id=? AND st.status='active' AND p.share_group=1`,s.student.tenant_id,c.req.param("id"),s.student.group_id);
+ if(!photo)fail("Profil rasmi topilmadi",404);
+ c.header("Content-Type","image/webp");c.header("Cache-Control","private, no-store");c.header("Cross-Origin-Resource-Policy","same-origin");
+ return c.body(unb64(photo.image_b64));
+});

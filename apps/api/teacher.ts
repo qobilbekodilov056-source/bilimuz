@@ -40,6 +40,7 @@ import { educationStudio } from "./education-studio";
 import { rosterExport } from "./roster-export";
 import { textbooksTeacher } from "./textbooks";
 import { parentTeacher } from "./parent-app";
+import { lessonTeacher } from "./lesson-points";
 export const teacher = new Hono<AppEnv>();
 teacher.use("*", async (c, next) => {
   const p = await authenticate(c);
@@ -60,6 +61,7 @@ teacher.route("/textbooks", textbooksTeacher);
 teacher.route("/parent-center", parentTeacher);
 teacher.route("/library", libraryTeacher);
 teacher.route("/assignments", assignmentsTeacher);
+teacher.route("/lesson-points", lessonTeacher);
 teacher.get("/referral", async (c) => {
   const tid = c.get("principal").tenantId!;
   const tRow: any = await first(c.env.DB, "SELECT slug FROM tenants WHERE id=?", tid);

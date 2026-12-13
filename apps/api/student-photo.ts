@@ -44,9 +44,9 @@ export async function uploadPhoto(c:Ctx,st:Student){
   if(file.size>PHOTO_MAX_BYTES)fail("Rasm hajmi katta",413);
   const bytes=new Uint8Array(await file.arrayBuffer()),size=webpDimensions(bytes);
   if(!size)fail("Rasm formati yoki o‘lchami noto‘g‘ri",422);
-  const version=id();
-  await stmt(c.env.DB,"INSERT INTO student_profile_photos(tenant_id,student_id,image_b64,width,height,version,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant_id,student_id) DO UPDATE SET image_b64=excluded.image_b64,width=excluded.width,height=excluded.height,version=excluded.version,updated_at=excluded.updated_at",st.tenant_id,st.id,b64(bytes),size.width,size.height,version,now()).run();
-  return c.json({version,width:size.width,height:size.height,bytes:bytes.length});
+  const version=id(),shared=form?.get("share_group")==="1"?1:0;
+  await stmt(c.env.DB,"INSERT INTO student_profile_photos(tenant_id,student_id,image_b64,width,height,version,updated_at,share_group) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(tenant_id,student_id) DO UPDATE SET image_b64=excluded.image_b64,width=excluded.width,height=excluded.height,version=excluded.version,updated_at=excluded.updated_at,share_group=excluded.share_group",st.tenant_id,st.id,b64(bytes),size.width,size.height,version,now(),shared).run();
+  return c.json({version,width:size.width,height:size.height,bytes:bytes.length,shared:!!shared});
 }
 export async function deletePhoto(c:Ctx,st:Student){
   await rate(c,"student-photo-write",6,600,st.id);

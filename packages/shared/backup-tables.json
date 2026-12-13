@@ -62,7 +62,10 @@
     "parent_notice_events",
     "tuition_automation_rules",
     "tuition_payment_audit",
-    "tuition_prizes"
+    "tuition_prizes",
+    "lesson_points",
+    "lesson_seasons",
+    "lesson_season_results"
   ],
   "excluded": [
     "sessions",
