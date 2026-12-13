@@ -41,6 +41,12 @@ test("landing, registration and public store render without page errors", async 
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/");
+  const toolsHeading=page.getByRole("heading",{name:"Barcha ta’lim vositalari — bir joyda",level:1});
+  await expect(toolsHeading).toBeInViewport();
+  await expect(page.locator(".lp-screen").first().locator(".lp-header")).toBeVisible();
+  await expect(page.locator(".lp-screen").first().locator(".lp-bento-row")).toBeVisible();
+  await expect(page.locator(".lp-screen").first().locator(".lp-spotlight-row")).toBeVisible();
+  await expect(page.locator(".lp-screen").nth(1).getByLabel("Test kodi",{exact:true})).toBeVisible();
   await expect(
     page.getByRole("heading", {
       name: "Bilimni baholang. Imkoniyatni oching.",
