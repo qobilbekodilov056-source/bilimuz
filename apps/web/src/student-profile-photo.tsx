@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,type ReactNode} from "react";
 import {Camera,Trash2,UserRound} from "lucide-react";
 import {api} from "./api";
 import {ErrorBox,Modal,useToast} from "./ui";
@@ -26,10 +26,10 @@ export async function compressProfilePhoto(file:File):Promise<File>{
     throw new Error("Rasmni yetarlicha siqib bo‘lmadi. Boshqa rasm tanlang.");
   }finally{URL.revokeObjectURL(url);}
 }
-export function StudentProfileAvatar({studentId,version,large=false}:{studentId:string;version:string|null;large?:boolean}){
+export function StudentProfileAvatar({studentId,version,large=false,fallback}:{studentId:string;version:string|null;large?:boolean;fallback?:ReactNode}){
   const [failed,setFailed]=useState("");
   const src=version?"/api/v2/student-cabinet/photo/"+encodeURIComponent(studentId)+"?v="+encodeURIComponent(version):"";
-  return <span className={"student-avatar"+(large?" student-avatar-lg":"")}>{src&&failed!==src?<img src={src} alt="Profil rasmi" onError={()=>setFailed(src)}/>:<UserRound size={large?24:18}/>}</span>;
+  return <span className={"student-avatar"+(large?" student-avatar-lg":"")}>{src&&failed!==src?<img src={src} alt="Profil rasmi" onError={()=>setFailed(src)}/>:fallback??<UserRound size={large?24:18}/>}</span>;
 }
 export function StudentPhotoDialog({studentId,version,shared=false,close,onChange}:{studentId:string;version:string|null;shared?:boolean;close:()=>void;onChange:(v:string|null,shared:boolean)=>void}){
   const [share,setShare]=useState(shared);

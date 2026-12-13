@@ -1,4 +1,5 @@
-import { GamingRanking } from "./lesson-ranking";
+import { GamingRanking, RankEmblem } from "./lesson-ranking";
+import {rankProgress} from "./ranked-presentation";
 import { StudentTextbooks } from "./private-textbooks";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -386,6 +387,11 @@ export function StudentCabinetPage() {
   ];
   const coinBalance = Number(shop?.balance ?? 0);
   const myXp = Number(lb?.me?.xp ?? shop?.xp ?? 0);
+  const profileRank=rankProgress(myXp);
+  const profileBanner=customMap[equipped.banner]?.image_url||"";
+  const profileFrame=customMap[equipped.frame]?.image_url||"";
+  const profileAvatar=customMap[equipped.avatar]?.image_url||"";
+  const profileTitle=customMap[equipped.title]?.title_text||titleDisplay(equipped.title||"");
   const myLevel = Math.floor(myXp / 100) + 1;
   const levelPct = Math.min(100, myXp % 100);
   const todayLabel = new Intl.DateTimeFormat("uz-UZ", { day: "numeric", month: "short" }).format(new Date());
@@ -626,7 +632,7 @@ export function StudentCabinetPage() {
                   title="Profil rasmini o‘zgartirish"
                   aria-label="Profil rasmini o‘zgartirish"
                 >
-                  <StudentProfileAvatar studentId={session!.student_id} version={session?.photo_version??null}/>
+                  <span className={"arena-top-avatar frame-"+equipped.frame}><StudentProfileAvatar studentId={session!.student_id} version={session?.photo_version??null} fallback={profileAvatar?<img src={profileAvatar} alt=""/>:avatarDisplay(equipped.avatar||"initials",st.name)}/>{profileFrame&&<img className="arena-frame-overlay" src={profileFrame} alt=""/>}</span>
                 </button>
               )}
             </div>
@@ -664,7 +670,22 @@ export function StudentCabinetPage() {
                   <div className="mg-stack">
                     {/* Equipped Banner & Gamer Identity Featured Glow Card */}
                     <section className="mg-card student-overview">
-                      <div className="student-overview-head"><button type="button" className="student-photo-trigger" aria-label="Profil rasmini yuklash" onClick={()=>setPhotoOpen(true)}><StudentProfileAvatar studentId={session!.student_id} version={session?.photo_version??null} large/></button><div><h2>{st.name}</h2><p className="muted">{st.group_name || "Umumiy"} · {pData?.student?.center_name || "Bilim UZ"}</p><button className="btn secondary tiny" type="button" onClick={()=>setPhotoOpen(true)}><Upload size={14}/> Avatar yuklash</button></div></div>
+                      <div className={"arena-profile-banner banner-"+(profileBanner?"default_navy":equipped.banner)}>
+                        {profileBanner&&<img src={profileBanner} alt="" className="arena-banner-image"/>}
+                        <span className="arena-banner-pattern" aria-hidden="true"/>
+                        <div className="arena-banner-label"><BookOpen size={19}/> BILIM.UZ <small>STUDENT ARENA</small></div>
+                        <button type="button" className="arena-banner-button" onClick={()=>{setShopCat("banner");setTab("shop");}}><ShoppingBag size={15}/> Banner tanlash</button>
+                      </div>
+                      <div className="student-overview-head arena-identity">
+                        <button type="button" className="student-photo-trigger arena-profile-avatar" aria-label="Profil rasmini yuklash" onClick={()=>setPhotoOpen(true)}>
+                          <span className={"arena-profile-ring frame-"+equipped.frame}><StudentProfileAvatar studentId={session!.student_id} version={session?.photo_version??null} large fallback={profileAvatar?<img src={profileAvatar} alt=""/>:avatarDisplay(equipped.avatar||"initials",st.name)}/>{profileFrame&&<img className="arena-frame-overlay" src={profileFrame} alt=""/>}</span>
+                          <span className="arena-avatar-edit" aria-hidden="true"><Upload size={15}/></span>
+                        </button>
+                        <div className="arena-identity-copy"><h2>{st.name}</h2><p className="muted">{st.group_name || "Umumiy"} · {pData?.student?.center_name || "Bilim UZ"}</p>{profileTitle&&<small className="arena-profile-title">{profileTitle}</small>}<button className="btn secondary tiny" type="button" onClick={()=>setPhotoOpen(true)}><Upload size={14}/> Avatar yuklash</button></div>
+                        <button className="arena-profile-rank" type="button" onClick={()=>{lbData.reload();setTab("rating");}} aria-label="Joriy rank va reyting">
+                          <RankEmblem xp={myXp}/><span><small>JORIY RANK</small><strong>{profileRank.label}</strong><small>{profileRank.nextLabel?profileRank.remaining+" XP qoldi":"Eng yuqori daraja"}</small></span><ArrowRight size={16}/>
+                        </button>
+                      </div>
                       <div className="student-stats">
                         <div><small>Test natijasi</small><strong>{pData?.tests?.avg_percent ?? "—"}%</strong></div>
                         <div><small>Vazifalar</small><strong>{hwSum ? hwSum.submitted+"/"+hwSum.total : "0/0"}</strong></div>

@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {rankProgress,rankTiers,orderedPositions,rankMovement} from "../apps/web/src/ranked-presentation";
+import {rankProgress,rankTiers,orderedPositions,rankMovement,rankIconKey,tierDivisionXp} from "../apps/web/src/ranked-presentation";
 it("preserves all XP tier boundaries and fills divisions with exact integer progress",()=>{
  expect(rankTiers.map(t=>t.start)).toEqual([0,100,250,500,1000,2000,3500,5000]);
  expect(rankProgress(0)).toMatchObject({label:"Bronze I",percent:0,remaining:34});
@@ -19,4 +19,11 @@ it("uses each official display position, including tied and zero XP",()=>{
  expect(rankMovement(null,{xp:34,position:1})).toBeNull();
  expect(rankMovement({xp:33,position:3},{xp:34,position:2})).toEqual({delta:1,places:1,promotion:1});
  expect(rankMovement({xp:34,position:2},{xp:33,position:3})).toEqual({delta:-1,places:-1,promotion:-1});
+});
+
+it("maps all eighteen tiers and divisions to stable supplied asset keys",()=>{
+ const keys=rankTiers.flatMap((_,i)=>tierDivisionXp(i).map(rankIconKey));
+ expect(keys).toEqual(["bronze-i","bronze-ii","bronze-iii","silver-i","silver-ii","silver-iii","gold-i","gold-ii","gold-iii","platinum-i","platinum-ii","platinum-iii","diamond-i","diamond-ii","diamond-iii","elite","champion","unreal"]);
+ expect(new Set(keys).size).toBe(18);
+ expect(rankIconKey(334)).toBe("gold-ii");
 });

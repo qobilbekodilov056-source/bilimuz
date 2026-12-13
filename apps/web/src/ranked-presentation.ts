@@ -40,3 +40,14 @@ export function rankMovement(previous:{xp:number;position:number}|null,current:{
  if(!delta&&!places)return null;
  return {delta,places,promotion:Math.sign(newLevel-oldLevel)};
 }
+
+export function rankIconKey(xp:number):string {
+ const r=rankProgress(xp);
+ return r.label.toLowerCase().replace(/ /g,"-");
+}
+export function tierDivisionXp(index:number):number[]{
+ const t=rankTiers[index],next=rankTiers[index+1];
+ if(!t)return [];
+ if(index>=5||!next)return [t.start];
+ return [0,1,2].map(i=>t.start+Math.ceil((next.start-t.start)*i/3));
+}

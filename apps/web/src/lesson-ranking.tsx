@@ -3,7 +3,8 @@ import {Camera,Crown,Medal,Gift,Trophy,ArrowUpRight,ArrowDownRight,Swords,Refres
 import {api} from "./api";
 import {Busy,ErrorBox,Empty,Field,useData,useToast} from "./ui";
 import {avatarDisplay} from "./shop-catalog";
-import {rankTiers,rankProgress,orderedPositions,rankMovement} from "./ranked-presentation";
+import {rankTiers,rankProgress,orderedPositions,rankMovement,rankIconKey,tierDivisionXp} from "./ranked-presentation";
+import {rankIconFiles} from "./rank-icon-pack";
 import "./lesson-ranking.css";
 
 type RankRow={id:string;name:string;rank:number;rankEnd?:number;position?:number;xp:number;manual_xp?:number;day_points?:number;group_id?:string;group_name?:string;photo_version?:string|null;pending?:boolean;duel_pending?:boolean;stage_key?:string|null;played_ids?:string[];is_me?:boolean;cosmetics?:{avatar?:string}};
@@ -18,8 +19,11 @@ function rankStyle(index:number):CSSProperties{
  const t=rankTiers[index];
  return {"--rk-color":t.color,"--rk-shade":t.shade,"--rk-light":t.light} as CSSProperties;
 }
-function RankEmblem({xp,large=false}:{xp:number;large?:boolean}){
+export function RankEmblem({xp,large=false,pack=true}:{xp:number;large?:boolean;pack?:boolean}){
  const r=rankProgress(xp),uid=useId(),metal=uid+"-metal",gem=uid+"-gem";
+ const key=rankIconKey(xp),src=pack?rankIconFiles[key]:undefined;
+ const [failed,setFailed]=useState("");
+ if(src&&src!==failed)return <img className={"rk-emblem rk-pack-emblem"+(large?" rk-emblem-large":"")} src={src} alt={r.label} data-rank-key={key} width={100} height={100} decoding="async" onError={()=>setFailed(src)} style={rankStyle(r.index)}/>;
  return <svg className={"rk-emblem"+(large?" rk-emblem-large":"")} viewBox="0 0 120 120" role="img" aria-label={r.label} style={rankStyle(r.index)}>
   <defs><linearGradient id={metal} x1="0" y1="0" x2="1" y2="1"><stop stopColor={r.light}/><stop offset=".36" stopColor={r.color}/><stop offset=".64" stopColor={r.shade}/><stop offset="1" stopColor={r.color}/></linearGradient><linearGradient id={gem} x1="0" y1="0" x2=".8" y2="1"><stop stopColor={r.light}/><stop offset=".48" stopColor={r.color}/><stop offset="1" stopColor={r.shade}/></linearGradient></defs>
   {r.index>=3&&<g fill={"url(#"+metal+")"} stroke={r.color} strokeWidth=".8"><path d="M12 29 39 45 25 10 50 31 60 52 70 31 95 10 81 45 108 29 101 65 83 83 60 100 37 83 19 65Z"/><path d="M7 55 34 69 27 91 48 94 60 115 72 94 93 91 86 69 113 55 100 91 78 105 60 118 42 105 20 91Z" opacity=".7"/></g>}
@@ -38,7 +42,7 @@ function Avatar({row,studentId,ownVersion}:{row:RankRow;studentId:string;ownVers
  const [failed,setFailed]=useState("");
  return <span className="lp-avatar">{url&&url!==failed?<img alt="" src={url} loading="lazy" onError={()=>setFailed(url)}/>:avatarDisplay(row.cosmetics?.avatar||"initials",row.name)}</span>;
 }
-function Badge({xp}:{xp:number}){const t=rankProgress(xp);return <span className="rk-badge" style={rankStyle(t.index)}><RankEmblem xp={xp}/>{t.label}</span>}
+function Badge({xp}:{xp:number}){const t=rankProgress(xp);return <span className="rk-badge" style={rankStyle(t.index)}><RankEmblem xp={xp} pack={false}/>{t.label}</span>}
 export function GamingRanking({studentId,photoVersion,xpRows,onPhoto,onDuel,children}:{studentId:string;photoVersion:string|null;xpRows:RankRow[];onPhoto:()=>void;onDuel?:(id:string)=>void;children:ReactNode}){
  const [d,setD]=useState<StudentBoard|null>(null),[error,setError]=useState<unknown>(null),[refresh,setRefresh]=useState(0);
  const [view,setView]=useState<"board"|"ranks"|"history">("board");
@@ -84,7 +88,7 @@ export function GamingRanking({studentId,photoVersion,xpRows,onPhoto,onDuel,chil
  <p className="rk-note">Har bir o‘rin yagona. Teng XP: yakunlangan Bilim Duel, test, baholangan vazifa, davomat va barqaror qur’a. Sovrin o‘qituvchi tasdig‘i bilan.</p>
  <details className="lp-details rk-legacy"><summary>Test, vazifa va Bilim Duel tafsilotlari</summary>{children}</details>
  </>}
- {view==="ranks"&&<div className="rk-rank-roadmap">{rankTiers.map((t,i)=><article key={t.name} className={"rk-roadmap-card"+(i===level.index?" is-current":"")} style={rankStyle(i)}><RankEmblem xp={t.start} large/><strong>{t.name}</strong><span>{t.start.toLocaleString("uz-UZ")} XP{rankTiers[i+1]?" — "+(rankTiers[i+1].start-1).toLocaleString("uz-UZ"):"+"}</span><small>{i<5?"I · II · III":"Yuqori daraja"}</small>{i===level.index&&<b>JORIY</b>}</article>)}</div>}
+ {view==="ranks"&&<div className="rk-rank-roadmap">{rankTiers.map((t,i)=><article key={t.name} className={"rk-roadmap-card"+(i===level.index?" is-current":"")} style={rankStyle(i)}><div className="rk-roadmap-emblems">{tierDivisionXp(i).map(x=><div key={x}><RankEmblem xp={x} large={i>=5}/>{i<5&&<small>{["I","II","III"][rankProgress(x).division-1]}</small>}</div>)}</div><strong>{t.name}</strong><span>{t.start.toLocaleString("uz-UZ")} XP{rankTiers[i+1]?" — "+(rankTiers[i+1].start-1).toLocaleString("uz-UZ"):"+"}</span><small>{i<5?"I · II · III":"Yuqori daraja"}</small>{i===level.index&&<b>JORIY</b>}</article>)}</div>}
  {view==="history"&&<div className="rk-history"><h3>O‘qituvchi bergan XP</h3>{!d?.history.length?<p>Hozircha XP amallari yo‘q.</p>:d.history.map(e=><div className="rk-history-row" key={e.id}><div><strong>{e.reason||e.topic||"Darsdagi faollik"}</strong><small>{e.lesson_date}</small></div><b className={e.revoked_at?"":e.points>0?"rk-up":"rk-down"}>{e.revoked_at?"Bekor qilingan":signed(e.points)+" XP"}</b></div>)}</div>}
  {!!d?.awards.length&&<div className="rk-history"><h3>Yutuqlarim</h3>{d.awards.map((a,i)=><div className="rk-history-row" key={i}><div><strong><Gift size={16}/> {a.title} · #{a.rank}</strong><small>{a.reward}</small></div><span>{a.delivered_at?"Berildi":"Tasdiqlangan"}</span></div>)}</div>}
  <div className="rk-footer"><span>Ballar yagona XP tizimidan olinadi.</span><button type="button" onClick={()=>setView("ranks")}>Darajalar <ChevronRight size={14}/></button></div>
