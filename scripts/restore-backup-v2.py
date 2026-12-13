@@ -152,6 +152,8 @@ try:
 
         added_nullable = {"assignments": "target_student_id", "archived_results": "student_id", "parent_accounts": "phone_number"}.get(table)
         for row in data[table]:
+            if table == "student_profile_photos" and isinstance(row, dict) and set(row) == set(columns) - {"share_group"}:
+                row["share_group"] = 0
             if added_nullable and isinstance(row, dict) and set(row) == set(columns) - {added_nullable}:
                 row[added_nullable] = None
             require(

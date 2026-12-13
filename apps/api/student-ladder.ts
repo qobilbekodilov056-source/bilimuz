@@ -3,13 +3,14 @@ import { digest, rows } from "./core";
 import { studentXp, homeworkGradeBonus } from "./student-progress";
 import { duelStandings, type OfficialDuel, type DuelOutcome } from "./student-duel-rules";
 
-export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_id:string|null}) {
+export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_id:string|null},allGroups=false) {
   const peers = await rows(
     c.env.DB,
-    `SELECT id, name, COALESCE(note,'') note
-     FROM students
-     WHERE tenant_id=? AND status='active' AND group_id IS ?`,
+    `SELECT s.id,s.name,COALESCE(s.note,'') note,s.group_id,g.name group_name,CASE WHEN p.share_group=1 THEN p.version ELSE NULL END photo_version
+     FROM students s LEFT JOIN groups g ON g.tenant_id=s.tenant_id AND g.id=s.group_id LEFT JOIN student_profile_photos p ON p.tenant_id=s.tenant_id AND p.student_id=s.id
+     WHERE s.tenant_id=? AND s.status='active' AND (?=1 OR s.group_id IS ?)`,
     st.tenant_id,
+    allGroups?1:0,
     st.group_id,
   );
 
@@ -80,6 +81,8 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
     }
   } catch { /* Optional cosmetic decorations unavailable; keep default peer display. */ }
 
+  const adjustments=await rows(c.env.DB,"SELECT student_id,SUM(points) points FROM lesson_points WHERE tenant_id=? AND revoked_at IS NULL GROUP BY student_id",st.tenant_id);
+  const manual=new Map(adjustments.map(r=>[r.student_id,Number(r.points)]));
   return peers.map((p: any) => {
       const a = attMap.get(p.id) || { total: 0, good: 0 };
       const t = testMap.get(p.id) || { taken: 0, avg: 0 };
@@ -88,7 +91,8 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
       const practice = practiceMap.get(p.id) || {taken:0,sum:0,bonus:0};
       const totalTests = t.taken + practice.taken;
       const avgAll = totalTests ? Math.round((t.avg * t.taken + practice.sum) / totalTests * 10) / 10 : null;
-      const xp = studentXp(t.avg,t.taken,attPct,hw.done,hw.bonus,practice.bonus);
+      const manual_xp=manual.get(p.id)||0;
+      const xp = studentXp(t.avg,t.taken,attPct,hw.done,hw.bonus,practice.bonus,manual_xp);
       return {
         id: p.id,
         name: p.name,
@@ -98,7 +102,7 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
         tests_taken: totalTests,
         att_pct: a.total ? attPct : null,
         hw_done: hw.done,
-        xp,
+        xp, manual_xp, group_id:p.group_id, group_name:p.group_name, photo_version:p.photo_version,
         cosmetics: cosMap.get(p.id) || { banner: "default_navy", frame: "none", avatar: "initials", title: "" },
       };
     });

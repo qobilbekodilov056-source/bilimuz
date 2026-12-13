@@ -516,11 +516,11 @@ assignmentsPublic.get("/leaderboard/:code", async (c) => {
     group_name: st.group_name || "Umumiy",
     my_rank: me?.rank || null,
     total_students: ranked.length,
-    top10: ranked.filter(row=>row.rank<=10),
+    top10: ranked.filter(row=>row.rank<=10).map(row=>Object.fromEntries(Object.entries(row).filter(([k])=>k!=="photo_version"))),
     my_rank_end: me?.rankEnd ?? null,
     xp_to_next_rank: me ? (ranked.filter(r=>r.xp>me.xp).at(-1)?.xp ?? me.xp)-me.xp || null : null,
     champion_id: ranked.find(row=>row.champion)?.id ?? null,
-    me,
+    me: me?Object.fromEntries(Object.entries(me).filter(([k])=>k!=="photo_version")):null,
   });
 });
 
@@ -662,7 +662,8 @@ async function computeEarnedCoins(db: any, st: any) {
   const goodDays = Number(att?.good_days || 0);
   const attPct = totalDays ? Math.round((goodDays / totalDays) * 100) : 0;
   const hwDone = Number(hw?.hw_done || 0);
-  const xp = studentXp(attemptRows.length ? Math.round(pctSum/attemptRows.length*10)/10 : 0,attemptRows.length,attPct,hwDone,Number(hw?.grade_bonus || 0),Number(practice?.bonus || 0));
+  const adjustment=await first(db,"SELECT COALESCE(SUM(points),0) points FROM lesson_points WHERE tenant_id=? AND student_id=? AND revoked_at IS NULL",st.tenant_id,st.id);
+  const xp = studentXp(attemptRows.length ? Math.round(pctSum/attemptRows.length*10)/10 : 0,attemptRows.length,attPct,hwDone,Number(hw?.grade_bonus || 0),Number(practice?.bonus || 0),Number(adjustment?.points||0));
   // Strictly merit-based: 0 coins if student hasn't completed tests or homework!
   const testCoins = Number(tst?.test_coins || 0);
   const hwCoins = Number(hw?.hw_coins || 0);

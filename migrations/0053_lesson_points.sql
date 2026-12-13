@@ -1,7 +1,7 @@
 ALTER TABLE student_profile_photos ADD COLUMN share_group INTEGER NOT NULL DEFAULT 0 CHECK(share_group IN (0,1));
 CREATE TABLE lesson_points (
  tenant_id TEXT NOT NULL, id TEXT NOT NULL, student_id TEXT NOT NULL,
- group_id TEXT NOT NULL, lesson_date TEXT NOT NULL, points INTEGER NOT NULL CHECK(points BETWEEN 1 AND 1000),
+ group_id TEXT NOT NULL, lesson_date TEXT NOT NULL, points INTEGER NOT NULL CHECK(points BETWEEN -1000 AND 1000 AND points<>0),
  topic TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '',
  actor_id TEXT NOT NULL, created_at INTEGER NOT NULL, revoked_at INTEGER, revoked_by TEXT,
  PRIMARY KEY(tenant_id,id),
