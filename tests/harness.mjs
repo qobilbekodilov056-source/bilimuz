@@ -1,6 +1,6 @@
 import { Miniflare, Log, LogLevel, convertV4MiniflareOptions } from "miniflare";
 import { readFile, readdir } from "node:fs/promises";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 import {
   createHash,
   randomBytes,
@@ -49,6 +49,7 @@ export async function harness({
     ".js": "text/javascript",
     ".css": "text/css",
     ".png": "image/png",
+    ".webp": "image/webp",
     ".xlsx":
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".csv": "text/csv",
@@ -92,7 +93,7 @@ export async function harness({
             "dist/client",
             path.slice(1) || "index.html",
           );
-          if (!file.startsWith(resolve(root, "dist/client") + "/"))
+          if (!file.startsWith(resolve(root, "dist/client") + sep))
             return new Response("Forbidden", { status: 403 });
           try {
             return new Response(await readFile(file), {
