@@ -14,14 +14,14 @@ const seasonSchema=z.object({group_id:ident,title:z.string().trim().min(1).max(1
 async function ranking(c:Ctx,tid:string,group:string|null,selectedDay=lessonToday()){
  const st={id:"",tenant_id:tid,group_id:group};
  const ladder=group?await groupLadder(c,st):await groupProgress(c,st,true);
- const sorted=[...ladder].sort((a,b)=>b.xp-a.xp||a.name.localeCompare(b.name));
+ const sorted=group?[...ladder]:[...ladder].sort((a,b)=>b.xp-a.xp||a.name.localeCompare(b.name));
  const dayTotals=await rows(c.env.DB,"SELECT student_id,SUM(points) points FROM lesson_points WHERE tenant_id=? AND lesson_date=? AND revoked_at IS NULL GROUP BY student_id",tid,selectedDay);
  const daily=new Map(dayTotals.map(r=>[r.student_id,Number(r.points)]));
  let rank=0;
  return sorted.map((r,i)=>{
   if(i===0||r.xp!==sorted[i-1].xp)rank=i+1;
   const actual="rank" in r?Number(r.rank):rank;
-  const ties=sorted.filter(p=>p.xp===r.xp).length;
+  const ties="rankEnd" in r?Number(r.rankEnd)-actual+1:sorted.filter(p=>p.xp===r.xp).length;
   return {...r,rank:actual,points:r.xp,day_points:daily.get(r.id)||0,lifetime_points:r.xp,tied_count:ties};
  });
 }

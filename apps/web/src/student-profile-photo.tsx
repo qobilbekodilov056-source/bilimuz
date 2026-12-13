@@ -31,7 +31,8 @@ export function StudentProfileAvatar({studentId,version,large=false}:{studentId:
   const src=version?"/api/v2/student-cabinet/photo/"+encodeURIComponent(studentId)+"?v="+encodeURIComponent(version):"";
   return <span className={"student-avatar"+(large?" student-avatar-lg":"")}>{src&&failed!==src?<img src={src} alt="Profil rasmi" onError={()=>setFailed(src)}/>:<UserRound size={large?24:18}/>}</span>;
 }
-export function StudentPhotoDialog({studentId,version,close,onChange}:{studentId:string;version:string|null;close:()=>void;onChange:(v:string|null)=>void}){
+export function StudentPhotoDialog({studentId,version,shared=false,close,onChange}:{studentId:string;version:string|null;shared?:boolean;close:()=>void;onChange:(v:string|null,shared:boolean)=>void}){
+  const [share,setShare]=useState(shared);
   const [file,setFile]=useState<File|null>(null),[preview,setPreview]=useState(""),[original,setOriginal]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState<unknown>(null);
   const live=useRef(true),toast=useToast();
   useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
@@ -48,9 +49,9 @@ export function StudentPhotoDialog({studentId,version,close,onChange}:{studentId
   async function save(remove=false){
     setBusy(true);setError(null);
     try{
-      const form=new FormData();if(file)form.append("photo",file);
-      const r=await api<{version:string|null}>(path,remove?{method:"DELETE"}:{method:"POST",form});
-      if(live.current){onChange(r.version);toast(remove?"Profil rasmi o‘chirildi":"Profil rasmi saqlandi");close();}
+      const form=new FormData();if(file)form.append("photo",file);form.append("share_group",share?"1":"0");
+      const r=await api<{version:string|null;shared?:boolean}>(path,remove?{method:"DELETE"}:file?{method:"POST",form}:{method:"PUT",data:{share_group:share}});
+      if(live.current){onChange(r.version,!!r.shared);toast(remove?"Profil rasmi o‘chirildi":"Profil rasmi saqlandi");close();}
     }catch(e){if(live.current)setError(e);}finally{if(live.current)setBusy(false);}
   }
   return <Modal title="Profil rasmi" close={()=>{if(!busy)close();}} className="student-photo-modal">
@@ -58,11 +59,12 @@ export function StudentPhotoDialog({studentId,version,close,onChange}:{studentId
       <div className="student-photo-preview">{preview?<img src={preview} alt="Siqilgan rasm ko‘rinishi"/>:<StudentProfileAvatar studentId={studentId} version={version} large/>}</div>
       <p className="muted">Rasm shaxsiy kabinetingizda ko‘rinadi. JPG, PNG va WebP; proporsiya saqlanadi, asl fayl yuborilmaydi.</p>
       <label className="student-photo-picker"><Camera size={17}/> Rasm tanlash<input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void select(f);}}/></label>
+      <label style={{display:"flex",gap:8,alignItems:"center",textAlign:"left"}}><input type="checkbox" checked={share} disabled={busy} onChange={e=>setShare(e.target.checked)}/> Rasmni faqat o‘z guruhim reytingida ko‘rsatish</label>
       {file&&<small className="muted">Asl: {Math.ceil(original/1024)} KB · Siqilgan: {Math.ceil(file.size/1024)} KB</small>}
       {error!=null&&<ErrorBox error={error}/>}
       <div className="student-photo-actions">
         {version&&<button type="button" className="btn secondary" disabled={busy} onClick={()=>void save(true)}><Trash2 size={15}/> O‘chirish</button>}
-        <button type="button" className="btn primary" disabled={!file||busy} onClick={()=>void save()}>{busy?"Ishlanmoqda…":"Rasmni saqlash"}</button>
+        <button type="button" className="btn primary" disabled={busy||(!file&&(!version||share===shared))} onClick={()=>void save()}>{busy?"Ishlanmoqda…":"Rasmni saqlash"}</button>
       </div>
     </div>
   </Modal>;

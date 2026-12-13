@@ -1,3 +1,4 @@
+import { GamingRanking } from "./lesson-ranking";
 import { StudentTextbooks } from "./private-textbooks";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -193,7 +194,7 @@ function ActivitySparkline({ tests, avg }: { tests: any[]; avg: number | null })
 type NavTab = "textbooks" | "dashboard" | "hw" | "tests" | "attendance" | "rating" | "shop" | "games" | "chat" | "duel";
 
 const SESSION_KEY = "bilimuz_student_session";
-type CabinetSession = { student_id: string; code: string; expires_at: number; photo_version?:string|null };
+type CabinetSession = { student_id: string; code: string; expires_at: number; photo_version?:string|null;photo_shared?:boolean };
 type StudentNotice = { id: string; kind: string; title: string; detail: string; ts: number };
 function storeStudentSession(session: CabinetSession) {
   try {
@@ -663,7 +664,7 @@ export function StudentCabinetPage() {
                   <div className="mg-stack">
                     {/* Equipped Banner & Gamer Identity Featured Glow Card */}
                     <section className="mg-card student-overview">
-                      <div className="student-overview-head"><button type="button" className="student-photo-trigger" aria-label="Profil rasmini yuklash" onClick={()=>setPhotoOpen(true)}><StudentProfileAvatar studentId={session!.student_id} version={session?.photo_version??null} large/></button><div><h2>{st.name}</h2><p className="muted">{st.group_name || "Umumiy"} · {pData?.student?.center_name || "Bilim UZ"}</p></div></div>
+                      <div className="student-overview-head"><button type="button" className="student-photo-trigger" aria-label="Profil rasmini yuklash" onClick={()=>setPhotoOpen(true)}><StudentProfileAvatar studentId={session!.student_id} version={session?.photo_version??null} large/></button><div><h2>{st.name}</h2><p className="muted">{st.group_name || "Umumiy"} · {pData?.student?.center_name || "Bilim UZ"}</p><button className="btn secondary tiny" type="button" onClick={()=>setPhotoOpen(true)}><Upload size={14}/> Avatar yuklash</button></div></div>
                       <div className="student-stats">
                         <div><small>Test natijasi</small><strong>{pData?.tests?.avg_percent ?? "—"}%</strong></div>
                         <div><small>Vazifalar</small><strong>{hwSum ? hwSum.submitted+"/"+hwSum.total : "0/0"}</strong></div>
@@ -890,7 +891,8 @@ export function StudentCabinetPage() {
 
                 {/* VIEW 5: GURUH REYTINGI (TOP-10) */}
                 {tab === "rating" && (
-                  lbData.loading ? <Busy /> : !lb?.top10?.length ? (
+                  <GamingRanking key={session!.student_id} studentId={session!.student_id} photoVersion={session?.photo_version??null} xpRows={lb?.top10||[]} onPhoto={()=>setPhotoOpen(true)}>
+                  {lbData.loading ? <Busy /> : !lb?.top10?.length ? (
                     <div className="mg-card"><Empty title="Reyting hali shakllanmagan" text="Testlar va vazifalar bajarilgani sari Top-10 reyting shu yerda chiqadi." /></div>
                   ) : (
                     <div className="mg-card">
@@ -950,7 +952,8 @@ export function StudentCabinetPage() {
                         </table>
                       </div>
                     </div>
-                  )
+                  )}
+                  </GamingRanking>
                 )}
 
                 {/* VIEW 6: BILIM DO‘KONI */}
@@ -1194,10 +1197,10 @@ export function StudentCabinetPage() {
         <div className="student-sound-settings"><span>{sound.enabled?(sound.ready?"Ovoz yoqilgan":"Ovoz yoqilgan · brauzer ruxsati uchun sinov tugmasini bosing."):"Ovoz o‘chirilgan"}</span><button type="button" className="btn secondary tiny" disabled={!sound.enabled} onClick={()=>void sound.preview()}><Volume2 size={14}/> Ovozni sinash</button></div>
         {noticeError && <p className="muted" role="status">Yangilashda xatolik. Aloqa tiklanganda qayta uriniladi.</p>}
         {!chatAvailable && <p className="muted">Guruh chati bildirishnomalari hozir mavjud emas.</p>}
-        {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")setTab("chat");else if(n.kind==="duel"){setDuelOpponent("");setDuelId(n.id.split(":")[1]||"");setTab("duel");}else setTab("hw");}}>
+        {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")setTab("chat");else if(n.kind==="duel"){setDuelOpponent("");setDuelId(n.id.split(":")[1]||"");setTab("duel");}else if(n.kind==="lesson")setTab("rating");else setTab("hw");}}>
           {n.kind==="chat"?<MessageCircle size={19}/>:n.kind==="duel"?<Swords size={19}/>:n.kind==="grade"?<CheckCircle2 size={19}/>:<ClipboardList size={19}/>}<span><strong>{n.title}</strong><small>{n.detail}</small><small>{fmtDateTime(n.ts)}</small></span>{!readIds.includes(n.id)&&<span className="student-notice-dot" aria-label="O‘qilmagan"/>}</button>)}</div>}
       </Modal>}
-      {photoOpen&&session&&<StudentPhotoDialog key={session.student_id} studentId={session.student_id} version={session.photo_version??null} close={()=>setPhotoOpen(false)} onChange={version=>setSession(current=>current?{...current,photo_version:version}:current)}/> }
+      {photoOpen&&session&&<StudentPhotoDialog key={session.student_id} studentId={session.student_id} version={session.photo_version??null} shared={session.photo_shared??false} close={()=>setPhotoOpen(false)} onChange={(version,shared)=>setSession(current=>current?{...current,photo_version:version,photo_shared:shared}:current)}/> }
       {/* Code Switcher Modal */}
       {showCodeModal && (
         <Modal title="Boshqa o‘quvchi profiliga kirish" close={() => {setShowCodeModal(false);setChallenge("");setChallengeVersion(v=>v+1);}}>

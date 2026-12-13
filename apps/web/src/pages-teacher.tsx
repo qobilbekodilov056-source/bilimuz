@@ -1,3 +1,4 @@
+import { LessonPointsPanel } from "./lesson-ranking";
 import { TeacherTuitionDialog } from "./teacher-tuition";
 import {TuitionAutomationSettings} from "./tuition-automation-settings";
 import {TeacherParentChatDialog} from "./teacher-parent-chat";
@@ -2473,6 +2474,7 @@ export function Cards() {
   );
 }
 export function Analytics() {
+  const [lessonMode,setLessonMode]=useState(false);
   const cards = useData(base + "/cards?limit=100");
   const [params, setParams] = useSearchParams();
   const selected = params.get("card") || "";
@@ -2483,6 +2485,8 @@ export function Analytics() {
         title="Analitika"
         description="Natijalar, savollar tahlili va guruhingizning o‘sish nuqtalari."
       />
+      <div className="lp-buttons"><button className={lessonMode?"btn secondary":"btn primary"} onClick={()=>setLessonMode(false)}>Testlar tahlili</button><button className={lessonMode?"btn primary":"btn secondary"} onClick={()=>setLessonMode(true)}>XP reytingi va yutuqlar</button></div>
+      {lessonMode?<LessonPointsPanel analytics/>:<>
       <div className="panel selector-panel">
         <Field label="Tahlil uchun test kartasi">
           <select
@@ -2511,6 +2515,7 @@ export function Analytics() {
           />
         </div>
       )}
+      </>}
     </>
   );
 }
@@ -3696,7 +3701,7 @@ function studentStatus(avg: number | null, att: number | null) {
 export function JournalPage() {
   const nowD = new Date();
   const todayIso = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, "0")}-${String(nowD.getDate()).padStart(2, "0")}`;
-  const [view, setView] = useState<"knowledge" | "attendance">("knowledge");
+  const [view, setView] = useState<"knowledge" | "attendance" | "points">("knowledge");
   const [month, setMonth] = useState(
     `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, "0")}`,
   );
@@ -3796,6 +3801,7 @@ export function JournalPage() {
   });
 
   const monthTests: any[] = j?.month_tests || [];
+  if(view==="points")return <><PageTitle eyebrow="KURS JURNALI" title="Dars ballari" description="Yagona XP reytingiga ball berish va ayirish." actions={<div className="journal-top-actions"><button className="btn secondary" onClick={()=>setView("knowledge")}>Bilim foizlari</button><button className="btn secondary" onClick={()=>setView("attendance")}>Davomat</button><button className="btn primary" onClick={()=>setView("points")}>Dars ballari</button></div>}/><LessonPointsPanel initialGroup={activeGroupId}/></>;
 
   return (
     <>
@@ -3824,6 +3830,7 @@ export function JournalPage() {
               >
                 Davomat
               </button>
+              <button type="button" className="btn secondary" onClick={()=>setView("points")}>Dars ballari</button>
               <a
                 className="btn ghost"
                 href={`${base}/journal/export.csv?group_id=${encodeURIComponent(activeGroupId)}&month=${encodeURIComponent(month)}`}
