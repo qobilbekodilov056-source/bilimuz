@@ -26,7 +26,7 @@ async function ranking(c:Ctx,tid:string,group:string|null,selectedDay=lessonToda
  });
 }
 async function seasonList(c:Ctx,tid:string,group:string|null){
- const list=await rows(c.env.DB,"SELECT id,group_id,title,starts_on,ends_on,minimum_points,rewards_json,finalized_at FROM lesson_seasons WHERE tenant_id=? AND (? IS NULL OR group_id=?) ORDER BY starts_on DESC,created_at DESC LIMIT 30",tid,group,group);
+ const list=await rows<{id:string;group_id:string;title:string;starts_on:string;ends_on:string;minimum_points:number;rewards_json:string;finalized_at:number|null}>(c.env.DB,"SELECT id,group_id,title,starts_on,ends_on,minimum_points,rewards_json,finalized_at FROM lesson_seasons WHERE tenant_id=? AND (? IS NULL OR group_id=?) ORDER BY starts_on DESC,created_at DESC LIMIT 30",tid,group,group);
  return list.map(s=>({...s,rewards:JSON.parse(s.rewards_json)}));
 }
 lessonTeacher.get("/",async c=>{
@@ -96,7 +96,7 @@ lessonTeacher.post("/seasons/:id/finalize",async c=>{
  const rewards=JSON.parse(s.rewards_json) as {rank:number;title:string}[];
  const writes=ranked.map(r=>stmt(c.env.DB,`INSERT INTO lesson_season_results(tenant_id,season_id,student_id,student_name,rank,points,reward,tied)
  SELECT tenant_id,id,?,?,?,?,?,? FROM lesson_seasons WHERE tenant_id=? AND id=? AND finalize_token=?`,
- r.id,r.name,r.rank,r.xp,r.xp>=s.minimum_points?rewards.find(x=>x.rank===r.rank)?.title||"":"",(r.tied_count||0)>1?1:0,tid,sid,token));
+ r.id,r.name,r.rank,r.xp,r.xp>=s.minimum_points&&r.tied_count===1?rewards.find(x=>x.rank===r.rank)?.title||"":"",(r.tied_count||0)>1?1:0,tid,sid,token));
  // D1 batches are atomic. Cap the snapshot to the supported group size rather than partially finalizing.
  if(writes.length>80)fail("Musobaqani yakunlash uchun guruh 80 o‘quvchidan oshmasligi kerak",422);
  await c.env.DB.batch([stmt(c.env.DB,"UPDATE lesson_seasons SET finalized_at=?,finalized_by=?,finalize_token=? WHERE tenant_id=? AND id=? AND finalized_at IS NULL",now(),p.userId,token,tid,sid),...writes]);
@@ -109,7 +109,7 @@ lessonTeacher.post("/seasons/:id/deliver/:student",async c=>{
  return c.json({ok:true});
 });
 export async function studentLessonRanking(c:Ctx,st:{id:string;tenant_id:string;group_id:string|null}){
- if(!st.group_id)return c.json({items:[],me:null,seasons:[],history:[]});
+ if(!st.group_id)return c.json({items:[],me:null,active:null,season_items:[],history:[],awards:[]});
  const items=(await ranking(c,st.tenant_id,st.group_id)).map(r=>({id:r.id,name:r.name,rank:r.rank,xp:r.xp,points:r.xp,manual_xp:r.manual_xp,photo_version:r.photo_version,cosmetics:r.cosmetics,tied_count:r.tied_count,is_me:r.id===st.id}));
  const seasons=await seasonList(c,st.tenant_id,st.group_id);
  const active=seasons.find(s=>!s.finalized_at&&s.starts_on<=lessonToday()&&s.ends_on>=lessonToday());

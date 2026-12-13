@@ -125,7 +125,7 @@ studentCabinetRoutes.get("/group-photo/:id",async c=>{
  const photo=await first(c.env.DB,`SELECT p.image_b64 FROM student_profile_photos p JOIN students st ON st.id=p.student_id AND st.tenant_id=p.tenant_id WHERE p.tenant_id=? AND p.student_id=? AND st.group_id=? AND st.status='active' AND p.share_group=1`,s.student.tenant_id,c.req.param("id"),s.student.group_id);
  if(!photo)fail("Profil rasmi topilmadi",404);
  c.header("Content-Type","image/webp");c.header("Cache-Control","private, no-store");c.header("Cross-Origin-Resource-Policy","same-origin");
- return c.body(unb64(photo.image_b64));
+ return c.body(new Uint8Array(unb64(photo.image_b64)));
 });
 
 studentCabinetRoutes.put("/photo/:id",async c=>{const st=await photoOwner(c);await rate(c,"student-photo-write",6,600,st.id);const d=await body(c,z.object({share_group:z.boolean()}).strict());const r=await first(c.env.DB,"UPDATE student_profile_photos SET share_group=? WHERE tenant_id=? AND student_id=? RETURNING version",d.share_group?1:0,st.tenant_id,st.id);if(!r)fail("Profil rasmi topilmadi",404);return c.json({version:r.version,shared:d.share_group});});
