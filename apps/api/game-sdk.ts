@@ -4,6 +4,7 @@ import { questionSchema } from "../../packages/shared/schema";
 import { approvedQuestionBank as bank } from "./approved-question-bank";
 import type { AppEnv, Ctx, Row } from "./types";
 import { authenticate, csrf } from "./auth";
+import {verifyTugRewardTicket} from "./game-rewards";
 import { body, digest, fail, first, id, json, now, rate, rows, settings, stmt, token } from "./core";
 
 const TUG_URL = "https://qobilbekodilov056-source.github.io/tug_arena/";
@@ -303,13 +304,17 @@ tugArena.all("*", async (c,next) => {
   const input = method === "GET" ? {code:c.req.query("code")} :
     await body(c,z.object({code:tugRoomCode}).passthrough());
   const code = tugRoomCode.parse(input.code);
+  let payload:unknown=input;
   if (action === "join") {
     await tugCatalogGame(c);
     await rate(c,"tug-join",60,60);
     await rate(c,"tug-room-join",65,60,code);
+    const joinInput=z.object({code:tugRoomCode,name:z.string().trim().min(1).max(80),character:z.string().max(80),team:z.enum(["blue","red"]),reward_ticket:z.string().max(2048).optional()}).parse(input);
+    // Do not forward arbitrary client identity fields.
+    payload={code,name:joinInput.name,character:joinInput.character,team:joinInput.team,...(joinInput.reward_ticket?{studentIdentity:await verifyTugRewardTicket(c,joinInput.reward_ticket)}:{})};
   } else if (!/^[0-9a-f-]{72}$/.test(bearer)) fail("Xona sessiyasi talab qilinadi",401);
   return tugResponse(await ns.getByName(code).fetch("https://room/"+action,{
-    method:"POST",headers:{Authorization:"Bearer "+bearer},body:JSON.stringify(input),
+    method:"POST",headers:{Authorization:"Bearer "+bearer},body:JSON.stringify(payload),
   }));
 });
 

@@ -9,6 +9,7 @@ import { chatReady, firebase } from "./chat-firebase";
 import { hasTeacherFeature } from "./plan-engine";
 import { photoVersion,readPhoto,uploadPhoto,deletePhoto } from "./student-photo";
 import { studentLessonRanking } from "./lesson-points";
+import {issueTugRewardTicket} from "./game-rewards";
 
 export const studentCabinetRoutes = new Hono<AppEnv>();
 export const STUDENT_CABINET_TTL = 7200;
@@ -85,6 +86,8 @@ studentCabinetRoutes.get("/notifications",async c=>{
   for(const a of awards)events.push({id:"lesson-award:"+a.season_id,kind:"lesson",title:"Reyting yutug‘i",detail:String(a.title)+" · "+String(a.reward),ts:Number(a.finalized_at)});
   const testPrizes=await rows(c.env.DB,"SELECT card_id,card_title,percent,approved_at FROM tuition_prizes WHERE tenant_id=? AND student_id=? AND approved_at>=? AND status IN ('pending','applied') ORDER BY approved_at DESC LIMIT 20",st.tenant_id,st.id,since);
   for(const p of testPrizes)events.push({id:"test-prize:"+p.card_id,kind:"lesson",title:"Test yutug‘i tasdiqlandi",detail:String(p.card_title)+" · "+p.percent+"% chegirma",ts:Number(p.approved_at)});
+  const gameAwards=await rows(c.env.DB,"SELECT match_id,correct,xp,coins,created_at FROM game_reward_ledger WHERE tenant_id=? AND student_id=? AND created_at>=? AND (xp>0 OR coins>0) ORDER BY created_at DESC LIMIT 20",st.tenant_id,st.id,since);
+  for(const p of gameAwards)events.push({id:"game-reward:"+p.match_id,kind:"lesson",title:"O‘yin mukofoti",detail:"TUG Arena · "+p.correct+" to‘g‘ri · +"+p.xp+" XP · +"+p.coins+" Coin",ts:Number(p.created_at)});
   const duels=st.group_id ? await rows(c.env.DB,`SELECT d.id,d.subject,d.topic,d.status,d.created_ms,d.completed_ms,d.challenger_id,CASE WHEN d.left_id=? THEN r.name ELSE l.name END opponent_name FROM student_duels d JOIN students l ON l.tenant_id=d.tenant_id AND l.id=d.left_id JOIN students r ON r.tenant_id=d.tenant_id AND r.id=d.right_id WHERE d.tenant_id=? AND d.group_id=? AND (d.left_id=? OR d.right_id=?) AND ((d.status='invited' AND d.challenger_id!=? AND d.expires_ms>?) OR (d.status IN ('ready','running') AND d.expires_ms>?) OR (d.status='completed' AND d.completed_ms>=?)) ORDER BY d.created_ms DESC LIMIT 20`,st.id,st.tenant_id,st.group_id,st.id,st.id,st.id,Date.now(),Date.now(),since*1000) : [];
   for(const d of duels){
     events.push({id:"duel:"+d.id+":"+d.status,kind:"duel",title:d.status==="invited"?"Duel taklifi":d.status==="completed"?"Duel yakunlandi":d.status==="ready"?"Duelga tayyorlaning":"Duel boshlandi",detail:String(d.opponent_name)+" · "+String(d.topic||d.subject),ts:Math.floor(Number(d.completed_ms||d.created_ms)/1000)});
@@ -131,3 +134,10 @@ studentCabinetRoutes.get("/group-photo/:id",async c=>{
 });
 
 studentCabinetRoutes.put("/photo/:id",async c=>{const st=await photoOwner(c);await rate(c,"student-photo-write",6,600,st.id);const d=await body(c,z.object({share_group:z.boolean()}).strict());const r=await first(c.env.DB,"UPDATE student_profile_photos SET share_group=? WHERE tenant_id=? AND student_id=? RETURNING version",d.share_group?1:0,st.tenant_id,st.id);if(!r)fail("Profil rasmi topilmadi",404);return c.json({version:r.version,shared:d.share_group});});
+
+studentCabinetRoutes.post("/tug-ticket",async c=>{
+ const s=await cabinetSession(c);if(!s)fail("O‘quvchi sessiyasi tugagan",401);
+ await rate(c,"tug-reward-ticket",10,60,s.student.id);
+ if((await settings(c.env)).games_enabled===false)fail("O‘yinlar vaqtincha yopiq",403);
+ return c.json({ticket:await issueTugRewardTicket(c,{id:String(s.student.id),tenant_id:String(s.student.tenant_id),student_code:String(s.student.student_code)})});
+});

@@ -663,11 +663,12 @@ async function computeEarnedCoins(db: any, st: any) {
   const attPct = totalDays ? Math.round((goodDays / totalDays) * 100) : 0;
   const hwDone = Number(hw?.hw_done || 0);
   const adjustment=await first(db,"SELECT COALESCE(SUM(points),0) points FROM lesson_points WHERE tenant_id=? AND student_id=? AND revoked_at IS NULL",st.tenant_id,st.id);
-  const xp = studentXp(attemptRows.length ? Math.round(pctSum/attemptRows.length*10)/10 : 0,attemptRows.length,attPct,hwDone,Number(hw?.grade_bonus || 0),Number(practice?.bonus || 0),Number(adjustment?.points||0));
+  const games=await first(db,"SELECT COALESCE(SUM(xp),0) xp,COALESCE(SUM(coins),0) coins FROM game_reward_ledger WHERE tenant_id=? AND student_id=?",st.tenant_id,st.id);
+  const xp = studentXp(attemptRows.length ? Math.round(pctSum/attemptRows.length*10)/10 : 0,attemptRows.length,attPct,hwDone,Number(hw?.grade_bonus || 0),Number(practice?.bonus || 0),Number(adjustment?.points||0)+Number(games?.xp||0));
   // Strictly merit-based: 0 coins if student hasn't completed tests or homework!
   const testCoins = Number(tst?.test_coins || 0);
   const hwCoins = Number(hw?.hw_coins || 0);
-  const baseEarned = testCoins + hwCoins;
+  const baseEarned = testCoins + hwCoins + Number(games?.coins||0);
   return { xp, baseEarned };
 }
 

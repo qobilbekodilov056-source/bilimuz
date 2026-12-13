@@ -1,0 +1,26 @@
+import {afterEach,expect,it} from "vitest";
+import {harness,tick,hash} from "./harness.mjs";
+import {settleTugRewards} from "../apps/api/game-rewards";
+let h;
+afterEach(async()=>{await h?.close();});
+it("only finished verified matches grant XP and Coin once, with daily limits and identity checks",async()=>{
+ h=await harness();const teacher=await h.seedTeacher("Game rewards");
+ const code="ABCDEF0123456789ABCDEF0123456789";
+ await h.db.prepare("INSERT INTO students(id,tenant_id,student_code,name,created_at) VALUES(?,?,?,?,?)").bind("s",teacher.tid,code,"Student",tick()).run();
+ const match={phase:"playing",grantId:"match-one",gameId:"tug",finishedAt:Date.now(),players:[{id:"player",correct:10,studentIdentity:{tenant_id:teacher.tid,student_id:"s",codeHash:hash(code)}},{id:"guest",correct:100}]};
+ await settleTugRewards({DB:h.db},match);
+ expect((await h.db.prepare("SELECT COUNT(*) n FROM game_reward_ledger").first()).n).toBe(0);
+ match.phase="finished";
+ await settleTugRewards({DB:h.db},match);await settleTugRewards({DB:h.db},match);
+ expect(await h.db.prepare("SELECT COUNT(*) n,SUM(xp) xp,SUM(coins) coins FROM game_reward_ledger").first()).toEqual({n:1,xp:50,coins:20});
+ const next={...match,grantId:"match-two",players:[{...match.players[0],correct:100}]};
+ await settleTugRewards({DB:h.db},next);
+ expect(await h.db.prepare("SELECT COUNT(*) n,SUM(xp) xp,SUM(coins) coins FROM game_reward_ledger").first()).toEqual({n:2,xp:150,coins:100});
+ const board=await h.request("/api/v2/public/assignments/leaderboard/"+code);
+ expect(board.status,board.text).toBe(200);expect(board.data.me.xp).toBe(150);
+ const shop=await h.request("/api/v2/public/assignments/shop/"+code);
+ expect(shop.status,shop.text).toBe(200);expect(shop.data.xp).toBe(150);expect(shop.data.balance).toBe(100);
+ const invalid={...match,grantId:"match-three",players:[{...match.players[0],studentIdentity:{...match.players[0].studentIdentity,codeHash:"bad"}}]};
+ await settleTugRewards({DB:h.db},invalid);
+ expect((await h.db.prepare("SELECT COUNT(*) n FROM game_reward_ledger").first()).n).toBe(2);
+},60000);

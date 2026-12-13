@@ -2772,7 +2772,7 @@ describe("Store consent, Owner moderation and operations", () => {
       BACKUP_ENCRYPTION_KEY:key,
     },2);
 
-    expect(Object.keys(backup.table_counts)).toHaveLength(64);
+    expect(Object.keys(backup.table_counts)).toHaveLength(65);
     for(const table of ["tuition_automation_rules","tuition_payment_audit","tuition_prizes"])expect(backup.table_counts).toHaveProperty(table);
     expect(backup.table_counts.parent_notice_events).toBe(0);
     expect(backup.table_counts.tenant_plans).toBe(2);
@@ -2847,7 +2847,7 @@ describe("Store consent, Owner moderation and operations", () => {
       const report = JSON.parse(result.stdout);
 
       expect(report.ok).toBe(true);
-      expect(report.restored_tables).toBe(64);
+      expect(report.restored_tables).toBe(65);
       expect(report.restored_triggers).toBe(18);
       expect(report.exact_content_match).toBe(true);
       expect(report.foreign_key_errors).toBe(0);

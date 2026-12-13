@@ -1403,7 +1403,16 @@ function StudentInlineGamesArena({
   );
   const items: any[] = gamesRes.data?.items || [];
 
-  function launchGame(g: any) {
+  async function launchGame(g: any) {
+    if(g.url===tugUrl){
+      if(hostBusy)return;
+      const tab=window.open("about:blank","_blank");
+      if(!tab){toast("Brauzer yangi oynani blokladi");return;}
+      tab.opener=null;setHostBusy(true);
+      try{const r=await api<{ticket:string}>("/api/v2/student-cabinet/tug-ticket",{method:"POST",data:{}});const url=new URL(tugUrl);url.hash=new URLSearchParams({reward_ticket:r.ticket}).toString();tab.location.replace(url.href);onGameStart();}
+      catch(e){tab.close();toast(e instanceof Error?e.message:"O‘yin ochilmadi");}finally{setHostBusy(false);}
+      return;
+    }
     fetch(
       `/api/v2/games/${encodeURIComponent(g.id)}/play?student_code=${encodeURIComponent(studentCode)}`,
       { method: "POST" },

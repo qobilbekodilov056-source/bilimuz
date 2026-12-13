@@ -83,6 +83,8 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
 
   const adjustments=await rows(c.env.DB,"SELECT student_id,SUM(points) points FROM lesson_points WHERE tenant_id=? AND revoked_at IS NULL GROUP BY student_id",st.tenant_id);
   const manual=new Map(adjustments.map(r=>[r.student_id,Number(r.points)]));
+  const games=await rows(c.env.DB,"SELECT student_id,SUM(xp) xp FROM game_reward_ledger WHERE tenant_id=? GROUP BY student_id",st.tenant_id);
+  const gameXp=new Map(games.map(r=>[r.student_id,Number(r.xp)]));
   return peers.map((p: any) => {
       const a = attMap.get(p.id) || { total: 0, good: 0 };
       const t = testMap.get(p.id) || { taken: 0, avg: 0 };
@@ -92,7 +94,8 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
       const totalTests = t.taken + practice.taken;
       const avgAll = totalTests ? Math.round((t.avg * t.taken + practice.sum) / totalTests * 10) / 10 : null;
       const manual_xp=manual.get(p.id)||0;
-      const xp = studentXp(t.avg,t.taken,attPct,hw.done,hw.bonus,practice.bonus,manual_xp);
+      const game_xp=gameXp.get(p.id)||0;
+      const xp = studentXp(t.avg,t.taken,attPct,hw.done,hw.bonus,practice.bonus,manual_xp+game_xp);
       return {
         id: p.id,
         name: p.name,
@@ -102,7 +105,7 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
         tests_taken: totalTests,
         att_pct: a.total ? attPct : null,
         hw_done: hw.done,
-        xp, manual_xp, group_id:p.group_id, group_name:p.group_name, photo_version:p.photo_version,
+        xp, manual_xp, game_xp, group_id:p.group_id, group_name:p.group_name, photo_version:p.photo_version,
         cosmetics: cosMap.get(p.id) || { banner: "default_navy", frame: "none", avatar: "initials", title: "" },
       };
     });

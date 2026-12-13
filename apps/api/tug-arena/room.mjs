@@ -9,6 +9,7 @@ import {
 } from "./engine.mjs";
 import { activeTugGrant } from "../game-sdk";
 import { digest } from "../core";
+import { settleTugRewards } from "../game-rewards";
 
 const json = (value, status = 200) =>
   Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
@@ -122,7 +123,11 @@ export class GameRoom {
       let principal,
         result = {};
       if (path === "/join") {
+        const identity=input.studentIdentity;
+        if(identity&&working.players.some(p=>p.studentIdentity?.tenant_id===identity.tenant_id&&p.studentIdentity?.student_id===identity.student_id))
+          throw new GameError("Bu o‘quvchi xonada mavjud",409);
         const player = join(working, input, tick);
+        if(identity)player.studentIdentity=identity;
         const token = player.token;
         player.token = await digest(token);
         principal = { player };
@@ -165,6 +170,7 @@ export class GameRoom {
       const state = publicState(working, principal, tick);
       if (working.revision !== revision) await storeRoom(this.storage, working);
       this.room = working;
+      if(working.phase==="finished"&&working.players.some(p=>p.studentIdentity))await settleTugRewards(this.env,working);
       return json({ ...result, state });
     } catch (err) {
       return err instanceof GameError
@@ -175,6 +181,8 @@ export class GameRoom {
 
   async alarm() {
     const task = this.queue.then(async () => {
+      const room=this.room??(await loadRoom(this.storage));
+      if(room&&room.players.some(p=>p.studentIdentity)){publicState(room,{host:true},Date.now());if(room.phase==="finished")await settleTugRewards(this.env,room);}
       await this.storage.deleteAll();
       this.room = undefined;
     });

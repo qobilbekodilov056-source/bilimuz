@@ -65,7 +65,8 @@
     "tuition_prizes",
     "lesson_points",
     "lesson_seasons",
-    "lesson_season_results"
+    "lesson_season_results",
+    "game_reward_ledger"
   ],
   "excluded": [
     "sessions",
