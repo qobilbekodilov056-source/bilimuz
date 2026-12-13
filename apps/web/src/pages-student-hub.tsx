@@ -899,7 +899,7 @@ export function StudentCabinetPage() {
                       <div className="mg-card-top-row" style={{ marginBottom: 14 }}>
                         <div>
                           <strong style={{ color: "var(--ink)", fontSize: 16 }}>{lb.group_name} — Top-10 reyting</strong>
-                          <small className="mg-muted" style={{ display: "block" }}>XP asosida · teng o‘rinlar Bilim Duel orqali aniqlanadi</small>
+                          <small className="mg-muted" style={{ display: "block" }}>Yagona o‘rinlar · XP va qo‘shimcha mezonlar</small>
                         </div>
                       </div>
                       <div className="duel-rank-info"><Trophy size={19}/><span>{lb.champion_id?"Oliy daraja: yagona 1-o‘rin egasi.":"Oliy daraja: natija hali hal qilinmagan yoki XP to‘planmagan."}{lb.xp_to_next_rank>0&&<small>Keyingi XP bosqichigacha: {lb.xp_to_next_rank} XP</small>}</span></div>
@@ -916,7 +916,7 @@ export function StudentCabinetPage() {
                           </thead>
                           <tbody>
                             {lb.top10.map((r: any) => {
-                              const medal = r.pending ? `${r.rank}–${r.rankEnd}` : r.rank === 1 ? "🥇" : r.rank === 2 ? "🥈" : r.rank === 3 ? "🥉" : `#${r.rank}`;
+                              const medal = r.rank === 1 ? "🥇" : r.rank === 2 ? "🥈" : r.rank === 3 ? "🥉" : `#${r.rank}`;
                               const canDuel=!r.is_me&&!!lb.me?.stage_key&&r.stage_key===lb.me.stage_key&&!lb.me?.played_ids?.includes(r.id);
                               return (
                                 <tr key={r.id} className={r.is_me ? "mg-row-me" : ""}>
@@ -936,7 +936,7 @@ export function StudentCabinetPage() {
                                           )}
                                           {r.is_me && <span className="mg-mini-badge is-green">Siz</span>}
                                           {r.champion && <span className="duel-champion"><Trophy size={12}/> Oliy daraja</span>}
-                                          {r.pending && <span className="duel-status">Teng XP</span>}
+                                          {r.duel_pending && <span className="duel-status">Duel mumkin</span>}
                                           {canDuel&&<button type="button" className="btn secondary tiny" onClick={()=>{setDuelId("");setDuelOpponent(r.id);setTab("duel");}}><Swords size={14}/> Duel</button>}
                                         </div>
                                       </div>

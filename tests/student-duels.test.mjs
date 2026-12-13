@@ -43,7 +43,7 @@ it("authorizes same-stage invitations, protects answers, and finalizes exactly o
   expect(catalog.text).not.toContain("Private bank");
   const peers=await req(alice,"/peers");expect(peers.data.items.map(p=>p.id)).toEqual(["duel-bob"]);
   const before=await h.request("/api/v2/public/assignments/leaderboard/"+codeA);
-  expect(before.data.my_rank).toBe(1);expect(before.data.my_rank_end).toBe(2);expect(before.data.champion_id).toBeNull();
+  expect(before.data.top10.map(r=>r.rank)).toEqual([1,2]);expect(before.data.my_rank_end).toBe(before.data.my_rank);expect(before.data.me.duel_pending).toBe(true);expect(before.data.champion_id).toBe(before.data.top10[0].id);
   const proposal={opponent_id:"duel-bob",subject:"Python",topic:"Asoslar"};
   expect((await req(alice,"/invite","POST",{...proposal,opponent_id:"duel-outsider"})).status).toBe(409);
   const invites=await Promise.all([req(alice,"/invite","POST",proposal),req(bob,"/invite","POST",{...proposal,opponent_id:"duel-alice"})]);

@@ -29,6 +29,9 @@ test("Ranked Arena fills all podium slots and responds to XP changes on desktop 
  await expect(arena.locator('.rk-podium-card[data-position="2"]')).toContainText("263");
  await expect(arena.locator('.rk-podium-card[data-position="3"]')).toContainText("200");
  await expect(arena.locator(".rk-list [role=listitem]")).toHaveCount(3);
+ await expect(arena.locator(".rk-player-position strong")).toHaveText(["01","02","03"]);
+ const board=await page.request.get("/api/v2/student-cabinet/lesson-points");
+ expect((await board.json()).items.map((r:{rank:number})=>r.rank)).toEqual([1,2,3]);
  await testInfo.attach("ranked-desktop",{body:await arena.screenshot(),contentType:"image/png"});
  const plus=await request.post("/api/v2/teacher/lesson-points/award",{headers,data:{request_id:randomUUID(),student_id:students[0].id,group_id,lesson_date:new Date(Date.now()+5*3600000).toISOString().slice(0,10),points:71,topic:"Rank test",reason:"Promotion"}});
  expect(plus.status()).toBe(200);

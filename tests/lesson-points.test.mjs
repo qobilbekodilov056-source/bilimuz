@@ -43,21 +43,22 @@ it("uses one XP balance, rejects other tenants, replays once and reverses signed
  expect((await h.request(root+"/lesson-points",{cookie})).data.me.xp).toBe(25);
 },60000);
 
-it("fills three distinct display slots at tied or zero XP without awarding a provisional winner",async()=>{
+it("assigns unique authoritative ranks for equal and zero XP across both APIs",async()=>{
  const auth={cookie:a.cookie,csrf:a.csrf};
  const codes=["ABCDEF0123456789ABCDEF0123456786","ABCDEF0123456789ABCDEF0123456785"];
  for(const [i,k] of codes.entries())await h.db.prepare("INSERT INTO students(id,tenant_id,group_id,student_code,name,created_at) VALUES(?,?,?,?,?,?)").bind("extra"+i,a.tid,"ga",k,"Extra "+i,tick()).run();
  const zero=await h.request(base+"?group_id=ga",auth);
  expect(zero.status,zero.text).toBe(200);
  expect(zero.data.items.map(r=>r.position)).toEqual([1,2,3,4]);
- expect(zero.data.items.every(r=>r.rank===1&&r.rankEnd===4&&r.pending&&r.xp===0)).toBe(true);
+ expect(zero.data.items.map(r=>r.rank)).toEqual([1,2,3,4]);
+ expect(zero.data.items.every(r=>r.rank===r.rankEnd&&!r.pending&&r.xp===0)).toBe(true);
  for(const student_id of ["sa","sb"]){
   const r=await h.request(base+"/award",{...auth,method:"POST",data:{request_id:randomUUID(),student_id,group_id:"ga",lesson_date:today(),points:263,topic:"IT",reason:"Faollik"}});
   expect(r.status,r.text).toBe(200);
  }
  const teacher=await h.request(base+"?group_id=ga",auth);
  expect(teacher.status,teacher.text).toBe(200);
- expect(teacher.data.items.map(r=>[r.position,r.rank,r.rankEnd,r.xp,r.pending])).toEqual([[1,1,2,263,true],[2,1,2,263,true],[3,3,4,0,true],[4,3,4,0,true]]);
+ expect(teacher.data.items.map(r=>[r.position,r.rank,r.rankEnd,r.xp,r.pending])).toEqual([[1,1,1,263,false],[2,2,2,263,false],[3,3,3,0,false],[4,4,4,0,false]]);
  const login=await h.request(root+"/login",{method:"POST",data:{code}});
  expect(login.status,login.text).toBe(200);
  const cookie=/bilimuz_student_cabinet=[^;]+/.exec(login.headers.get("set-cookie"))[0];
@@ -66,5 +67,8 @@ it("fills three distinct display slots at tied or zero XP without awarding a pro
  expect(student.data.items.map(r=>[r.id,r.position,r.rank,r.rankEnd])).toEqual(teacher.data.items.map(r=>[r.id,r.position,r.rank,r.rankEnd]));
  const all=await h.request(base,auth);
  expect(all.status,all.text).toBe(200);
- expect(all.data.items.map(r=>r.position)).toEqual([1,2,3,4]);
+ expect(all.data.items.map(r=>r.rank)).toEqual([1,2,3,4]);
+ const legacy=await h.request("/api/v2/public/assignments/leaderboard/"+code);
+ expect(legacy.data.top10.map(r=>[r.id,r.rank])).toEqual(teacher.data.items.map(r=>[r.id,r.rank]));
+ expect((await h.request(base+"?group_id=ga",auth)).data.items.map(r=>r.id)).toEqual(teacher.data.items.map(r=>r.id));
 },60000);
