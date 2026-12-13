@@ -1,5 +1,6 @@
-import type {Bindings} from "./types";
-import {stmt,rows} from "./core";
+import {Hono} from "hono";
+import type {Bindings,AppEnv} from "./types";
+import {stmt,rows,first,fail,now} from "./core";
 import {tashkentDate} from "./parent-tuition";
 
 // Final ranking, never the first request to finish. The immutable release is the source of the rules.
@@ -45,17 +46,37 @@ export async function applyTuitionPrizes(env:Bindings,tenant?:string,at=Date.now
  const eligible=await rows<{tenant_id:string;card_id:string}>(env.DB,`SELECT p.tenant_id,p.card_id FROM tuition_prizes p JOIN parent_tuition t
  ON t.tenant_id=p.tenant_id AND t.student_id=p.student_id AND t.billing_month=p.billing_month
  JOIN tenants a ON a.id=p.tenant_id AND a.status='active'
- WHERE p.status='pending' AND p.billing_month>=? AND t.exempt=0 AND t.amount_uzs-t.discount_uzs-t.paid_uzs>0
+ WHERE p.status='pending' AND p.approved_at IS NOT NULL AND p.billing_month>=? AND t.exempt=0 AND t.amount_uzs-t.discount_uzs-t.paid_uzs>0
  AND (? IS NULL OR p.tenant_id=?) ORDER BY p.decided_at,p.card_id LIMIT 100`,month,tenant??null,tenant??null);
  for(const p of eligible){
   await stmt(env.DB,`WITH credit AS MATERIALIZED (
     SELECT MIN(CAST(ROUND(t.amount_uzs*p.percent/100.0) AS INTEGER),t.amount_uzs-t.discount_uzs-t.paid_uzs) amount
     FROM tuition_prizes p JOIN parent_tuition t ON t.tenant_id=p.tenant_id AND t.student_id=p.student_id AND t.billing_month=p.billing_month
-    WHERE p.tenant_id=? AND p.card_id=? AND p.status='pending' AND t.exempt=0
+    WHERE p.tenant_id=? AND p.card_id=? AND p.status='pending' AND p.approved_at IS NOT NULL AND t.exempt=0
   )
   UPDATE tuition_prizes SET applied_uzs=credit.amount,status='applied',applied_at=?
-  FROM credit WHERE tenant_id=? AND card_id=? AND status='pending' AND billing_month>=? AND credit.amount>0`,p.tenant_id,p.card_id,ts,p.tenant_id,p.card_id,month).run();
+  FROM credit WHERE tenant_id=? AND card_id=? AND status='pending' AND approved_at IS NOT NULL AND billing_month>=? AND credit.amount>0`,p.tenant_id,p.card_id,ts,p.tenant_id,p.card_id,month).run();
  }
  await stmt(env.DB,"UPDATE tuition_prizes SET status='expired' WHERE status='pending' AND billing_month<? AND (? IS NULL OR tenant_id=?)",month,tenant??null,tenant??null).run();
  return eligible.length;
 }
+
+export const tuitionPrizeTeacher=new Hono<AppEnv>();
+tuitionPrizeTeacher.get("/",async c=>{
+ const tid=c.get("principal").tenantId!;
+ const items=await rows(c.env.DB,`SELECT p.card_id,p.card_title,p.student_id,s.name student_name,p.percent,p.billing_month,p.status,p.approved_at,p.applied_uzs,p.decided_at
+ FROM tuition_prizes p LEFT JOIN students s ON s.tenant_id=p.tenant_id AND s.id=p.student_id
+ WHERE p.tenant_id=? ORDER BY CASE WHEN p.status='pending' AND p.approved_at IS NULL THEN 0 ELSE 1 END,p.decided_at DESC LIMIT 120`,tid);
+ return c.json({items});
+});
+tuitionPrizeTeacher.post("/:id/approve",async c=>{
+ const principal=c.get("principal"),tid=principal.tenantId!,card=c.req.param("id");
+ const p=await first(c.env.DB,"SELECT status,approved_at,billing_month FROM tuition_prizes WHERE tenant_id=? AND card_id=?",tid,card);
+ if(!p)fail("Yutuq topilmadi",404);
+ if(p.status==="applied"||p.approved_at)return c.json({ok:true});
+ const month=tashkentDate().slice(0,7);
+ const approved=await first(c.env.DB,`UPDATE tuition_prizes SET approved_at=?,approved_by=? WHERE tenant_id=? AND card_id=? AND status='pending' AND approved_at IS NULL AND billing_month>=? AND EXISTS(SELECT 1 FROM students s WHERE s.tenant_id=tuition_prizes.tenant_id AND s.id=tuition_prizes.student_id AND s.status='active') RETURNING card_id`,now(),principal.userId,tid,card,month);
+ if(!approved)fail("Yutuq tasdiqlanmaydi yoki muddati o‘tgan",409);
+ await applyTuitionPrizes(c.env,tid);
+ return c.json({ok:true});
+});

@@ -31,7 +31,7 @@ const columns="id,billing_month,due_date,amount_uzs,discount_uzs,discount_reason
 export async function listTuition(c:Ctx,tenant:string,student:string){
  const items=await rows<TuitionRecord>(c.env.DB,"SELECT "+columns+" FROM parent_tuition WHERE tenant_id=? AND student_id=? ORDER BY billing_month DESC LIMIT 120",tenant,student);
  const today=tashkentDate();
- const prizes=await rows(c.env.DB,"SELECT card_id,card_title,percent,billing_month,status,applied_uzs,decided_at FROM tuition_prizes WHERE tenant_id=? AND student_id=? ORDER BY decided_at DESC LIMIT 120",tenant,student);
+ const prizes=await rows(c.env.DB,"SELECT card_id,card_title,percent,billing_month,status,applied_uzs,decided_at FROM tuition_prizes WHERE tenant_id=? AND student_id=? AND approved_at IS NOT NULL ORDER BY decided_at DESC LIMIT 120",tenant,student);
  return {today,currency:"UZS",items:items.map(row=>tuitionView(row,today)),prizes};
 }
 export async function saveTuition(c:Ctx,tenant:string,student:string,month:string,d:z.infer<typeof tuitionInput>){

@@ -54,17 +54,17 @@ export async function collectFinancialNotices(env:Bindings){
   AND NOT EXISTS(SELECT 1 FROM parent_notice_events n WHERE n.id='payment:'||a.id)
   ORDER BY a.created_at LIMIT 200`,since),
   stmt(env.DB,`INSERT OR IGNORE INTO parent_notice_events(id,tenant_id,student_id,kind,source_id,stage,created_at,expires_at)
-  SELECT 'prize:'||p.card_id,p.tenant_id,p.student_id,'tuition',p.card_id,'prize_won',p.decided_at,p.decided_at+3*86400
+  SELECT 'prize:'||p.card_id,p.tenant_id,p.student_id,'tuition',p.card_id,'prize_won',p.approved_at,p.approved_at+3*86400
   FROM tuition_prizes p JOIN students s ON s.tenant_id=p.tenant_id AND s.id=p.student_id JOIN tenants t ON t.id=p.tenant_id
-  WHERE p.decided_at>? AND p.status IN ('pending','applied') AND s.status='active' AND t.status='active'
+  WHERE p.approved_at>? AND p.status IN ('pending','applied') AND s.status='active' AND t.status='active'
   AND NOT EXISTS(SELECT 1 FROM parent_notice_events n WHERE n.id='prize:'||p.card_id)
-  ORDER BY p.decided_at LIMIT 200`,since),
+  ORDER BY p.approved_at LIMIT 200`,since),
  ]);
 }
 async function currentNotice(env:Bindings,e:Event){
  if(e.kind==="tuition"){
   if(e.stage==="prize_won"){
-   const p=await first<{card_title:string;percent:number;billing_month:string;status:string}>(env.DB,"SELECT card_title,percent,billing_month,status FROM tuition_prizes WHERE tenant_id=? AND student_id=? AND card_id=?",e.tenant_id,e.student_id,e.source_id);
+   const p=await first<{card_title:string;percent:number;billing_month:string;status:string}>(env.DB,"SELECT card_title,percent,billing_month,status FROM tuition_prizes WHERE tenant_id=? AND student_id=? AND card_id=? AND approved_at IS NOT NULL",e.tenant_id,e.student_id,e.source_id);
    if(!p||!["pending","applied"].includes(p.status))return null;
    return {id:e.id,kind:e.kind,title:"Testdan "+p.percent+"% chegirma yutildi!",body:p.card_title+" · "+p.billing_month+" oyi uchun",created_at:e.created_at};
   }

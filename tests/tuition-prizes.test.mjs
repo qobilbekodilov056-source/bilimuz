@@ -28,6 +28,11 @@ it("awards exactly one clean highest-ranking attempt and credits only the next m
  expect(prizes[0]).toMatchObject({student_id:"winner",billing_month:next,status:"pending",percent:15});
  for(const month of [current,next])await h.db.prepare("INSERT INTO parent_tuition(id,tenant_id,student_id,billing_month,due_date,amount_uzs,updated_by,created_at,updated_at) VALUES(?,?,?,?,?,200000,?,?,?)").bind(randomUUID(),teacher.tid,"winner",month,month+"-20",teacher.uid,t,t).run();
  await applyTuitionPrizes(env,teacher.tid,(end+301)*1000);
+ expect((await h.db.prepare("SELECT SUM(discount_uzs) total FROM parent_tuition WHERE tenant_id=?").bind(teacher.tid).first()).total).toBe(0);
+ const other=await h.seedTeacher("Other Prize Teacher");
+ expect((await h.request("/api/v2/teacher/tuition-prizes/"+card.id+"/approve",{method:"POST",cookie:other.cookie,csrf:other.csrf,data:{}})).status).toBe(404);
+ const approval=await h.request("/api/v2/teacher/tuition-prizes/"+card.id+"/approve",{method:"POST",cookie:teacher.cookie,csrf:teacher.csrf,data:{}});
+ expect(approval.status,approval.text).toBe(200);
  await applyTuitionPrizes(env,teacher.tid,(end+302)*1000);
  const invoices=(await h.db.prepare("SELECT billing_month,discount_uzs,paid_uzs FROM parent_tuition WHERE tenant_id=? ORDER BY billing_month").bind(teacher.tid).all()).results;
  expect(invoices).toEqual([{billing_month:current,discount_uzs:0,paid_uzs:0},{billing_month:next,discount_uzs:30000,paid_uzs:0}]);

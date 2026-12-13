@@ -152,6 +152,9 @@ try:
 
         added_nullable = {"assignments": "target_student_id", "archived_results": "student_id", "parent_accounts": "phone_number"}.get(table)
         for row in data[table]:
+            if table == "tuition_prizes" and isinstance(row, dict) and set(row) == set(columns) - {"approved_at", "approved_by"}:
+                row["approved_at"] = (row["applied_at"] or row["decided_at"]) if row["status"] == "applied" else None
+                row["approved_by"] = None
             if table == "student_profile_photos" and isinstance(row, dict) and set(row) == set(columns) - {"share_group"}:
                 row["share_group"] = 0
             if added_nullable and isinstance(row, dict) and set(row) == set(columns) - {added_nullable}:
