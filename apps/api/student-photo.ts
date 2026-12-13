@@ -22,6 +22,34 @@ export function webpDimensions(bytes:Uint8Array):{width:number;height:number}|nu
   }else return null;
   return width>=1&&height>=1&&width<=PHOTO_MAX_DIMENSION&&height<=PHOTO_MAX_DIMENSION?{width,height}:null;
 }
+
+// Chromium's opaque sRGB canvas encoder may wrap a single frame in VP8X + ICCP.
+// Strip the color profile/container extension without recompressing the image.
+// Reject animation, alpha extension, EXIF/XMP, unknown chunks and inconsistent sizes.
+export function normalizeProfileWebp(bytes:Uint8Array):Uint8Array|null{
+  if(webpDimensions(bytes))return bytes;
+  if(bytes.length<38||bytes.length>PHOTO_MAX_BYTES)return null;
+  const tag=(at:number)=>String.fromCharCode(...bytes.slice(at,at+4));
+  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  if(tag(0)!=="RIFF"||tag(8)!=="WEBP"||v.getUint32(4,true)!==bytes.length-8||
+     tag(12)!=="VP8X"||v.getUint32(16,true)!==10||bytes[20]!==0x20||
+     bytes[21]!==0||bytes[22]!==0||bytes[23]!==0)return null;
+  const width=1+bytes[24]+(bytes[25]<<8)+(bytes[26]<<16);
+  const height=1+bytes[27]+(bytes[28]<<8)+(bytes[29]<<16);
+  if(width>PHOTO_MAX_DIMENSION||height>PHOTO_MAX_DIMENSION||tag(30)!=="ICCP")return null;
+  const profileSize=v.getUint32(34,true);
+  const start=38+profileSize+(profileSize%2);
+  if(profileSize===0||start+8>bytes.length||
+     (tag(start)!=="VP8 "&&tag(start)!=="VP8L"))return null;
+  const payloadSize=v.getUint32(start+4,true);
+  if(start+8+payloadSize+(payloadSize%2)!==bytes.length)return null;
+  const clean=new Uint8Array(12+bytes.length-start);
+  clean.set(bytes.subarray(0,12));
+  clean.set(bytes.subarray(start),12);
+  new DataView(clean.buffer).setUint32(4,clean.length-8,true);
+  const dimensions=webpDimensions(clean);
+  return dimensions&&dimensions.width===width&&dimensions.height===height?clean:null;
+}
 type Student={id:string;tenant_id:string};
 export async function photoVersion(c:Ctx,st:Student){
   const row=await first(c.env.DB,"SELECT version FROM student_profile_photos WHERE tenant_id=? AND student_id=?",st.tenant_id,st.id);
@@ -42,7 +70,9 @@ export async function uploadPhoto(c:Ctx,st:Student){
   const file=form?.get("photo");
   if(!(file instanceof File)||file.type!=="image/webp")fail("Siqilgan WebP rasm yuklang",422);
   if(file.size>PHOTO_MAX_BYTES)fail("Rasm hajmi katta",413);
-  const bytes=new Uint8Array(await file.arrayBuffer()),size=webpDimensions(bytes);
+  const bytes=normalizeProfileWebp(new Uint8Array(await file.arrayBuffer()));
+  if(!bytes)fail("Rasm formati yoki o‘lchami noto‘g‘ri",422);
+  const size=webpDimensions(bytes);
   if(!size)fail("Rasm formati yoki o‘lchami noto‘g‘ri",422);
   const version=id(),shared=form?.get("share_group")==="1"?1:0;
   await stmt(c.env.DB,"INSERT INTO student_profile_photos(tenant_id,student_id,image_b64,width,height,version,updated_at,share_group) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(tenant_id,student_id) DO UPDATE SET image_b64=excluded.image_b64,width=excluded.width,height=excluded.height,version=excluded.version,updated_at=excluded.updated_at,share_group=excluded.share_group",st.tenant_id,st.id,b64(bytes),size.width,size.height,version,now(),shared).run();
