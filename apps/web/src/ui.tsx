@@ -291,6 +291,10 @@ export function SmartBackLink({
       style={style}
       onClick={(event) => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        // During a deferred route transition the previous screen may still be visible.
+        // Never let its fallback replace the new browser entry.
+        const currentKey = window.history.state?.key ?? "default";
+        if (currentKey !== location.key) { event.preventDefault(); return; }
         const entry = readBackEntry(location.key);
         if (entry && entry.delta > 0) {
           event.preventDefault();

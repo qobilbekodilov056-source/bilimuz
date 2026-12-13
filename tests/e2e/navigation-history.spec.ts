@@ -36,8 +36,10 @@ test("reader chapter changes retain origin and nested auth page returns to reade
   await expect(page).toHaveURL(/\/library\/navigation-fixture\?ch=two$/);
   await page.locator('.lib-prose a[href="/login"]').click();
   await expect(page).toHaveURL(/\/login$/);
-  await page.getByRole("link", { name: "Orqaga", exact: true }).click();
+  // Lazy routes can retain the previous screen while their module loads.
+  await page.locator(".auth-page").getByRole("link", { name: "Orqaga", exact: true }).click();
   await expect(page).toHaveURL(/\/library\/navigation-fixture\?ch=two$/);
+  await expect(page.locator(".lib-reader-tools")).toBeVisible();
   await page.getByRole("link", { name: "Orqaga", exact: true }).click();
   await expect(page).toHaveURL(/\/library\?catalog=origin$/);
 });

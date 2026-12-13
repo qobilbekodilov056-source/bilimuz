@@ -3,10 +3,11 @@ import {readFileSync} from "node:fs";
 import {randomUUID} from "node:crypto";
 
 test("Ranked Arena fills all podium slots and responds to XP changes on desktop and mobile",async({page,request},testInfo)=>{
- const {a}=JSON.parse(readFileSync("tmp/e2e.json","utf8"));
- const headers={cookie:a.cookie,"x-csrf-token":a.csrf};
+ const {a,origin}=JSON.parse(readFileSync("tmp/e2e.json","utf8"));
+ const sameOrigin={origin,"x-requested-with":"XMLHttpRequest"};
+ const headers={...sameOrigin,cookie:a.cookie,"x-csrf-token":a.csrf};
  const group=await request.post("/api/v2/teacher/groups",{headers,data:{name:"Ranked UI "+randomUUID().slice(0,8)}});
- expect(group.status()).toBe(201);
+ expect(group.status(),await group.text()).toBe(201);
  const {id:group_id}=await group.json();
  const students:{id:string;student_code:string}[]=[];
  for(const [i,points] of [263,263,200].entries()){
@@ -16,8 +17,8 @@ test("Ranked Arena fills all podium slots and responds to XP changes on desktop 
   const award=await request.post("/api/v2/teacher/lesson-points/award",{headers,data:{request_id:randomUUID(),student_id:student.id,group_id,lesson_date:new Date(Date.now()+5*3600000).toISOString().slice(0,10),points,topic:"Rank test",reason:"Fixture"}});
   expect(award.status()).toBe(200);
  }
- const login=await page.request.post("/api/v2/student-cabinet/login",{data:{code:students[0].student_code}});
- expect(login.status()).toBe(200);
+ const login=await page.request.post("/api/v2/student-cabinet/login",{headers:sameOrigin,data:{code:students[0].student_code}});
+ expect(login.status(),await login.text()).toBe(200);
  await page.goto("/student");
  const live=page.waitForResponse(r=>r.url().endsWith("/api/v2/student-cabinet/lesson-points")&&r.status()===200);
  await page.locator(".mg-nav").getByRole("button",{name:"Reyting",exact:true}).click();
