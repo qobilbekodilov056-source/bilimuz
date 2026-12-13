@@ -43,7 +43,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "./api";
-import { Busy, ErrorBox, ToastProvider, useData, NavigationHistory, SmartBackLink } from "./ui";
+import { Busy, ErrorBox, ToastProvider, useData, installNavigationHistory, SmartBackLink } from "./ui";
 const AuthPage = lazy(() => import("./pages-auth").then(m => ({ default: m.AuthPage })));
 const TokenPage = lazy(() => import("./pages-auth").then(m => ({ default: m.TokenPage })));
 const Dashboard = lazy(() => import("./pages-teacher").then(m => ({ default: m.Dashboard })));
@@ -675,7 +675,7 @@ function App() {
   return (
     <ToastProvider>
       <ConfigContext.Provider value={cfg}><BrowserRouter>
-        <NavigationHistory><RouteBoundary><Suspense fallback={<Busy />}><Routes>
+        <RouteBoundary><Suspense fallback={<Busy />}><Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/privacy" element={<Privacy />} />
           <Route path="/login" element={<AuthPage mode="login" />} />
@@ -732,11 +732,12 @@ function App() {
               </div>
             }
           />
-        </Routes></Suspense></RouteBoundary></NavigationHistory>
+        </Routes></Suspense></RouteBoundary>
       </BrowserRouter></ConfigContext.Provider>
     </ToastProvider>
   );
 }
+installNavigationHistory();
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <App />

@@ -1,4 +1,4 @@
-import { Link, useLocation, useNavigate, useNavigationType } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   cloneElement,
   createContext,
@@ -6,7 +6,6 @@ import {
   useContext,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   type ReactElement,
@@ -228,50 +227,47 @@ export function useDebounce(value: string, delay = 300) {
   return v;
 }
 
-// Back navigation belongs to the browser history entry, not the signed-in role.
+// Attach the origin to the actual history entry synchronously. React may
+// defer route rendering; a reload before a layout effect must not lose it.
 type BackEntry = { key: string; idx: number; delta: number };
-function readBackEntry(key: string): BackEntry | null {
-  const state = window.history.state;
-  const entry = state?.bilimuzBack as BackEntry | undefined;
-  return entry && entry.key === key && entry.idx === state.idx &&
+type RouterHistoryState = { key?: string; idx?: number; bilimuzBack?: BackEntry; [key: string]: unknown };
+function backEntry(state:RouterHistoryState|null,key:string):BackEntry|null {
+  const entry=state?.bilimuzBack;
+  return entry && entry.key===key && entry.idx===state?.idx &&
     Number.isSafeInteger(entry.idx) && Number.isSafeInteger(entry.delta) &&
-    entry.delta >= 0 && entry.delta <= entry.idx ? entry : null;
+    entry.idx>=0 && entry.delta>=0 && entry.delta<=entry.idx ? entry : null;
 }
-
-// Mount once above Routes so loading/error boundaries cannot reset navigation.
-export function NavigationHistory({ children }: { children: ReactNode }) {
-  const location = useLocation();
-  const action = useNavigationType();
-  const previous = useRef<(BackEntry & { pathname: string }) | null>(null);
-
-  useLayoutEffect(() => {
-    const state = window.history.state;
-    const idx = state?.idx;
-    if (!Number.isSafeInteger(idx) || idx < 0) {
-      previous.current = null;
-      return;
-    }
-    const known = readBackEntry(location.key);
-    const prior = previous.current;
-    let delta = known?.delta ?? 0;
-    if (!known && prior) {
-      if (action === "PUSH" && idx === prior.idx + 1) {
-        // Query/hash navigation within a page (e.g. a book chapter) is not a new origin.
-        delta = prior.pathname !== location.pathname ? 1 : prior.delta > 0 ? prior.delta + 1 : 0;
-      } else if (action === "REPLACE" && idx === prior.idx) {
-        delta = prior.delta;
+function readBackEntry(key:string):BackEntry|null {
+  return backEntry(window.history.state,key);
+}
+let historyInstalled=false;
+export function installNavigationHistory(){
+  if(historyInstalled)return;
+  historyInstalled=true;
+  const history=window.history;
+  const push=history.pushState.bind(history);
+  const replace=history.replaceState.bind(history);
+  function tracked(data:unknown,url:string|URL|null|undefined,action:"push"|"replace"):unknown {
+    if(!data||typeof data!=="object")return data;
+    const next=data as RouterHistoryState;
+    const idx=next.idx;
+    if(typeof idx!=="number"||!Number.isSafeInteger(idx)||idx<0)return data;
+    const key=typeof next.key==="string"?next.key:"default";
+    const prior=history.state as RouterHistoryState|null;
+    const previous=backEntry(prior,prior?.key??"default");
+    let delta=backEntry(next,key)?.delta??0;
+    if(action==="push"&&typeof prior?.idx==="number"&&idx===prior.idx+1){
+      const target=url==null?new URL(window.location.href):new URL(url,window.location.href);
+      if(target.origin===window.location.origin){
+        delta=target.pathname!==window.location.pathname?1:previous&&previous.delta>0?previous.delta+1:0;
       }
+    } else if(action==="replace"&&prior?.idx===idx){
+      delta=previous?.delta??delta;
     }
-    const entry: BackEntry = { key: location.key, idx, delta };
-    previous.current = { ...entry, pathname: location.pathname };
-    if (!known) {
-      try {
-        window.history.replaceState({ ...state, bilimuzBack: entry }, "");
-      } catch { /* If browser history storage is blocked, use the explicit fallback. */ }
-    }
-  }, [location.key, location.pathname, action]);
-
-  return <>{children}</>;
+    return {...next,bilimuzBack:{key,idx,delta} satisfies BackEntry};
+  }
+  history.pushState=(data,unused,url)=>push(tracked(data,url,"push"),unused,url);
+  history.replaceState=(data,unused,url)=>replace(tracked(data,url,"replace"),unused,url);
 }
 
 export function SmartBackLink({

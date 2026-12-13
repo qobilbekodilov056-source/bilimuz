@@ -8,7 +8,10 @@ test("landing back ignores stale student code and teacher role, including reload
   await page.goto("/?navigation=origin");
   await page.locator('a[href="/library"]').first().click();
   await expect(page).toHaveURL(/\/library$/);
+  // The browser entry must be written before route rendering or immediate reload.
+  expect(await page.evaluate(() => history.state?.bilimuzBack?.delta)).toBe(1);
   await page.reload();
+  expect(await page.evaluate(() => history.state?.bilimuzBack?.delta)).toBe(1);
   await page.getByRole("link", { name: "Orqaga", exact: true }).click();
   await expect(page).toHaveURL(/\/\?navigation=origin$/);
   await page.goForward();
