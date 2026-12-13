@@ -133,3 +133,129 @@
 .student-workspace .mg-grid.is-ranked{grid-template-columns:minmax(0,1fr)}
 .student-workspace .mg-grid.is-ranked .mg-right,.student-workspace .mg-grid.is-ranked .mg-hero-head{display:none}
 .student-workspace .mg-grid.is-ranked .mg-center{min-width:0;width:100%}
+
+/* 0054: Arena visual theme. Scope every override to the student cabinet.
+   Existing DOM, route order, session handling, permissions and interactions are unchanged.
+   No Epic artwork, fonts, external asset requests or brand identifiers are included. */
+.student-workspace.mg-backdrop{
+  --ink:#f4f8ff;--muted:#c4d5f2;--line:#45669b;--surface:#183764;
+  --blue:#315ba8;--green:#82e8b2;--radius:8px;--arena-deep:#101f43;
+  --arena-panel:#203f73;--arena-yellow:#f8e55d;--arena-light:#e6eeff;
+  color-scheme:dark;color:var(--ink);
+  background:radial-gradient(ellipse at 74% 0%,#367ac5 0%,transparent 50%),linear-gradient(148deg,#1c4c9e,#142f62 48%,#151f48);
+}
+.student-workspace .mg-sidebar{background:linear-gradient(175deg,#17366a,#12244a 70%);border-color:#628ad05c;border-radius:8px;box-shadow:0 10px 24px #0b153833}
+.student-workspace .mg-brand{color:#fff;font-weight:900;font-style:italic;letter-spacing:-.7px}
+.student-workspace .mg-brand-icon,.student-workspace .mg-logo-orb{background:#f8e55d;color:#14264a;border-radius:5px}
+.student-workspace .mg-nav-item{position:relative;color:#cce0fc;border-radius:5px;font-weight:700;transition:background .15s,color .15s;overflow:hidden}
+.student-workspace .mg-nav-item:hover{background:#345c9c;color:#fff}
+.student-workspace .mg-nav-item.is-active{background:var(--arena-yellow);color:#142448;box-shadow:inset 4px 0 0 #fff3a4}
+.student-workspace .mg-nav-item .mg-nav-orb,.student-workspace .mg-nav-item.is-active .mg-nav-orb{color:inherit}
+.student-workspace .mg-nav-count{background:#426bab;color:white}
+.student-workspace .mg-nav-item.is-active .mg-nav-count{background:#253e70;color:white}
+.student-workspace .mg-topbar{background:linear-gradient(95deg,#183c76,#19315d);border-color:#5278ba;border-radius:8px;box-shadow:0 5px 16px #0b16352b}
+.student-workspace .mg-breadcrumb,.student-workspace .mg-date-pill,.student-workspace .student-session-clock{color:var(--muted)}
+.student-workspace .mg-breadcrumb strong{color:#fff}
+.student-workspace .mg-coin-top{background:#433a24;color:#ffe99b;border:1px solid #d0ad5b;border-radius:5px;font-weight:800}
+.student-workspace :is(.student-notice-button,.student-sound-button){background:#294b83;color:#fff;border-color:#547abc;border-radius:5px}
+.student-workspace :is(.student-notice-button,.student-sound-button):hover{background:#3e65a5}
+.student-workspace .mg-gradient-title{font-weight:900;font-style:italic;letter-spacing:-1px;color:#fff;text-shadow:0 2px 0 #173063;font-size:clamp(24px,3vw,34px)}
+.student-workspace :is(.mg-card,.mg-widget,.mg-widget-luminous,.mg-login-card){background:linear-gradient(140deg,#204579,#193460);border:1px solid #5279b4;border-radius:8px;box-shadow:0 5px 16px #0d1a3e33;color:var(--ink)}
+.student-workspace .mg-card-glow-subtle{border-left:3px solid #77bcff}
+.student-workspace :is(.mg-card-top-row strong,.mg-widget-head strong,.shop-header h2,.student-overview-head h2){font-weight:800;color:#f5f8ff}
+.student-workspace .mg-card-top-row{flex-wrap:wrap}
+.student-workspace .mg-card-foot-row{border-color:#5a7db0}
+.student-workspace .student-overview{background:radial-gradient(ellipse at 5% 0%,#3c72ba 0%,transparent 65%),linear-gradient(135deg,#234e88,#1a3262)}
+.student-workspace .student-avatar{background:#294b83;color:#e5edff;border:1px solid #8ab7f3;border-radius:8px}
+.student-workspace .student-avatar-lg{border:2px solid #d5e8ff;border-radius:8px}
+.student-workspace .student-stats>div{background:#142d58;border-color:#6289c6;border-radius:6px;min-width:0}
+.student-workspace .student-stats strong{color:#fff;font-weight:850;overflow-wrap:anywhere}
+.student-workspace .student-progress-track{height:9px;background:#0c2249;border-radius:2px;box-shadow:inset 0 0 0 1px #456da9}
+.student-workspace .student-progress-track span{background:linear-gradient(90deg,#59aafa,#90d6ff);transition:width .4s ease}
+.student-workspace :is(.mg-badge-item,.mg-hw-mini-row,.mg-att-item,.mg-quest-item,.mg-card .panel){background:#172f59;color:var(--ink);border:1px solid #496da5;border-radius:6px;box-shadow:none}
+.student-workspace .mg-badge-item.is-unlocked{background:#1c4a68;border-color:#66b4b6}
+.student-workspace .mg-badge-item.is-unlocked .mg-badge-ico{color:#a1f4cf}
+.student-workspace :is(.mg-mini-badge,.mg-soft-tag,.mg-tag-dot,.mg-pct-pill,.mg-luminous-pill){background:#2c518b;color:#ecf4ff;border-radius:4px}
+.student-workspace .mg-mini-badge.is-green{background:#174c47;color:#a9f5d0}
+.student-workspace .mg-mini-badge.is-red{background:#6b3149;color:#ffe1e4}
+.student-workspace :is(.mg-link-btn,.mg-quest-go,.mg-back-pill){color:#b1dbff}
+.student-workspace :is(.mg-small-btn,.mg-report-pill,.mg-filter-pill,.btn.secondary){background:#2b508b;color:#fff;border:1px solid #7297d3;border-radius:5px;box-shadow:none}
+.student-workspace :is(.mg-small-btn,.mg-report-pill,.mg-filter-pill,.btn.secondary):hover:not(:disabled){background:#3966a6;color:#fff}
+.student-workspace :is(.mg-small-btn.is-primary,.mg-filter-pill.is-on,.mg-luminous-btn,.mg-glow-btn,.mg-game-play-btn,.shop-btn.is-buy,.btn.primary){background:var(--arena-yellow)!important;color:#142448!important;border-color:#f8e55d!important;border-radius:5px;box-shadow:0 2px 0 #bfa83d!important;font-weight:800}
+.student-workspace :is(.mg-small-btn.is-primary,.mg-filter-pill.is-on,.mg-luminous-btn,.mg-glow-btn,.mg-game-play-btn,.shop-btn.is-buy,.btn.primary):hover:not(:disabled){background:#fff19a!important;color:#142448!important}
+.student-workspace :is(.mg-feedback-box,.mg-quest-item.is-done){background:#16433f;border-color:#4b9e82;color:#c0f5dc}
+.student-workspace :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){background:#102851;color:var(--ink);border-color:#7096ce;border-radius:5px;caret-color:#fff}
+.student-workspace :is(input,textarea)::placeholder{color:#b4c8e8;opacity:1}
+.student-workspace :is(input[type=checkbox],input[type=radio]){accent-color:#e8d85e}
+.student-workspace .mg-table th{background:#152c55;color:#c7dbf7}
+.student-workspace .mg-table :is(td,th){border-color:#466699}
+.student-workspace .mg-table tbody tr:hover{background:#254b80}
+.student-workspace .mg-row-me{background:#365d98}
+.student-workspace .mg-day-dot{background:#102851;color:#cadcf7;border-radius:4px}
+.student-workspace .mg-day-dot.is-past{background:#215a51;color:#b7f7d8}
+.student-workspace .mg-day-dot.is-cur,.student-workspace .mg-quest-claim{background:#f8e55d;color:#16294a;border-color:#f8e55d;border-radius:4px;font-weight:800}
+.student-workspace .mg-quest-ok,.student-workspace .mg-quest-top>span{color:#b7f7d8}
+.student-workspace .mg-spark-bubble{background:#264f8a;color:#fff;border-color:#80b0f2}
+.student-workspace .mg-brand-hero small{color:#c7e4ff;font-weight:750}
+.student-workspace .mg-brand-hero h1{font-weight:900;font-style:italic;letter-spacing:-.8px}
+.student-workspace .mg-login-card{background:radial-gradient(ellipse at 0 0,#2e62a8,transparent 65%),#19345f}
+.student-workspace .mg-card-desc.hw-instructions,.student-workspace .hw-instructions{color:#e7efff}
+.student-workspace :is(.modal,.modal.student-notice-modal){background:#1b3764;color:var(--ink);border:1px solid #7294ca;border-radius:9px;box-shadow:0 15px 50px #07112980}
+.student-workspace .modal::backdrop{background:#07142bba}
+.student-workspace :is(.modal .icon-btn,.modal-head h2){color:#fff}
+.student-workspace :is(.hw-instructions-panel,.student-sound-settings,.student-photo-preview){background:#142e57;border-color:#557ab6;color:#e2edff;border-radius:6px}
+.student-workspace .student-photo-picker{color:#e7efff;border-color:#7297d3;border-radius:5px}
+.student-workspace .student-notice-row{background:#152e58;border-color:#486caa;color:#fff;border-radius:6px}
+.student-workspace .student-notice-row.is-unread{background:#294d85;border-color:#8ab9fc}
+.student-workspace .student-notice-row>svg{color:#adceff}
+.student-workspace .student-notice-dot{background:#f8e55d}
+.student-workspace :is(.duel-invite,.duel-state,.duel-rank-info,.duel-result,.duel-scores>div,.duel-questions fieldset,.duel-questions pre){background:#183660;border-color:#5d83bf;color:#f1f6ff;border-radius:7px}
+.student-workspace .duel-head h2{font-style:italic;font-weight:900}
+.student-workspace .duel-list-row{background:#17315e;border-color:#567bb6;color:#fff;border-radius:5px}
+.student-workspace .duel-list-row:hover,.student-workspace .duel-option:hover{background:#2b528b}
+.student-workspace .duel-option{background:#183360;border-color:#6084bf;color:#f1f6ff;border-radius:5px}
+.student-workspace .duel-option.is-selected{background:#305d99;border-color:#d2e9ff;box-shadow:inset 3px 0 #f8e55d}
+.student-workspace .duel-timer{background:#101f43;border:1px solid #7098d5;border-radius:6px}
+.student-workspace :is(.duel-status,.duel-active){background:#315a92;color:#e2edff;border-radius:4px}
+.student-workspace .duel-champion{background:#4c4129;color:#ffeb9b}
+.student-workspace .duel-result>svg{color:#f8e55d}
+.student-workspace .shop-wallet-box{background:#3b3528;border-color:#d6b85d;border-radius:6px}
+.student-workspace .shop-cat-btn,.student-workspace .mg-game-filter{background:#24477f;color:#e8f1ff;border-color:#678bc4;border-radius:5px}
+.student-workspace .shop-cat-btn.is-active,.student-workspace .mg-game-filter.is-active{background:#f8e55d;color:#142448;border-color:#f8e55d;box-shadow:none}
+.student-workspace .shop-item-card{background:linear-gradient(145deg,#2a5089,#182f5b);border-color:#6187c1;border-radius:7px;box-shadow:none}
+.student-workspace .shop-item-card.is-equipped{border:2px solid #89e2ba;box-shadow:none}
+.student-workspace .shop-item-preview{background:radial-gradient(ellipse at 50% 40%,#4672b4,#142e56);border-radius:5px}
+.student-workspace .shop-item-meta small{color:#c7d9f3}
+.student-workspace :is(.shop-btn.is-equip,.shop-btn.is-done){background:#1d514b;color:#ccf9e3;border-radius:5px}
+.student-workspace .shop-btn.is-locked{background:#263c64;color:#c1cde5;border-radius:5px}
+.student-workspace .mg-games-hero{background:linear-gradient(130deg,#316ab0,#283f81 65%,#25345c);border-color:#719ad2;border-radius:8px}
+.student-workspace .mg-games-title{font-weight:900;font-style:italic;font-size:clamp(20px,2.6vw,28px)}
+.student-workspace .mg-games-sub,.student-workspace .mg-game-body p,.student-workspace .mg-game-meta{color:#c7d9f3}
+.student-workspace .mg-games-search{background:#142e56;border-color:#6e95d0;border-radius:5px}
+.student-workspace .mg-games-search input{background:transparent;border:0}
+.student-workspace :is(.mg-game-card,.mg-game-empty){background:#1a3766;border-color:#6188c3;border-radius:7px}
+.student-workspace .mg-game-card:hover{transform:none;border-color:#aad1ff;box-shadow:0 4px 14px #07153035}
+.student-workspace .mg-game-stage{border-color:#6188c3;border-radius:7px}
+.student-workspace .mg-game-stage:fullscreen{border-radius:0}
+.student-workspace .mg-game-stage-bar{background:#16335f;border-color:#5279b4}
+.student-workspace .chat-page-cabinet :is(.chat-shell,.chat-sidebar,.chat-room-header,.chat-code-box,.chat-composer-wrap,.chat-guest-bar,.chat-emoji-pop,.chat-reply-bar){background:#1b3967;border-color:#5277ae;color:#f4f8ff;border-radius:0}
+.student-workspace .chat-page-cabinet .chat-shell{border-radius:8px}
+.student-workspace .chat-page-cabinet .chat-main{background:#10294f}
+.student-workspace .chat-page-cabinet :is(.chat-sidebar-head h3,.chat-code-label,.chat-code-active strong,.chat-room-header-info strong,.chat-room-item){color:#f4f8ff}
+.student-workspace .chat-page-cabinet .chat-room-item:hover{background:#32588e}
+.student-workspace .chat-page-cabinet .chat-room-item.is-active{background:#f8e55d;color:#142448;border-radius:5px}
+.student-workspace .chat-page-cabinet .chat-room-item.is-active small{color:#23365c}
+.student-workspace .chat-page-cabinet :is(.chat-pin-bar,.chat-day-sep span,.chat-reply-bar){background:#254a80;color:#e9f2ff;border-color:#6489bc}
+.student-workspace .chat-page-cabinet .chat-pin-bar *{color:inherit}
+.student-workspace .chat-page-cabinet .chat-bubble.is-other{background:#274777;color:#f4f8ff;border-radius:8px 8px 8px 3px}
+.student-workspace .chat-page-cabinet .chat-bubble.is-mine{background:#3767a4;color:#fff;border-radius:8px 8px 3px 8px}
+.student-workspace .chat-page-cabinet .chat-bubble.is-other .chat-msg-actions button{color:#e7efff}
+.student-workspace .chat-page-cabinet .chat-bubble.is-other .chat-msg-actions button.is-danger{color:#ffbfc5}
+.student-workspace .chat-page-cabinet :is(.chat-icon-btn,.chat-back-btn){color:#d6e8ff}
+.student-workspace .chat-page-cabinet .chat-send-btn{background:#f8e55d;color:#16294a}
+.student-workspace .chat-page-cabinet .chat-emoji-pop button{background:#244a7e;color:#fff}
+.student-workspace .chat-page-cabinet .chat-reply-bar-copy strong{color:#b7f7d8}
+.student-workspace .chat-page-cabinet .chat-muted-bar{background:#65354d;color:#ffe4e7}
+.student-workspace :is(button,a,input,textarea,select):focus-visible{outline:2px solid #fff29a;outline-offset:3px}
+@media(max-width:800px){.student-workspace .mg-sidebar{box-shadow:none}.student-workspace .mg-nav-item{min-height:42px}.student-workspace .mg-topbar{border-radius:7px}.student-workspace .student-stats strong{font-size:20px}}
+@media(prefers-reduced-motion:reduce){.student-workspace *{animation:none!important;transition:none!important}}

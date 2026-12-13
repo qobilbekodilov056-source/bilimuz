@@ -20,6 +20,12 @@ test("Ranked Arena fills all podium slots and responds to XP changes on desktop 
  const login=await page.request.post("/api/v2/student-cabinet/login",{headers:sameOrigin,data:{code:students[0].student_code}});
  expect(login.status(),await login.text()).toBe(200);
  await page.goto("/student");
+ const workspace=page.locator(".student-workspace.mg-backdrop");
+ await expect(workspace.locator(".student-overview")).toBeVisible();
+ await expect(workspace).toHaveCSS("color-scheme","dark");
+ await expect(workspace.locator(".mg-nav-item.is-active")).toHaveCSS("background-color","rgb(248, 229, 93)");
+ await expect(workspace.locator(".mg-nav .mg-nav-label")).toHaveText(["Umumiy ko‘rinish","Darsliklarim","Vazifalarim","Natijalarim","Davomatim","Reyting","Bilim Duel","Do‘kon","Guruh chati"]);
+ await testInfo.attach("arena-dashboard",{body:await workspace.screenshot(),contentType:"image/png"});
  const live=page.waitForResponse(r=>r.url().endsWith("/api/v2/student-cabinet/lesson-points")&&r.status()===200);
  await page.locator(".mg-nav").getByRole("button",{name:"Reyting",exact:true}).click();
  await live;
