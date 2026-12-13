@@ -14,7 +14,7 @@ const seasonSchema=z.object({group_id:ident,title:z.string().trim().min(1).max(1
 async function ranking(c:Ctx,tid:string,group:string|null,selectedDay=lessonToday()){
  const st={id:"",tenant_id:tid,group_id:group};
  const ladder=group?await groupLadder(c,st):await groupProgress(c,st,true);
- const sorted=group?[...ladder]:[...ladder].sort((a,b)=>b.xp-a.xp||a.name.localeCompare(b.name));
+ const sorted=group?[...ladder]:[...ladder].sort((a,b)=>b.xp-a.xp||a.name.localeCompare(b.name)||String(a.id).localeCompare(String(b.id)));
  const dayTotals=await rows(c.env.DB,"SELECT student_id,SUM(points) points FROM lesson_points WHERE tenant_id=? AND lesson_date=? AND revoked_at IS NULL GROUP BY student_id",tid,selectedDay);
  const daily=new Map(dayTotals.map(r=>[r.student_id,Number(r.points)]));
  let rank=0;
@@ -22,7 +22,7 @@ async function ranking(c:Ctx,tid:string,group:string|null,selectedDay=lessonToda
   if(i===0||r.xp!==sorted[i-1].xp)rank=i+1;
   const actual="rank" in r?Number(r.rank):rank;
   const ties="rankEnd" in r?Number(r.rankEnd)-actual+1:sorted.filter(p=>p.xp===r.xp).length;
-  return {...r,rank:actual,points:r.xp,day_points:daily.get(r.id)||0,lifetime_points:r.xp,tied_count:ties};
+  return {...r,rank:actual,rankEnd:actual+ties-1,pending:ties>1,position:i+1,points:r.xp,day_points:daily.get(r.id)||0,lifetime_points:r.xp,tied_count:ties};
  });
 }
 async function seasonList(c:Ctx,tid:string,group:string|null){
@@ -94,6 +94,9 @@ lessonTeacher.post("/seasons/:id/finalize",async c=>{
  const ranked=await ranking(c,tid,s.group_id);
  // A teacher explicitly confirms the live XP snapshot; unresolved ties are not automatically awarded.
  const rewards=JSON.parse(s.rewards_json) as {rank:number;title:string}[];
+ // A displayed podium position is not a resolved competition rank.
+ if(ranked.some(r=>r.pending&&r.xp>=s.minimum_points&&rewards.some(prize=>prize.rank>=r.rank&&prize.rank<=r.rankEnd)))
+  fail("Yutuqli o‘rinlarda XP teng. Avval Bilim Duel orqali o‘rinni aniqlang.",409);
  const writes=ranked.map(r=>stmt(c.env.DB,`INSERT INTO lesson_season_results(tenant_id,season_id,student_id,student_name,rank,points,reward,tied)
  SELECT tenant_id,id,?,?,?,?,?,? FROM lesson_seasons WHERE tenant_id=? AND id=? AND finalize_token=?`,
  r.id,r.name,r.rank,r.xp,r.xp>=s.minimum_points&&r.tied_count===1?rewards.find(x=>x.rank===r.rank)?.title||"":"",(r.tied_count||0)>1?1:0,tid,sid,token));
@@ -110,7 +113,7 @@ lessonTeacher.post("/seasons/:id/deliver/:student",async c=>{
 });
 export async function studentLessonRanking(c:Ctx,st:{id:string;tenant_id:string;group_id:string|null}){
  if(!st.group_id)return c.json({items:[],me:null,active:null,season_items:[],history:[],awards:[]});
- const items=(await ranking(c,st.tenant_id,st.group_id)).map(r=>({id:r.id,name:r.name,rank:r.rank,xp:r.xp,points:r.xp,manual_xp:r.manual_xp,photo_version:r.photo_version,cosmetics:r.cosmetics,tied_count:r.tied_count,is_me:r.id===st.id}));
+ const items=(await ranking(c,st.tenant_id,st.group_id)).map(r=>({id:r.id,name:r.name,rank:r.rank,rankEnd:r.rankEnd,pending:r.pending,position:r.position,xp:r.xp,points:r.xp,manual_xp:r.manual_xp,photo_version:r.photo_version,cosmetics:r.cosmetics,tied_count:r.tied_count,is_me:r.id===st.id}));
  const seasons=await seasonList(c,st.tenant_id,st.group_id);
  const active=seasons.find(s=>!s.finalized_at&&s.starts_on<=lessonToday()&&s.ends_on>=lessonToday());
  const season_items=active?items:[];
