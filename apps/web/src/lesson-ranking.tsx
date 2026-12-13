@@ -1,11 +1,12 @@
-import {useEffect,useState,useRef,type FormEvent,type ReactNode} from "react";
-import {Camera,Crown,Medal,Gift,Shield,Trophy} from "lucide-react";
+import {useEffect,useState,useRef,useId,type CSSProperties,type FormEvent,type ReactNode} from "react";
+import {Camera,Crown,Medal,Gift,Trophy,ArrowUpRight,ArrowDownRight,Swords,RefreshCw,ChevronRight,History} from "lucide-react";
 import {api} from "./api";
 import {Busy,ErrorBox,Empty,Field,useData,useToast} from "./ui";
 import {avatarDisplay} from "./shop-catalog";
+import {rankTiers,rankProgress,orderedPositions,rankMovement} from "./ranked-presentation";
 import "./lesson-ranking.css";
 
-type RankRow={id:string;name:string;rank:number;rankEnd?:number;position?:number;xp:number;manual_xp?:number;day_points?:number;group_id?:string;group_name?:string;photo_version?:string|null;pending?:boolean;is_me?:boolean;cosmetics?:{avatar?:string}};
+type RankRow={id:string;name:string;rank:number;rankEnd?:number;position?:number;xp:number;manual_xp?:number;day_points?:number;group_id?:string;group_name?:string;photo_version?:string|null;pending?:boolean;stage_key?:string|null;played_ids?:string[];is_me?:boolean;cosmetics?:{avatar?:string}};
 type Season={id:string;group_id:string;title:string;starts_on:string;ends_on:string;minimum_points:number;rewards:{rank:number;title:string}[];finalized_at:number|null};
 type Event={id:string;student_id:string;name?:string;points:number;topic:string;reason:string;lesson_date:string;revoked_at:number|null};
 type Board={items:RankRow[];groups:{id:string;name:string}[];events:Event[];seasons:Season[];today:string};
@@ -13,34 +14,81 @@ type StudentBoard={items:RankRow[];me:RankRow|null;active:Season|null;history:Ev
 const base="/api/v2/teacher/lesson-points";
 const today=()=>new Date(Date.now()+5*3600000).toISOString().slice(0,10);
 const signed=(n:number)=>(n>0?"+":"")+n;
-const tiers=[["Bronze",0],["Silver",100],["Gold",250],["Platinum",500],["Diamond",1000],["Master",2000],["Elite",3500],["Legendary",5000]] as const;
-function tier(xp:number){let i=0;while(i+1<tiers.length&&xp>=tiers[i+1][1])i++;return {index:i,name:tiers[i][0],start:tiers[i][1],next:tiers[i+1]?.[1]};}
+function rankStyle(index:number):CSSProperties{
+ const t=rankTiers[index];
+ return {"--rk-color":t.color,"--rk-shade":t.shade,"--rk-light":t.light} as CSSProperties;
+}
+function RankEmblem({xp,large=false}:{xp:number;large?:boolean}){
+ const r=rankProgress(xp),uid=useId(),metal=uid+"-metal",gem=uid+"-gem";
+ return <svg className={"rk-emblem"+(large?" rk-emblem-large":"")} viewBox="0 0 120 120" role="img" aria-label={r.label} style={rankStyle(r.index)}>
+  <defs><linearGradient id={metal} x1="0" y1="0" x2="1" y2="1"><stop stopColor={r.light}/><stop offset=".36" stopColor={r.color}/><stop offset=".64" stopColor={r.shade}/><stop offset="1" stopColor={r.color}/></linearGradient><linearGradient id={gem} x1="0" y1="0" x2=".8" y2="1"><stop stopColor={r.light}/><stop offset=".48" stopColor={r.color}/><stop offset="1" stopColor={r.shade}/></linearGradient></defs>
+  {r.index>=3&&<g fill={"url(#"+metal+")"} stroke={r.color} strokeWidth=".8"><path d="M12 29 39 45 25 10 50 31 60 52 70 31 95 10 81 45 108 29 101 65 83 83 60 100 37 83 19 65Z"/><path d="M7 55 34 69 27 91 48 94 60 115 72 94 93 91 86 69 113 55 100 91 78 105 60 118 42 105 20 91Z" opacity=".7"/></g>}
+  {r.index>=5&&<g fill={"url(#"+metal+")"} stroke={r.light} strokeWidth=".8"><path d="M33 21 24 3 47 12 60 0 73 12 96 3 87 21 60 31Z"/><path d="M9 18 27 28 17 46 2 36Z M111 18 93 28 103 46 118 36Z"/></g>}
+  <path d={r.index===0?"M60 12 94 30 100 69 60 107 20 69 26 30Z":r.index===1?"M60 7 99 26 95 75 60 110 25 75 21 26Z":"M60 5 102 34 95 78 60 112 25 78 18 34Z"} fill={"url(#"+metal+")"} stroke={r.light} strokeWidth="1.3"/>
+  <path d="M60 17 87 37 83 73 60 96 37 73 33 37Z" fill="#14213f" stroke={r.shade} strokeWidth="2"/>
+  <path d="M60 24 82 45 76 72 60 87 44 72 38 45Z" fill={"url(#"+gem+")"} stroke={r.light} strokeWidth="1.2"/>
+  <path d="M60 24 60 57 38 45Z M60 57 82 45 76 72 60 87Z" fill={r.light} opacity=".35"/>
+  <path d="M60 57 44 72 60 87Z" fill={r.shade} opacity=".65"/>
+  {r.count===3&&Array.from({length:3},(_,i)=><rect key={i} x={47+i*10} y="99" width="6" height="4" rx="1" fill={i<r.division?r.light:r.shade}/>)}
+ </svg>;
+}
 function Avatar({row,studentId,ownVersion}:{row:RankRow;studentId:string;ownVersion:string|null}){
  const version=row.id===studentId?ownVersion:row.photo_version;
  const url=version?"/api/v2/student-cabinet/"+(row.id===studentId?"photo/":"group-photo/")+encodeURIComponent(row.id)+"?v="+encodeURIComponent(version):"";
  const [failed,setFailed]=useState("");
  return <span className="lp-avatar">{url&&url!==failed?<img alt="" src={url} loading="lazy" onError={()=>setFailed(url)}/>:avatarDisplay(row.cosmetics?.avatar||"initials",row.name)}</span>;
 }
-function Badge({xp}:{xp:number}){const t=tier(xp);return <span className={"lp-tier lp-tier-"+t.index}><Shield size={13}/>{t.name}</span>}
-export function GamingRanking({studentId,photoVersion,xpRows,onPhoto,children}:{studentId:string;photoVersion:string|null;xpRows:RankRow[];onPhoto:()=>void;children:ReactNode}){
+function Badge({xp}:{xp:number}){const t=rankProgress(xp);return <span className="rk-badge" style={rankStyle(t.index)}><RankEmblem xp={xp}/>{t.label}</span>}
+export function GamingRanking({studentId,photoVersion,xpRows,onPhoto,onDuel,children}:{studentId:string;photoVersion:string|null;xpRows:RankRow[];onPhoto:()=>void;onDuel?:(id:string)=>void;children:ReactNode}){
  const [d,setD]=useState<StudentBoard|null>(null),[error,setError]=useState<unknown>(null),[refresh,setRefresh]=useState(0);
- useEffect(()=>{let stopped=false;let active:AbortController|null=null;async function poll(){if(stopped||active||document.hidden)return;const ctrl=new AbortController();active=ctrl;try{const result=await api<StudentBoard>("/api/v2/student-cabinet/lesson-points",{signal:ctrl.signal});if(!stopped){setD(result);setError(null);}}catch(e){if(!stopped)setError(e);}finally{active=null;}}void poll();const timer=window.setInterval(()=>void poll(),15000);return()=>{stopped=true;active?.abort();clearInterval(timer);};},[studentId,photoVersion,refresh]);
- const items=(d?.items||xpRows).map((r,i)=>({...r,position:r.position??i+1}));
+ const [view,setView]=useState<"board"|"ranks"|"history">("board");
+ const [movement,setMovement]=useState<ReturnType<typeof rankMovement>>(null);
+ const last=useRef<{xp:number;position:number}|null>(null);
+ useEffect(()=>{let stopped=false;let active:AbortController|null=null;async function poll(){if(stopped||active||document.hidden)return;const ctrl=new AbortController();active=ctrl;try{const result=await api<StudentBoard>("/api/v2/student-cabinet/lesson-points",{signal:ctrl.signal});if(!stopped){
+ const me=orderedPositions(result.items).find(r=>r.id===studentId);
+ if(me){const current={xp:me.xp,position:me.position};const change=rankMovement(last.current,current);if(change)setMovement(change);last.current=current;}
+ setD(result);setError(null);}}catch(e){if(!stopped)setError(e);}finally{active=null;}}void poll();const timer=window.setInterval(()=>void poll(),15000);return()=>{stopped=true;active?.abort();clearInterval(timer);};},[studentId,photoVersion,refresh]);
+ const items=orderedPositions(d?.items||xpRows);
  const me=items.find(r=>r.id===studentId)||d?.me;
- const level=tier(me?.xp||0);
- const next=me?Math.min(...items.filter(r=>r.xp>me.xp).map(r=>r.xp-me.xp)):Infinity;
- const active=d?.active;
- return <section className="lp-arena">
- <div className="lp-heading"><div><small>CLASSROOM ARENA · YAGONA XP</small><h2><Trophy size={23}/> Guruh reytingi</h2><p>Testlar, o‘yinlar, vazifalar, davomat va o‘qituvchi bergan XP</p></div><button className="btn secondary tiny" type="button" onClick={onPhoto}><Camera size={16}/> Avatar yuklash</button></div>
- {me&&<div className={"lp-personal lp-tier-"+level.index}><Avatar row={me} studentId={studentId} ownVersion={photoVersion}/><div><strong>#{me.position??me.rank} · {me.xp} XP</strong>{me.pending&&<small>{me.rank}–{me.rankEnd} teng o‘rin · Duel kutilmoqda</small>}<Badge xp={me.xp}/>{Number.isFinite(next)&&<small>Yuqoridagi XP natijasigacha: {next} XP</small>}</div><div className="lp-progress"><small>{level.next?level.next-me.xp+" XP keyingi darajagacha":"Maksimal daraja"}</small><progress value={level.next?me.xp-level.start:1} max={level.next?level.next-level.start:1}/></div></div>}
- {active&&<div className="lp-reward-banner"><Gift size={23}/><div><strong>{active.title}</strong><small>{active.starts_on} — {active.ends_on} · yakuniy natija o‘qituvchi tasdig‘ida</small>{active.rewards.map(r=><span key={r.rank}>{r.rank}-o‘rin: {r.title}</span>)}</div></div>}
- <div className="lp-podium">{[2,1,3].map(position=>{const peer=items.find(r=>r.position===position);const prize=active?.rewards.find(r=>r.rank===position);return <div key={position} className={"lp-podium-card lp-place-"+position} data-position={position}>{position===1?<Crown size={25}/>:<Medal size={21}/>}<small>{position}-o‘rin</small>{peer?<><Avatar row={peer} studentId={studentId} ownVersion={photoVersion}/><strong>{peer.name}</strong><b>{peer.xp} XP</b>{peer.pending&&<span className="lp-pending">{peer.rank}–{peer.rankEnd} teng · Vaqtinchalik</span>}{prize&&peer.xp>=active!.minimum_points&&<span className="lp-prize">{peer.pending?"Yutuq duelga bog‘liq":prize.title}</span>}</>:<small>O‘quvchi yetarli emas</small>}</div>})}</div>
- {items.some(r=>r.pending)&&<p className="lp-tie-note">XP teng bo‘lsa, joylashuv vaqtinchalik. Yakuniy o‘rin va yutuq Bilim Duel orqali aniqlanadi.</p>}
+ const level=rankProgress(me?.xp||0),active=d?.active;
+ const ownLegacy=xpRows.find(r=>r.id===studentId);
+ const ownPosition=me?.position??me?.rank;
+ const canDuel=(peer:RankRow)=>{const old=xpRows.find(r=>r.id===peer.id);return !!onDuel&&peer.id!==studentId&&peer.pending&&me?.pending&&peer.rank===me.rank&&!!ownLegacy?.stage_key&&old?.stage_key===ownLegacy.stage_key&&!ownLegacy.played_ids?.includes(peer.id);};
+ function prizeFor(r:RankRow){
+ if(!active||r.xp<active.minimum_points)return "";
+ if(r.pending)return active.rewards.some(a=>a.rank>=r.rank&&a.rank<=(r.rankEnd??r.rank))?"Duel kutilmoqda":"";
+ return active.rewards.find(a=>a.rank===r.rank)?.title||"";
+ }
+ return <section className="rk-arena" aria-label="BilimUZ Ranked Arena">
+ <header className="rk-header"><div><span className="rk-eyebrow"><span className="rk-live-dot"/> BILIM.UZ · RANKED</span><h2>RANKED ARENA</h2><p>Guruh reytingi · Yagona XP</p></div><div className="rk-header-actions"><button type="button" className="rk-icon-button" aria-label="Reytingni yangilash" title="Yangilash" onClick={()=>setRefresh(v=>v+1)}><RefreshCw size={17}/></button><button type="button" className="rk-action" onClick={onPhoto}><Camera size={16}/> Avatar</button></div></header>
+ {me?<div className="rk-hero" style={rankStyle(level.index)}>
+  <div className="rk-hero-art" aria-hidden="true"><div className="rk-orbit"/><RankEmblem xp={me.xp} large/></div>
+  <div className="rk-hero-info"><span className="rk-eyebrow">JORIY DARAJANGIZ</span><h3>{level.label}</h3><div className="rk-hero-xp"><strong>{me.xp.toLocaleString("uz-UZ")}</strong><span> XP</span>{!!movement?.delta&&<span className={"rk-change "+(movement.delta>0?"rk-up":"rk-down")}>{movement.delta>0?"+":""}{movement.delta} XP</span>}</div>
+  <div className="rk-progress-label"><strong>{level.percent}%</strong><span>{level.nextLabel?level.nextLabel+" gacha "+level.remaining+" XP":"Eng yuqori daraja"}</span></div>
+  <div className="rk-progress" role="progressbar" aria-label="Rank rivojlanishi" aria-valuemin={0} aria-valuemax={100} aria-valuenow={level.percent}><span style={{width:level.percent+"%"}}/></div>
+  {level.count===3&&<div className="rk-divisions">{["I","II","III"].map((name,i)=><span key={name} className={i<level.division?"is-reached":""}>{name}</span>)}</div>}
+  </div>
+  <div className="rk-personal-place"><Avatar row={me} studentId={studentId} ownVersion={photoVersion}/><small>GURUHDA</small><strong>#{ownPosition}</strong><span>{items.length} o‘quvchi</span>{!!movement?.places&&<b className={movement.places>0?"rk-up":"rk-down"}>{movement.places>0?"↑":"↓"} {Math.abs(movement.places)}</b>}{me.pending&&<small>{me.rank}–{me.rankEnd} teng</small>}</div>
+  {movement&&movement.promotion!==0&&<div key={level.label} className={"rk-promotion "+(movement.promotion>0?"rk-up":"rk-down")} role="status">{movement.promotion>0?<ArrowUpRight size={18}/>:<ArrowDownRight size={18}/>} {movement.promotion>0?"RANK UP":"RANK DOWN"} · {level.label}</div>}
+ </div>:<div className="rk-empty">{error?"Reyting yuklanmadi":"Reyting yuklanmoqda…"}</div>}
  {error!=null&&<ErrorBox error={error} retry={()=>setRefresh(v=>v+1)}/>}
- {d?<div className="table-scroll"><table className="mg-table lp-table"><thead><tr><th>O‘rin</th><th>O‘quvchi</th><th>Daraja</th><th>XP</th>{!!active?.rewards.length&&<th>Yutuq</th>}</tr></thead><tbody>{items.map(r=><tr key={r.id} className={(r.id===studentId?"mg-row-me ":"")+(r.position<=3?"lp-row-"+r.position:"")}><td><b>#{r.position}</b>{r.pending&&<small className="lp-sub lp-pending">{r.rank}–{r.rankEnd} teng</small>}</td><td><div className="lp-name"><Avatar row={r} studentId={studentId} ownVersion={photoVersion}/><strong>{r.name}{r.id===studentId?" · Siz":""}</strong></div></td><td><Badge xp={r.xp}/></td><td><b>{r.xp}</b></td>{!!active?.rewards.length&&<td>{r.xp>=active.minimum_points?(r.pending?(active.rewards.some(a=>a.rank>=r.rank&&a.rank<=(r.rankEnd??r.rank))?"Duel kutilmoqda":"—"):active.rewards.find(a=>a.rank===r.rank)?.title||"—"):"—"}</td>}</tr>)}</tbody></table></div>:null}
- <details className="lp-details"><summary>Test, vazifa va Bilim Duel tafsilotlari</summary>{children}</details>
- {!!d?.history.length&&<details className="lp-details"><summary>O‘qituvchi bergan XP tarixi</summary>{d.history.map(e=><div className="lp-history" key={e.id}><span>{e.lesson_date} · {e.reason||e.topic||"Darsdagi faollik"}</span><b>{e.revoked_at?"Bekor qilingan":signed(e.points)+" XP"}</b></div>)}</details>}
- {!!d?.awards.length&&<div className="lp-awards"><h3>Yutuqlarim</h3>{d.awards.map((a,i)=><div className="lp-history" key={i}><span><Gift size={16}/> {a.title} · #{a.rank} · {a.reward}</span><small>{a.delivered_at?"Berildi":"Tasdiqlangan · topshirilishi kutilmoqda"}</small></div>)}</div>}
+ {active&&<div className="rk-event"><Gift size={25}/><div><span className="rk-eyebrow">MAXSUS MUSOBAQA</span><h3>{active.title}</h3><span>{active.starts_on} — {active.ends_on} · o‘qituvchi tasdig‘i bilan</span></div><div className="rk-event-prizes">{active.rewards.map(r=><span key={r.rank}>#{r.rank} · {r.title}</span>)}</div></div>}
+ <nav className="rk-tabs" aria-label="Reyting bo‘limlari">{([{key:"board",label:"Reyting",icon:Trophy},{key:"ranks",label:"Darajalar",icon:Medal},{key:"history",label:"XP tarixi",icon:History}] as const).map(t=><button key={t.key} type="button" aria-pressed={view===t.key} onClick={()=>setView(t.key)}><t.icon size={17}/>{t.label}</button>)}</nav>
+ {view==="board"&&<>
+ <div className="rk-section-title"><h3>TOP 3</h3><span>Guruh yetakchilari</span></div>
+ <div className="rk-podium">{[2,1,3].map(position=>{const peer=items.find(r=>r.position===position);const prize=peer?prizeFor(peer):"";return <article key={position} className={"rk-podium-card rk-place-"+position} data-position={position}><div className="rk-place-number">0{position}</div>{position===1?<Crown size={23}/>:<Medal size={20}/>}
+ {peer?<><div className="rk-podium-portrait"><Avatar row={peer} studentId={studentId} ownVersion={photoVersion}/><RankEmblem xp={peer.xp}/></div><strong className="rk-player-name">{peer.name}</strong><span className="rk-player-rank" style={rankStyle(rankProgress(peer.xp).index)}>{rankProgress(peer.xp).label}</span><b>{peer.xp.toLocaleString("uz-UZ")} <small>XP</small></b>{peer.pending&&<span className="rk-tied">Teng XP · {peer.rank}–{peer.rankEnd}</span>}{prize&&<span className="rk-prize">{prize}</span>}</>:<span className="rk-tied">O‘quvchi yetarli emas</span>}</article>})}</div>
+ <div className="rk-section-title"><h3>LEADERBOARD</h3><span>{items.length} o‘quvchi</span></div>
+ <div className="rk-list" role="list" aria-label="Guruhdagi barcha o‘quvchilar">{items.map(r=>{const rank=rankProgress(r.xp),prize=prizeFor(r);return <article role="listitem" key={r.id} className={"rk-player"+(r.id===studentId?" is-me":"")} style={rankStyle(rank.index)}>
+ <div className="rk-player-position"><strong>{String(r.position).padStart(2,"0")}</strong>{r.pending&&<small>{r.rank}–{r.rankEnd}</small>}</div><Avatar row={r} studentId={studentId} ownVersion={photoVersion}/><div className="rk-player-info"><strong>{r.name} {r.id===studentId&&<small className="rk-you">SIZ</small>}</strong><span className="rk-player-rank">{rank.label}{r.pending?" · Teng XP":""}</span>{prize&&<small className="rk-prize">{prize}</small>}</div><RankEmblem xp={r.xp}/><div className="rk-player-xp"><strong>{r.xp.toLocaleString("uz-UZ")}</strong><small>XP</small></div>{canDuel(r)&&<button type="button" className="rk-duel-button" onClick={()=>onDuel?.(r.id)} title="Bilim Duel"><Swords size={17}/><span>Duel</span></button>}
+ </article>})}</div>
+ {items.some(r=>r.pending)&&<p className="rk-note">Teng XP olganlar vaqtinchalik joylashadi. Sovrinli yakuniy o‘rin Bilim Duel orqali aniqlanadi.</p>}
+ <details className="lp-details rk-legacy"><summary>Test, vazifa va Bilim Duel tafsilotlari</summary>{children}</details>
+ </>}
+ {view==="ranks"&&<div className="rk-rank-roadmap">{rankTiers.map((t,i)=><article key={t.name} className={"rk-roadmap-card"+(i===level.index?" is-current":"")} style={rankStyle(i)}><RankEmblem xp={t.start} large/><strong>{t.name}</strong><span>{t.start.toLocaleString("uz-UZ")} XP{rankTiers[i+1]?" — "+(rankTiers[i+1].start-1).toLocaleString("uz-UZ"):"+"}</span><small>{i<5?"I · II · III":"Yuqori daraja"}</small>{i===level.index&&<b>JORIY</b>}</article>)}</div>}
+ {view==="history"&&<div className="rk-history"><h3>O‘qituvchi bergan XP</h3>{!d?.history.length?<p>Hozircha XP amallari yo‘q.</p>:d.history.map(e=><div className="rk-history-row" key={e.id}><div><strong>{e.reason||e.topic||"Darsdagi faollik"}</strong><small>{e.lesson_date}</small></div><b className={e.revoked_at?"":e.points>0?"rk-up":"rk-down"}>{e.revoked_at?"Bekor qilingan":signed(e.points)+" XP"}</b></div>)}</div>}
+ {!!d?.awards.length&&<div className="rk-history"><h3>Yutuqlarim</h3>{d.awards.map((a,i)=><div className="rk-history-row" key={i}><div><strong><Gift size={16}/> {a.title} · #{a.rank}</strong><small>{a.reward}</small></div><span>{a.delivered_at?"Berildi":"Tasdiqlangan"}</span></div>)}</div>}
+ <div className="rk-footer"><span>Ballar yagona XP tizimidan olinadi.</span><button type="button" onClick={()=>setView("ranks")}>Darajalar <ChevronRight size={14}/></button></div>
  </section>;
 }
 

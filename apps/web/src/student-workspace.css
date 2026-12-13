@@ -128,3 +128,8 @@
 
 /* Private profile image, compressed on the student device. */
 .student-avatar{overflow:hidden;flex-shrink:0}.student-avatar img{display:block;width:100%;height:100%;object-fit:cover}.student-photo-trigger{border:0;padding:0;background:transparent;cursor:pointer;flex:none;border-radius:50%}.student-photo-editor{display:grid;gap:14px;text-align:center}.student-photo-preview{display:grid;place-items:center;height:168px;background:#eef3f8;border-radius:12px;overflow:hidden}.student-photo-preview>img{max-width:100%;max-height:168px;object-fit:contain}.student-photo-preview .student-avatar{width:96px;height:96px}.student-photo-picker{display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid #aab9c5;border-radius:9px;padding:12px;position:relative;cursor:pointer;color:#263b4c}.student-photo-picker input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}.student-photo-picker:focus-within{outline:2px solid #4577bd}.student-photo-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+
+/* Ranked Arena is a dedicated workspace; other student tabs retain their widgets. */
+.student-workspace .mg-grid.is-ranked{grid-template-columns:minmax(0,1fr)}
+.student-workspace .mg-grid.is-ranked .mg-right,.student-workspace .mg-grid.is-ranked .mg-hero-head{display:none}
+.student-workspace .mg-grid.is-ranked .mg-center{min-width:0;width:100%}

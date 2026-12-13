@@ -645,7 +645,7 @@ export function StudentCabinetPage() {
               <ErrorBox error={lookupError} retry={() => { hwData.reload(); parentData.reload(); lbData.reload(); }} />
             </div>
           ) : st ? (
-            <div className="mg-grid">
+            <div className={"mg-grid"+(tab==="rating"?" is-ranked":"")}>
               {/* CENTER COLUMN */}
               <main className="mg-center">
                 {/* GREETING HERO */}
@@ -891,7 +891,7 @@ export function StudentCabinetPage() {
 
                 {/* VIEW 5: GURUH REYTINGI (TOP-10) */}
                 {tab === "rating" && (
-                  <GamingRanking key={session!.student_id} studentId={session!.student_id} photoVersion={session?.photo_version??null} xpRows={lb?.top10||[]} onPhoto={()=>setPhotoOpen(true)}>
+                  <GamingRanking key={session!.student_id} studentId={session!.student_id} photoVersion={session?.photo_version??null} xpRows={lb?.top10||[]} onPhoto={()=>setPhotoOpen(true)} onDuel={id=>{setDuelId("");setDuelOpponent(id);setTab("duel");}}>
                   {lbData.loading ? <Busy /> : !lb?.top10?.length ? (
                     <div className="mg-card"><Empty title="Reyting hali shakllanmagan" text="Testlar va vazifalar bajarilgani sari Top-10 reyting shu yerda chiqadi." /></div>
                   ) : (
