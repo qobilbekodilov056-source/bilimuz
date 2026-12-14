@@ -68,6 +68,42 @@ test("landing, registration and public store render without page errors", async 
   ).toBeVisible();
   expect(errors).toEqual([]);
 });
+test("mobile landing fits narrow screens and preserves navigation and education tools", async ({page}) => {
+  for (const width of [320, 360, 390, 430, 768]) {
+    await page.setViewportSize({width,height:800});
+    await page.goto("/");
+    const header=page.locator(".lp-header");
+    const menu=header.getByRole("button",{name:"Menyu"});
+    await expect(menu).toBeInViewport({ratio:1});
+    await expect(header.getByRole("link",{name:"Kabinetim"})).toBeInViewport({ratio:1});
+    await expect(header.locator(".lp-brand")).toBeInViewport({ratio:1});
+    await expect(header.getByRole("link",{name:"Upgrade"})).toBeHidden();
+    await expect(page.locator(".lp-bento-card")).toHaveCount(2);
+    await expect(page.locator(".lp-mosaic .lp-tile")).toHaveCount(8);
+    const geometry=await page.evaluate(()=>{
+      const a=document.querySelector(".lp-header .lp-brand")!.getBoundingClientRect();
+      const b=document.querySelector(".lp-header-right")!.getBoundingClientRect();
+      const cards=Array.from(document.querySelectorAll(".lp-bento-card")).map(el=>el.getBoundingClientRect());
+      return {headerFits:a.right<=b.left+1&&b.right<=innerWidth+1,
+        twoColumns:Math.abs(cards[0].top-cards[1].top)<2&&cards[0].right<=cards[1].left+1,
+        pageFits:document.documentElement.scrollWidth<=innerWidth+1};
+    });
+    expect(geometry, "viewport "+width).toEqual({headerFits:true,twoColumns:true,pageFits:true});
+    await menu.click();
+    await expect(menu).toHaveAttribute("aria-expanded","true");
+    const nav=page.getByRole("navigation",{name:"Mobil navigatsiya"});
+    await expect(nav.getByRole("link",{name:"Upgrade"})).toHaveAttribute("href","/pricing");
+    await expect(nav.getByRole("link",{name:"O‘quvchi kabineti"})).toBeVisible();
+    await menu.click();
+    await expect(nav).toHaveCount(0);
+    await expect(page.locator("#test-access").getByLabel("Test kodi",{exact:true})).toBeVisible();
+  }
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto("/");
+  await expect(page.locator(".lp-header").getByRole("link",{name:"Upgrade"})).toBeVisible();
+  await expect(page.locator(".lp-header").getByRole("button",{name:"Menyu"})).toBeHidden();
+});
+
 test("teacher dashboard, question editor, groups and student form work against real API", async ({
   page,
 }) => {
