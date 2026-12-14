@@ -2736,7 +2736,17 @@ describe("Store consent, Owner moderation and operations", () => {
       `).bind(b.uid,ts-100,ts+600,ts-50),
     ]);
 
+    // Durable lesson and duel rewards and question permissions must survive restore.
+    await h.db.batch([
+      h.db.prepare("INSERT INTO lesson_coin_awards(tenant_id,id,student_id,group_id,lesson_date,coins,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(a.tid,"restore-coin","restore-student-1",gid,"2026-12-14",25,a.uid,ts),
+      h.db.prepare("INSERT INTO duel_reward_ledger(tenant_id,student_id,match_id,opponent_id,earned_date,xp,coins,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(a.tid,"restore-student-1","restore-duel","restore-student-2","2026-12-14",20,10,ts),
+      h.db.prepare("INSERT INTO duel_question_permissions(tenant_id,question_id,version,actor_id,created_at) SELECT tenant_id,id,content_version,?,? FROM questions WHERE tenant_id=? ORDER BY id LIMIT 1").bind(a.uid,ts,a.tid),
+    ]);
+
     const financialTables = [
+      "lesson_coin_awards",
+      "duel_reward_ledger",
+      "duel_question_permissions",
       "tenant_plans",
       "billing_orders",
       "billing_keys",
@@ -2772,8 +2782,8 @@ describe("Store consent, Owner moderation and operations", () => {
       BACKUP_ENCRYPTION_KEY:key,
     },2);
 
-    expect(Object.keys(backup.table_counts)).toHaveLength(65);
-    for(const table of ["tuition_automation_rules","tuition_payment_audit","tuition_prizes"])expect(backup.table_counts).toHaveProperty(table);
+    expect(Object.keys(backup.table_counts)).toHaveLength(68);
+    for(const table of ["tuition_automation_rules","tuition_payment_audit","tuition_prizes","duel_reward_ledger","lesson_coin_awards","duel_question_permissions"])expect(backup.table_counts).toHaveProperty(table);
     expect(backup.table_counts.parent_notice_events).toBe(0);
     expect(backup.table_counts.tenant_plans).toBe(2);
     expect(backup.table_counts.questions).toBe(302);
@@ -2847,8 +2857,8 @@ describe("Store consent, Owner moderation and operations", () => {
       const report = JSON.parse(result.stdout);
 
       expect(report.ok).toBe(true);
-      expect(report.restored_tables).toBe(65);
-      expect(report.restored_triggers).toBe(18);
+      expect(report.restored_tables).toBe(68);
+      expect(report.restored_triggers).toBe(19);
       expect(report.exact_content_match).toBe(true);
       expect(report.foreign_key_errors).toBe(0);
       expect(report.activation_allowed).toBe(false);
