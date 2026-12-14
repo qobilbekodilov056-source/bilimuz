@@ -8458,3 +8458,25 @@ dialog::-webkit-scrollbar,
   .lp-3screen .lp-tile { min-height: 78px; padding: 10px; }
   .lp-3screen .lp-spot-dark, .lp-3screen .lp-spot-apk { padding: 11px; }
 }
+
+/* 0054.3 narrow-screen overflow: reflow content, do not mask it with clipping. */
+@media (max-width: 780px) {
+  .lp-3screen .lp-partners-label { white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+  .lp-3screen .lp-final-cta, .lp-3screen .lp-footer-card,
+  .lp-3screen .lp-spot-copy, .lp-3screen .lp-hero-left,
+  .lp-3screen .lp-footer-col, .lp-3screen .lpd-section,
+  .lp-3screen .lpd-demo-grid > *, .lp-3screen .lpd-calc-band > *,
+  .lp-3screen .lpd-stat, .lp-3screen .lpd-test-card { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .lp-3screen .lp-footer-form-row, .lp-3screen .lpd-demo-top,
+  .lp-3screen .lpd-calc-plan-row, .lp-3screen .lpd-test-top,
+  .lp-3screen .lpd-slider-row div { flex-wrap: wrap; gap: 6px; }
+  .lp-3screen .lp-footer-form input, .lp-3screen .lp-test-form input { min-width: 0; max-width: 100%; }
+  .lp-3screen .lp-spot-pill, .lp-3screen .lp-pill-cta, .lp-3screen .lp-pill-outline,
+  .lp-3screen .lpd-action-btn, .lp-3screen .lpd-badge, .lp-3screen .lpd-tab { max-width: 100%; overflow-wrap: anywhere; }
+  .lp-3screen .lp-partners-list { gap: 10px 14px; }
+  .lp-3screen .lpd-calc-metric strong { font-size: clamp(25px, 7vw, 38px); }
+  .lp-3screen .lpd-calc-metric, .lp-3screen .lpd-calc-plan { min-width: 0; padding: 14px; }
+}
+@media (max-width: 640px) {
+  .lp-3screen .lp-footer-grid { grid-template-columns: minmax(0,1fr); }
+}
