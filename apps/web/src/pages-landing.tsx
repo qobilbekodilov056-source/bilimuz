@@ -127,7 +127,7 @@ export function LandingPage() {
           </nav>
 
           <div className="lp-header-right">
-            <Link to="/pricing" className="lp-pill-outline sm" style={{ borderColor: "#0c8066", color: "#0c8066" }}>
+            <Link to="/pricing" className="lp-pill-outline sm lp-upgrade-link" style={{ borderColor: "#0c8066", color: "#0c8066" }}>
               <Zap size={14} color="#0c8066" /> Upgrade
             </Link>
             <Link to={cabinetPath} className="lp-pill-cta">
@@ -137,6 +137,7 @@ export function LandingPage() {
               type="button"
               className="lp-burger"
               aria-label="Menyu"
+              aria-expanded={menuOpen}
               onClick={() => setMenuOpen((v) => !v)}
             >
               {menuOpen ? <X size={20} /> : <Menu size={20} />}
@@ -145,22 +146,23 @@ export function LandingPage() {
         </header>
 
         {menuOpen && (
-          <div className="lp-mobile-nav">
+          <nav className="lp-mobile-nav" aria-label="Mobil navigatsiya">
             <Link to="/student" onClick={() => setMenuOpen(false)}>O‘quvchi kabineti</Link>
             {cfg.parent_enabled && <Link to="/parent" onClick={() => setMenuOpen(false)}>Ota-ona kabineti</Link>}
             {cfg.assignments_enabled && <Link to="/vazifalar" onClick={() => setMenuOpen(false)}>Vazifalar</Link>}
             {cfg.chat_enabled && <Link to="/chat" onClick={() => setMenuOpen(false)}>Jonli chat</Link>}
             {cfg.library_enabled && <Link to="/library" onClick={() => setMenuOpen(false)}>Kutubxona</Link>}
             {cfg.store_enabled && <Link to="/store" onClick={() => setMenuOpen(false)}>Savollar do‘koni</Link>}
+            <Link to="/pricing" onClick={() => setMenuOpen(false)}><Zap size={15} /> Upgrade</Link>
             <Link to={cabinetPath} className="lp-pill-cta" onClick={() => setMenuOpen(false)}>
               Kabinetim <ArrowRight size={15} />
             </Link>
-          </div>
+          </nav>
         )}
 
           <div className="lp-section-head">
             <span className="lp-eyebrow"><span className="lp-eyebrow-dot" /> IMKONIYATLAR</span>
-            <h1 style={{margin:"4px 0 0",fontSize:"clamp(24px, 3vw, 34px)",letterSpacing:"-0.7px",color:"#0f172a",fontWeight:700}}>Barcha ta’lim vositalari — bir joyda</h1>
+            <h1>Barcha ta’lim vositalari — bir joyda</h1>
           </div>
         {/* 3. BENTO SHOWCASE ROW (2 Large White Cards + 8-Tile Dynamic Mosaic) */}
         <section className="lp-bento-row">
