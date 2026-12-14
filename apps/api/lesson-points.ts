@@ -32,7 +32,7 @@ lessonTeacher.get("/",async c=>{
  const selectedDay=parsed.data;
  const groups=await rows(c.env.DB,"SELECT id,name FROM groups WHERE tenant_id=? ORDER BY name",tid);
  if(group&&!groups.some(g=>g.id===group))fail("Guruh topilmadi",404);
- const [items,seasons,events]=await Promise.all([ranking(c,tid,group,selectedDay),seasonList(c,tid,group),rows(c.env.DB,`SELECT p.id,p.student_id,s.name,p.lesson_date,p.points,0 coins,'xp' kind,p.topic,p.reason,p.created_at,p.revoked_at FROM lesson_points p JOIN students s ON s.tenant_id=p.tenant_id AND s.id=p.student_id WHERE p.tenant_id=? AND (? IS NULL OR p.group_id=?) AND p.lesson_date=? UNION ALL SELECT p.id,p.student_id,s.name,p.lesson_date,0 points,p.coins,'coin' kind,p.topic,p.reason,p.created_at,p.revoked_at FROM lesson_coin_awards p JOIN students s ON s.tenant_id=p.tenant_id AND s.id=p.student_id WHERE p.tenant_id=? AND (? IS NULL OR p.group_id=?) AND p.lesson_date=? ORDER BY created_at DESC,id DESC LIMIT 200`,tid,group,group,selectedDay,tid,group,group,selectedDay)]);
+ const [items,seasons,events]=await Promise.all([ranking(c,tid,group,selectedDay),seasonList(c,tid,group),rows(c.env.DB,`SELECT * FROM (SELECT p.id AS id,p.student_id,s.name,p.lesson_date,p.points,0 coins,'xp' kind,p.topic,p.reason,p.created_at,p.revoked_at FROM lesson_points p JOIN students s ON s.tenant_id=p.tenant_id AND s.id=p.student_id WHERE p.tenant_id=? AND (? IS NULL OR p.group_id=?) AND p.lesson_date=? UNION ALL SELECT p.id,p.student_id,s.name,p.lesson_date,0 points,p.coins,'coin' kind,p.topic,p.reason,p.created_at,p.revoked_at FROM lesson_coin_awards p JOIN students s ON s.tenant_id=p.tenant_id AND s.id=p.student_id WHERE p.tenant_id=? AND (? IS NULL OR p.group_id=?) AND p.lesson_date=?) AS events ORDER BY events.created_at DESC,events.id DESC LIMIT 200`,tid,group,group,selectedDay,tid,group,group,selectedDay)]);
  return c.json({items,groups,seasons,events,today:lessonToday()});
 });
 lessonTeacher.post("/award",async c=>{
@@ -144,7 +144,7 @@ export async function studentLessonRanking(c:Ctx,st:{id:string;tenant_id:string;
  const seasons=await seasonList(c,st.tenant_id,st.group_id);
  const active=seasons.find(s=>!s.finalized_at&&s.starts_on<=lessonToday()&&s.ends_on>=lessonToday());
  const season_items=active?items:[];
- const history=await rows(c.env.DB,"SELECT id,lesson_date,points,0 coins,'xp' kind,topic,reason,created_at,revoked_at FROM lesson_points WHERE tenant_id=? AND student_id=? UNION ALL SELECT id,lesson_date,0 points,coins,'coin' kind,topic,reason,created_at,revoked_at FROM lesson_coin_awards WHERE tenant_id=? AND student_id=? ORDER BY created_at DESC,id DESC LIMIT 50",st.tenant_id,st.id,st.tenant_id,st.id);
+ const history=await rows(c.env.DB,"SELECT * FROM (SELECT id,lesson_date,points,0 coins,'xp' kind,topic,reason,created_at,revoked_at FROM lesson_points WHERE tenant_id=? AND student_id=? UNION ALL SELECT id,lesson_date,0 points,coins,'coin' kind,topic,reason,created_at,revoked_at FROM lesson_coin_awards WHERE tenant_id=? AND student_id=?) AS events ORDER BY events.created_at DESC,events.id DESC LIMIT 50",st.tenant_id,st.id,st.tenant_id,st.id);
  const awards=await rows(c.env.DB,"SELECT se.title,se.ends_on,r.rank,r.points,r.reward,r.tied,r.delivered_at FROM lesson_season_results r JOIN lesson_seasons se ON se.tenant_id=r.tenant_id AND se.id=r.season_id WHERE r.tenant_id=? AND r.student_id=? AND r.reward!='' ORDER BY se.ends_on DESC LIMIT 30",st.tenant_id,st.id);
  return c.json({items,me:items.find(r=>r.id===st.id)||null,active:active||null,season_items,history,awards});
 }

@@ -66,7 +66,10 @@
     "lesson_points",
     "lesson_seasons",
     "lesson_season_results",
-    "game_reward_ledger"
+    "game_reward_ledger",
+    "duel_reward_ledger",
+    "lesson_coin_awards",
+    "duel_question_permissions"
   ],
   "excluded": [
     "sessions",
