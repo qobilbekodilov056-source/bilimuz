@@ -9,13 +9,13 @@ type Stats={played:number;wins:number;draws:number;losses:number};
 type Topic={subject:string;topic:string;count:number;difficulty?:string};
 const difficultyLabel:Record<string,string>={any:"Aralash",easy:"Oson",medium:"O‘rtacha",hard:"Qiyin",expert:"Ekspert"};
 type Question={position:number;title:string;kind:string;code:string;options:{id:string;text:string}[];attribution:string;source_id:string;license:string};
-type Duel={mode:Mode;question_count:number;difficulty:string;id:string;opponent_id:string;opponent_name:string;incoming:boolean;subject:string;topic:string;xp:number;status:"invited"|"ready"|"running"|"completed"|"cancelled";created_ms:number;expires_ms:number;started_ms:number|null;server_ms:number;my_ready:boolean;opponent_ready:boolean;my_submitted:boolean;opponent_submitted:boolean;questions:Question[];result:null|{my_correct:number;opponent_correct:number;my_elapsed_ms:number;opponent_elapsed_ms:number;outcome:"win"|"loss"|"draw"}};
+type Duel={mode:Mode;question_count:number;difficulty:string;id:string;opponent_id:string;opponent_name:string;incoming:boolean;subject:string;topic:string;xp:number;status:"invited"|"ready"|"running"|"completed"|"cancelled";created_ms:number;expires_ms:number;started_ms:number|null;server_ms:number;my_ready:boolean;opponent_ready:boolean;my_submitted:boolean;opponent_submitted:boolean;questions:Question[];result:null|{my_correct:number;opponent_correct:number;my_elapsed_ms:number;opponent_elapsed_ms:number;reward_xp:number;reward_coins:number;outcome:"win"|"loss"|"draw"}};
 const base="/api/v2/student-duels";
 const active=(d:Duel)=>["invited","ready","running"].includes(d.status);
 const label=(s:Duel["status"])=>({invited:"Taklif",ready:"Tayyorlanish",running:"Bellashuv",completed:"Yakunlandi",cancelled:"Bekor qilindi"})[s];
 const elapsed=(ms:number)=>{const seconds=Math.max(0,Math.ceil(ms/1000));return String(Math.floor(seconds/60)).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");};
 const resultTime=(ms:number)=>elapsed(Math.floor(ms/1000)*1000)+"."+String(ms%1000).padStart(3,"0");
-const emptyAnswers=()=>Array.from({length:10},()=>[] as string[]);
+const emptyAnswers=()=>Array.from({length:30},()=>[] as string[]);
 
 export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankChange}:{studentId:string;initialOpponent:string;initialDuel:string;onRankChange:()=>void}){
   const toast=useToast();
@@ -43,7 +43,7 @@ export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankCh
   const draftKey="bilimuz-duel-draft:"+studentId+":"+selected;
   useEffect(()=>{
     let draft=emptyAnswers();
-    try{const raw=JSON.parse(sessionStorage.getItem(draftKey)||"null");if(Array.isArray(raw)&&raw.length===10&&raw.every(v=>Array.isArray(v)&&v.every(x=>typeof x==="string")))draft=raw;}catch{/* storage optional */}
+    try{const raw=JSON.parse(sessionStorage.getItem(draftKey)||"null");if(Array.isArray(raw)&&[10,30].includes(raw.length)&&raw.every(v=>Array.isArray(v)&&v.every(x=>typeof x==="string")))draft=Array.from({length:30},(_,i)=>raw[i]||[]);}catch{/* storage optional */}
     setAnswers(draft);setDuel(null);setError(null);setLoading(true);
   },[selected,draftKey]);
   useEffect(()=>{
@@ -69,7 +69,7 @@ export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankCh
           if(stopped)return;
           setDuel(d);setOffset(d.server_ms-Date.now());
           if(d.status==="completed"&&latestResult.current!==d.id){
-            latestResult.current=d.id;if(d.mode==="ranked")callback.current();setRevision(v=>v+1);
+            latestResult.current=d.id;callback.current();setRevision(v=>v+1);
             try{sessionStorage.removeItem(draftKey);}catch{/* optional */}
           }
         }else{
@@ -106,14 +106,14 @@ export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankCh
   const eligible=peers.filter(p=>(!group||p.group_id===group)&&p.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const groups=Array.from(new Map(peers.filter(p=>p.group_id).map(p=>[p.group_id!,p.group_name||"Guruh"])).entries());
   const canInvite=topicIndex!==""&&topic&&topic.count>=count&&eligible.some(p=>p.id===opponent&&!p.busy);
-  function changeMode(value:Mode){setMode(value);setOpponent("");setSearch("");setGroup("");setTopicIndex("");setCount(10);setPeers([]);setTopics([]);}
+  function changeMode(value:Mode){setMode(value);setRevision(v=>v+1);setOpponent("");setSearch("");setGroup("");setTopicIndex("");setCount(10);setPeers([]);setTopics([]);}
   function rematch(d:Duel){changeMode("friendly");setOpponent(d.opponent_id);setCount(d.question_count);setSelected("");setRevision(v=>v+1);}
   const remaining=duel?Math.max(0,duel.expires_ms-(tick+offset)):0;
   const startRemaining=duel?.started_ms?Math.max(0,duel.started_ms-(tick+offset)):0;
   const questionCount=duel?.question_count??10;
   const answered=answers.slice(0,questionCount).filter(v=>v.length>0).length;
   return <section className="mg-card duel-panel" aria-label="Bilim Duel">
-    <header className="duel-head"><div><h2><Swords size={22}/> Duel Arena</h2><p>Do‘stona bellashuv yoki rasmiy reyting dueli · 5 daqiqa</p></div>
+    <header className="duel-head"><div><h2><Swords size={22}/> Duel Arena</h2><p>Do‘stona bellashuv yoki rasmiy reyting dueli</p></div>
       <button type="button" className="btn secondary" disabled={busy} onClick={()=>setRevision(v=>v+1)}><RefreshCw size={15}/> Yangilash</button></header>
     {error != null && <ErrorBox error={error} retry={()=>setRevision(v=>v+1)}/>}
     {loading&&!duel&&<Busy/>}
@@ -121,23 +121,23 @@ export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankCh
       <div className="duel-invite">
         <h3>Duelga chaqirish</h3>
         <div className="duel-mode-switch" aria-label="Duel rejimi"><button type="button" className={"btn "+(mode==="friendly"?"primary":"secondary")} aria-pressed={mode==="friendly"} onClick={()=>changeMode("friendly")}>Friendly Duel</button><button type="button" className={"btn "+(mode==="ranked"?"primary":"secondary")} aria-pressed={mode==="ranked"} onClick={()=>changeMode("ranked")}>Ranked Duel</button></div>
-        <p className="muted">{mode==="friendly"?"Workspace ichidagi istalgan faol guruh a’zosini chaqiring. XP va reyting o‘zgarmaydi.":"Teng XP bosqichida hali bellashmagan guruhdoshingizni tanlang."} Raqib taklifni qabul qilishi kerak.</p>
+        <p className="muted">{mode==="friendly"?"Workspace ichidagi istalgan faol guruh a’zosini chaqiring. To‘g‘ri javoblar uchun umumiy XP va Coin mukofoti.":"Teng XP bosqichida hali bellashmagan guruhdoshingizni tanlang."} Raqib taklifni qabul qilishi kerak.</p>
         {mode==="friendly"&&<><div className="duel-stats"><span>Duellar <strong>{stats.played}</strong></span><span>G‘alaba <strong>{stats.wins}</strong></span><span>Durang <strong>{stats.draws}</strong></span><span>Mag‘lubiyat <strong>{stats.losses}</strong></span></div><div className="duel-peer-filters"><label>O‘quvchi qidirish<input value={search} onChange={e=>{setSearch(e.target.value);setOpponent("");}} placeholder="Ism orqali"/></label><label>Guruh<select value={group} onChange={e=>{setGroup(e.target.value);setOpponent("");}}><option value="">Barcha guruhlar</option>{groups.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label></div></>}
-        <div className="duel-form">
+        {mode==="friendly"&&<p className="muted">G‘olib: har to‘g‘ri javobga 2 XP va 1 Coin. Boshqa natija: 1 XP va har 2 to‘g‘ri javobga 1 Coin. Bir raqib bilan kuniga bitta mukofotli duel; kunlik limit 150 XP / 100 Coin.</p>}<div className="duel-form">
           <label>Raqib<select value={opponent} onChange={e=>setOpponent(e.target.value)}><option value="">O‘quvchini tanlang</option>{eligible.map(p=><option key={p.id} value={p.id} disabled={!!p.busy}>{p.name} · {mode==="ranked"?p.xp+" XP":p.group_name}{p.busy?" · Band":""}</option>)}</select></label>
-          {mode==="friendly"&&<label>Savollar soni<select value={count} onChange={e=>{setCount(Number(e.target.value));setTopicIndex("");}}><option value={5}>5 ta</option><option value={10}>10 ta</option></select></label>}
-          <label>Mavzu va qiyinlik<select value={topicIndex} onChange={e=>setTopicIndex(e.target.value)}><option value="">Mavzuni tanlang</option>{topics.map((t,i)=>t.count>=count?<option key={i} value={i}>{t.subject}{t.topic?" — "+t.topic:""}{mode==="friendly"?" · "+difficultyLabel[t.difficulty||"any"]:""} ({t.count})</option>:null)}</select></label>
+          {mode==="friendly"&&<label>Savollar soni<select value={count} onChange={e=>{setCount(Number(e.target.value));setTopicIndex("");}}>{[5,10,15,20,25,30].map(n=><option key={n} value={n}>{n} ta</option>)}</select></label>}
+          <label>Mavzu va qiyinlik<select value={topicIndex} onChange={e=>setTopicIndex(e.target.value)}><option value="">Mavzuni tanlang</option>{topics.map((t,i)=>t.count>=count?<option key={i} value={i}>{t.subject||"Barcha savollar — Random"}{t.topic?" — "+t.topic:""}{mode==="friendly"?" · "+difficultyLabel[t.difficulty||"any"]:""} ({t.count})</option>:null)}</select></label>
           <button type="button" className="btn primary" disabled={!canInvite||busy||items.some(active)} onClick={()=>void action("/invite",{opponent_id:opponent,subject:topic.subject,topic:topic.topic,mode,question_count:count,difficulty:topic.difficulty||"any"})}><Swords size={16}/> Taklif yuborish</button>
         </div>
         {!peers.length&&<p className="muted">{mode==="friendly"?"Faol raqiblar topilmadi.":"Hozircha teng XP bo‘yicha yangi raqib yo‘q."}</p>}
         {!topics.length&&<p className="muted">Duel uchun yetarli tasdiqlangan savolli mavzu kerak.</p>}
       </div>
       <h3>Takliflar va duellar tarixi</h3>
-      {!items.length?<Empty title="Duellar yo‘q" text="Yangi takliflar shu yerda paydo bo‘ladi."/>:<div className="duel-list">{items.map(d=><button type="button" key={d.id} className="duel-list-row" onClick={()=>setSelected(d.id)}><span><strong>{d.opponent_name}</strong><small>{d.mode==="friendly"?"Friendly":"Ranked"} · {d.subject}{d.topic?" · "+d.topic:""}</small></span><span className={"duel-status "+(active(d)?"duel-active":"")}>{d.status==="invited"?(d.incoming?"Kirish taklifi":"Taklif yuborildi"):label(d.status)}</span></button>)}</div>}
+      {!items.length?<Empty title="Duellar yo‘q" text="Yangi takliflar shu yerda paydo bo‘ladi."/>:<div className="duel-list">{items.map(d=><button type="button" key={d.id} className="duel-list-row" onClick={()=>setSelected(d.id)}><span><strong>{d.opponent_name}</strong><small>{d.mode==="friendly"?"Friendly":"Ranked"} · {d.subject||"Random"}{d.topic?" · "+d.topic:""}</small></span><span className={"duel-status "+(active(d)?"duel-active":"")}>{d.status==="invited"?(d.incoming?"Kirish taklifi":"Taklif yuborildi"):label(d.status)}</span></button>)}</div>}
     </>}
     {selected&&<button type="button" className="btn secondary" disabled={busy} onClick={()=>{setSelected("");setRevision(v=>v+1);}}><ArrowLeft size={16}/> Duellar ro‘yxati</button>}
     {selected&&duel&&duel.id===selected&&<>
-      <div className="duel-match-head"><div><h3>{duel.opponent_name}</h3><p>{duel.subject}{duel.topic?" · "+duel.topic:""} · {duel.mode==="friendly"?"Friendly Duel":duel.xp+" XP"} · {questionCount} savol</p></div><span className="duel-status">{label(duel.status)}</span></div>
+      <div className="duel-match-head"><div><h3>{duel.opponent_name}</h3><p>{duel.subject||"Random"}{duel.topic?" · "+duel.topic:""} · {duel.mode==="friendly"?"Friendly Duel":duel.xp+" XP"} · {questionCount} savol</p></div><span className="duel-status">{label(duel.status)}</span></div>
       {duel.status==="invited"&&<div className="duel-state"><p>{duel.incoming?"Raqib sizni shu mavzuda duelga chaqirdi.":"Raqibning roziligi kutilmoqda."}</p><div className="duel-actions">{duel.incoming&&<button className="btn primary" disabled={busy} onClick={()=>void action("/"+selected+"/accept")}>Qabul qilish</button>}<button className="btn secondary" disabled={busy} onClick={()=>void action("/"+selected+"/decline")}>{duel.incoming?"Rad etish":"Bekor qilish"}</button></div></div>}
       {duel.status==="ready"&&<div className="duel-state"><p>Siz: {duel.my_ready?"Tayyor":"Kutilmoqda"} · Raqib: {duel.opponent_ready?"Tayyor":"Kutilmoqda"}</p><p>Har ikkala o‘quvchi tayyor bo‘lgach, umumiy vaqt boshlanadi.</p><div className="duel-actions"><button className="btn primary" disabled={busy||duel.my_ready} onClick={()=>void action("/"+selected+"/ready")}>{duel.my_ready?"Raqib kutilmoqda":"Men tayyorman"}</button><button className="btn secondary" disabled={busy} onClick={()=>void action("/"+selected+"/decline")}>Bekor qilish</button></div></div>}
       {duel.status==="running"&&<><div className="duel-timer"><Clock size={20}/><strong>{startRemaining>0?"Boshlanish: "+elapsed(startRemaining):elapsed(remaining)}</strong><span>{answered}/{questionCount} javob · {duel.opponent_submitted?"Raqib yakunladi":"Raqib ishtirok etmoqda"}</span></div>
@@ -146,7 +146,7 @@ export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankCh
           <button type="button" className="btn primary duel-submit" disabled={busy||remaining===0||answered===0} onClick={()=>void action("/"+selected+"/submit",{answers:answers.slice(0,questionCount)})}>Yakunlash ({answered}/{questionCount})</button>
         </>}
       </>}
-      {duel.result&&<div className="duel-result"><Trophy size={30}/><h2>{duel.result.outcome==="win"?"G‘alaba!":duel.result.outcome==="loss"?"Bu safar raqib ustun":"Durang"}</h2><div className="duel-scores"><div><small>Siz</small><strong>{duel.result.my_correct}/{questionCount}</strong><span>{resultTime(duel.result.my_elapsed_ms)}</span></div><div><small>{duel.opponent_name}</small><strong>{duel.result.opponent_correct}/{questionCount}</strong><span>{resultTime(duel.result.opponent_elapsed_ms)}</span></div></div><p>Avval to‘g‘ri javoblar, keyin serverda o‘lchangan vaqt solishtiriladi. {duel.mode==="friendly"?"XP va akademik reyting o‘zgarmaydi.":"XP o‘zgarmaydi; reyting rasmiy duel bosqichi asosida yangilanadi."}</p>{duel.mode==="friendly"&&<button className="btn primary" disabled={busy} onClick={()=>rematch(duel)}><Swords size={16}/> Qayta duel</button>}</div>}
+      {duel.result&&<div className="duel-result"><Trophy size={30}/><h2>{duel.result.outcome==="win"?"G‘alaba!":duel.result.outcome==="loss"?"Bu safar raqib ustun":"Durang"}</h2><div className="duel-scores"><div><small>Siz</small><strong>{duel.result.my_correct}/{questionCount}</strong><span>{resultTime(duel.result.my_elapsed_ms)}</span></div><div><small>{duel.opponent_name}</small><strong>{duel.result.opponent_correct}/{questionCount}</strong><span>{resultTime(duel.result.opponent_elapsed_ms)}</span></div></div><p>Avval to‘g‘ri javoblar, keyin serverda o‘lchangan vaqt solishtiriladi. {duel.mode==="friendly"?"Mukofot yagona XP reytingi va Coin hamyoniga qo‘shildi.":"XP o‘zgarmaydi; reyting rasmiy duel bosqichi asosida yangilanadi."}</p>{duel.mode==="friendly"&&<div className="duel-stats"><span>+{duel.result.reward_xp||0} XP</span><span>+{duel.result.reward_coins||0} Coin</span></div>}{duel.mode==="friendly"&&<button className="btn primary" disabled={busy} onClick={()=>rematch(duel)}><Swords size={16}/> Qayta duel</button>}</div>}
       {duel.status==="cancelled"&&<div className="duel-state">Duel bekor qilindi yoki muddati tugadi. O‘rin yoki XP o‘zgarmadi.</div>}
     </>}
   </section>;

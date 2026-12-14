@@ -639,7 +639,7 @@ export function StudentCabinetPage() {
           </header>
 
           {tab === "duel" ? (
-            <main className="student-duel-workspace"><StudentDuelPanel key={session?.student_id+":"+duelOpponent+":"+duelId} studentId={session?.student_id||""} initialOpponent={duelOpponent} initialDuel={duelId} onRankChange={()=>lbData.reload()}/></main>
+            <main className="student-duel-workspace"><StudentDuelPanel key={session?.student_id+":"+duelOpponent+":"+duelId} studentId={session?.student_id||""} initialOpponent={duelOpponent} initialDuel={duelId} onRankChange={()=>{lbData.reload();shopData.reload();}}/></main>
           ) : tab === "chat" ? (
             <main className="student-chat-workspace" aria-label="Kabinetdagi guruh chati">
               <ChatPage key={session?.student_id} cabinetMode />

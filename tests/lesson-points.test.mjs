@@ -72,3 +72,23 @@ it("assigns unique authoritative ranks for equal and zero XP across both APIs",a
  expect(legacy.data.top10.map(r=>[r.id,r.rank])).toEqual(teacher.data.items.map(r=>[r.id,r.rank]));
  expect((await h.request(base+"?group_id=ga",auth)).data.items.map(r=>r.id)).toEqual(teacher.data.items.map(r=>r.id));
 },60000);
+
+it("credits and reverses teacher Coins in the same wallet without changing XP",async()=>{
+ const auth={cookie:a.cookie,csrf:a.csrf};
+ const data={request_id:randomUUID(),student_id:"sa",group_id:"ga",lesson_date:today(),coins:25,topic:"IT",reason:"Faollik"};
+ const post=(d)=>h.request(base+"/coins",{...auth,method:"POST",data:d});
+ expect((await post({...data,student_id:"sc",group_id:"gb"})).status).toBe(404);
+ expect((await post(data)).status).toBe(200);
+ expect((await post(data)).status).toBe(200);
+ expect((await post({...data,coins:26})).status).toBe(409);
+ const shop=()=>h.request("/api/v2/public/assignments/shop/"+code);
+ expect((await shop()).data).toMatchObject({balance:25,xp:0});
+ const board=await h.request(base+"?group_id=ga",auth);
+ expect(board.data.events).toContainEqual(expect.objectContaining({id:data.request_id,coins:25,kind:"coin"}));
+ expect(board.data.items.find(r=>r.id==="sa")).toMatchObject({day_coins:25,xp:0});
+ const p=base+"/coins/"+data.request_id+"/revoke";
+ expect((await h.request(p,{cookie:b.cookie,csrf:b.csrf,method:"POST",data:{}})).status).toBe(404);
+ expect((await h.request(p,{...auth,method:"POST",data:{}})).status).toBe(200);
+ expect((await h.request(p,{...auth,method:"POST",data:{}})).status).toBe(200);
+ expect((await shop()).data).toMatchObject({balance:0,xp:0});
+},60000);

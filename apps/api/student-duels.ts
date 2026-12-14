@@ -10,23 +10,27 @@ import { DUEL_DURATION_MS, DUEL_QUESTION_COUNT } from "./student-duel-rules";
 
 export const studentDuelRoutes=new Hono<AppEnv>();
 const ID=z.string().min(1).max(120);
-const topicSchema=z.object({subject:z.string().trim().min(1).max(100),topic:z.string().trim().max(120)}).strict();
+const topicSchema=z.object({subject:z.string().trim().max(100),topic:z.string().trim().max(120)}).strict();
 const modeSchema=z.enum(["ranked","friendly"]);
 const difficultySchema=z.enum(["any","easy","medium","hard","expert"]);
-const invitation=topicSchema.extend({opponent_id:ID,mode:modeSchema.default("ranked"),question_count:z.union([z.literal(5),z.literal(10)]).default(10),difficulty:difficultySchema.default("any")}).strict();
-const answerSchema=z.object({answers:z.array(z.array(z.string().max(32)).max(8)).min(5).max(DUEL_QUESTION_COUNT)}).strict();
+const invitation=topicSchema.extend({opponent_id:ID,mode:modeSchema.default("ranked"),question_count:z.union([z.literal(5),z.literal(10),z.literal(15),z.literal(20),z.literal(25),z.literal(30)]).default(10),difficulty:difficultySchema.default("any")}).strict();
+const answerSchema=z.object({answers:z.array(z.array(z.string().max(32)).max(8)).min(5).max(30)}).strict();
 const EMPTY=z.object({}).strict();
 const WAIT_MS=10*60_000;
 const START_DELAY=4_000;
 const live="('invited','ready','running')";
-const bank="SELECT * FROM ("+approvedQuestionBank+") WHERE COALESCE(json_extract(content_json,'$.image_url'),'')=''";
+const bank="SELECT id,content_json,attribution,topic FROM ("+approvedQuestionBank+") WHERE COALESCE(json_extract(content_json,'$.image_url'),'')=''";
+const localBank=`SELECT q.id,q.content_json,'Workspace' attribution,q.topic FROM questions q JOIN duel_question_permissions p ON p.tenant_id=q.tenant_id AND p.question_id=q.id AND p.version=q.content_version WHERE q.tenant_id=? AND q.archived=0 AND json_valid(q.content_json) AND COALESCE(json_extract(q.content_json,'$.image_url'),'')='' AND NOT EXISTS(SELECT 1 FROM card_questions cq JOIN question_versions v ON v.tenant_id=cq.tenant_id AND v.id=cq.question_version_id WHERE v.tenant_id=q.tenant_id AND v.question_id=q.id)`;
+const friendlyBank=bank+" UNION ALL "+localBank;
+const duration=(n:number)=>(({5:180000,10:300000,15:420000,20:600000,25:720000,30:900000} as Record<number,number>)[n]??DUEL_DURATION_MS);
+const criteria="(?='' OR json_extract(content_json,'$.category')=?) AND (?='' OR COALESCE(topic,'')=?) AND (?='any' OR COALESCE(json_extract(content_json,'$.level'),'medium')=?)";
 type Student={id:string;tenant_id:string;group_id:string};
 type Snapshot={source_id:string;attribution:string;q:Question};
 type Duel=Row & {id:string;left_id:string;right_id:string;challenger_id:string;stage_key:string;xp:number;subject:string;topic:string;status:string;created_ms:number;expires_ms:number;started_ms:number|null;left_ready:number;right_ready:number;questions_json:string|null;left_correct:number|null;right_correct:number|null;left_submitted_ms:number|null;right_submitted_ms:number|null;outcome:string|null;completed_ms:number|null;left_name:string;right_name:string};
 
 // Friendly keys use a disjoint namespace and a fresh ID per match; official keys are SHA-256 digests.
 const friendly=(d:Pick<Duel,"stage_key">)=>d.stage_key.startsWith("friendly:");
-function config(d:Pick<Duel,"stage_key">){const parts=d.stage_key.split(":");return {mode:friendly(d)?"friendly":"ranked",question_count:friendly(d)&&parts[1]==="5"?5:DUEL_QUESTION_COUNT,difficulty:friendly(d)?parts[2]:"any"};}
+function config(d:Pick<Duel,"stage_key">){const parts=d.stage_key.split(":");return {mode:friendly(d)?"friendly":"ranked",question_count:friendly(d)&&[5,10,15,20,25,30].includes(Number(parts[1]))?Number(parts[1]):DUEL_QUESTION_COUNT,difficulty:friendly(d)?parts[2]:"any"};}
 async function actor(c:Ctx):Promise<Student>{
   const s=await cabinetSession(c);
   if(!s)fail("O‘quvchi sessiyasi tugagan",401);
@@ -38,7 +42,7 @@ async function actor(c:Ctx):Promise<Student>{
 async function expire(c:Ctx,st:Student){
   await stmt(c.env.DB,`UPDATE student_duels SET status='cancelled' WHERE tenant_id=? AND (left_id=? OR right_id=?) AND status IN ${live} AND expires_ms<=?`,st.tenant_id,st.id,st.id,Date.now()).run();
 }
-const selectDuel=`SELECT d.*,l.name left_name,r.name right_name FROM student_duels d JOIN students l ON l.tenant_id=d.tenant_id AND l.id=d.left_id JOIN students r ON r.tenant_id=d.tenant_id AND r.id=d.right_id`;
+const selectDuel=`SELECT d.*,l.name left_name,r.name right_name,COALESCE(lr.xp,0) left_reward_xp,COALESCE(rr.xp,0) right_reward_xp,COALESCE(lr.coins,0) left_reward_coins,COALESCE(rr.coins,0) right_reward_coins FROM student_duels d JOIN students l ON l.tenant_id=d.tenant_id AND l.id=d.left_id JOIN students r ON r.tenant_id=d.tenant_id AND r.id=d.right_id LEFT JOIN duel_reward_ledger lr ON lr.tenant_id=d.tenant_id AND lr.match_id=d.id AND lr.student_id=d.left_id LEFT JOIN duel_reward_ledger rr ON rr.tenant_id=d.tenant_id AND rr.match_id=d.id AND rr.student_id=d.right_id`;
 async function findDuel(c:Ctx,st:Student,rid:string){
   const d=await first<Duel>(c.env.DB,selectDuel+" WHERE d.id=? AND d.tenant_id=? AND (d.group_id=? OR d.stage_key LIKE 'friendly:%') AND (d.left_id=? OR d.right_id=?)",rid,st.tenant_id,st.group_id,st.id,st.id);
   if(!d)fail("Duel topilmadi",404);
@@ -70,7 +74,7 @@ function view(d:Duel,st:Student,detail=false){
   const theirs=left?d.right_submitted_ms:d.left_submitted_ms;
   const ended=d.status==="completed";
   const questions=detail && d.status==="running" && d.started_ms!==null && ts>=d.started_ms && ts<d.expires_ms && mine===null
-    ? snapshot(d).map((s,position)=>({position,title:s.q.title,kind:s.q.kind,code:s.q.code,options:s.q.options,attribution:s.attribution,source_id:s.source_id,license:"CC-BY-4.0"}))
+    ? snapshot(d).map((s,position)=>({position,title:s.q.title,kind:s.q.kind,code:s.q.code,options:s.q.options,attribution:s.attribution,source_id:s.source_id,license:s.attribution==="Workspace"?"Workspace":"CC-BY-4.0"}))
     : [];
   return {id:d.id,opponent_id:left?d.right_id:d.left_id,opponent_name:left?d.right_name:d.left_name,
     incoming:d.challenger_id!==st.id,subject:d.subject,topic:d.topic,xp:d.xp,status:d.status,...config(d),
@@ -79,18 +83,20 @@ function view(d:Duel,st:Student,detail=false){
     my_submitted:mine!==null,opponent_submitted:theirs!==null,
     result:ended?{my_correct:left?d.left_correct:d.right_correct,opponent_correct:left?d.right_correct:d.left_correct,
       my_elapsed_ms:mine!-d.started_ms!,opponent_elapsed_ms:theirs!-d.started_ms!,
-      outcome:d.outcome==="draw"?"draw":(d.outcome==="left")===left?"win":"loss"}:null,questions};
+      reward_xp:Number(left?d.left_reward_xp:d.right_reward_xp),reward_coins:Number(left?d.left_reward_coins:d.right_reward_coins),outcome:d.outcome==="draw"?"draw":(d.outcome==="left")===left?"win":"loss"}:null,questions};
 }
 // Revalidate group membership in the write itself. Session and ladder checks precede it.
 const membership=`EXISTS(SELECT 1 FROM students l JOIN students r ON r.tenant_id=l.tenant_id JOIN tenants t ON t.id=l.tenant_id
  WHERE l.id=student_duels.left_id AND r.id=student_duels.right_id AND l.tenant_id=student_duels.tenant_id
  AND ((student_duels.stage_key LIKE 'friendly:%' AND l.group_id IS NOT NULL AND r.group_id IS NOT NULL) OR (l.group_id=student_duels.group_id AND r.group_id=student_duels.group_id)) AND l.status='active' AND r.status='active' AND t.status='active')`;
 studentDuelRoutes.get("/topics",async c=>{
-  await actor(c);
+  const st=await actor(c);
   if(c.req.query("mode")==="friendly"){
-    const items=await rows(c.env.DB,`SELECT json_extract(content_json,'$.category') subject,COALESCE(topic,'') topic,COALESCE(json_extract(content_json,'$.level'),'medium') difficulty,COUNT(DISTINCT content_json) count FROM (${bank}) GROUP BY 1,2,3 HAVING COUNT(DISTINCT content_json)>=5 ORDER BY 1,2,3`);
-    const combined=await rows(c.env.DB,`SELECT json_extract(content_json,'$.category') subject,COALESCE(topic,'') topic,'any' difficulty,COUNT(DISTINCT content_json) count FROM (${bank}) GROUP BY 1,2 HAVING COUNT(DISTINCT content_json)>=5 ORDER BY 1,2`);
-    return c.json({items:[...combined,...items]});
+    const items=await rows(c.env.DB,`SELECT json_extract(content_json,'$.category') subject,COALESCE(topic,'') topic,COALESCE(json_extract(content_json,'$.level'),'medium') difficulty,COUNT(DISTINCT content_json) count FROM (${friendlyBank}) GROUP BY 1,2,3 HAVING COUNT(DISTINCT content_json)>=5 ORDER BY 1,2,3`,st.tenant_id);
+    const combined=await rows(c.env.DB,`SELECT json_extract(content_json,'$.category') subject,COALESCE(topic,'') topic,'any' difficulty,COUNT(DISTINCT content_json) count FROM (${friendlyBank}) GROUP BY 1,2 HAVING COUNT(DISTINCT content_json)>=5 ORDER BY 1,2`,st.tenant_id);
+    const all=await rows(c.env.DB,`SELECT '' subject,'' topic,'any' difficulty,COUNT(DISTINCT content_json) count FROM (${friendlyBank}) HAVING COUNT(DISTINCT content_json)>=5`,st.tenant_id);
+    const levels=await rows(c.env.DB,`SELECT '' subject,'' topic,COALESCE(json_extract(content_json,'$.level'),'medium') difficulty,COUNT(DISTINCT content_json) count FROM (${friendlyBank}) GROUP BY 3 HAVING COUNT(DISTINCT content_json)>=5`,st.tenant_id);
+    return c.json({items:[...all,...levels,...combined,...items]});
   }
   const items=await rows(c.env.DB,`SELECT json_extract(content_json,'$.category') subject,COALESCE(topic,'') topic,COUNT(DISTINCT content_json) count FROM (${bank}) GROUP BY 1,2 HAVING COUNT(DISTINCT content_json)>=10 ORDER BY 1,2`);
   return c.json({items});
@@ -118,15 +124,16 @@ studentDuelRoutes.post("/invite",async c=>{
   if(d.mode==="friendly"){
     const other=await first(c.env.DB,"SELECT id FROM students WHERE tenant_id=? AND id=? AND id!=? AND status='active' AND group_id IS NOT NULL",st.tenant_id,d.opponent_id,st.id);
     if(!other)fail("Raqib duel uchun mavjud emas",409);
-    stageKey="friendly:"+d.question_count+":"+d.difficulty+":"+rid;xp=0;
+    if(!d.subject&&d.topic)fail("Mavzu uchun fan tanlang",422);
+    stageKey="friendly:"+d.question_count+":"+d.difficulty+":v2:"+rid;xp=0;
     // Prevent repeated invitations to the same pupil after rejection/expiry.
     const recent=await first(c.env.DB,"SELECT id FROM student_duels WHERE tenant_id=? AND challenger_id=? AND (left_id=? OR right_id=?) AND stage_key LIKE 'friendly:%' AND status='cancelled' AND created_ms>? LIMIT 1",st.tenant_id,st.id,d.opponent_id,d.opponent_id,ts-60000);
     if(recent)fail("Yangi taklifdan oldin bir daqiqa kuting",429);
   }else{
-    if(d.question_count!==DUEL_QUESTION_COUNT||d.difficulty!=="any")fail("Ranked Duel qoidalari o‘zgarmaydi",422);
+    if(!d.subject||d.question_count!==DUEL_QUESTION_COUNT||d.difficulty!=="any")fail("Ranked Duel qoidalari o‘zgarmaydi",422);
     const {me}=await stageCheck(c,st,d.opponent_id);stageKey=me.stage_key!;xp=me.xp;
   }
-  const count=await first(c.env.DB,`SELECT COUNT(DISTINCT content_json) n FROM (${bank}) WHERE json_extract(content_json,'$.category')=? AND COALESCE(topic,'')=? AND (?='any' OR COALESCE(json_extract(content_json,'$.level'),'medium')=?)`,d.subject,d.topic,d.difficulty,d.difficulty);
+  const count=d.mode==="friendly"?await first(c.env.DB,`SELECT COUNT(DISTINCT content_json) n FROM (${friendlyBank}) WHERE ${criteria}`,st.tenant_id,d.subject,d.subject,d.topic,d.topic,d.difficulty,d.difficulty):await first(c.env.DB,`SELECT COUNT(DISTINCT content_json) n FROM (${bank}) WHERE json_extract(content_json,'$.category')=? AND COALESCE(topic,'')=?`,d.subject,d.topic);
   if(Number(count?.n||0)<d.question_count)fail("Tanlangan mavzuda yetarli tasdiqlangan savol yo‘q",422);
   const [left,right]=[st.id,d.opponent_id].sort();
   // Single conditional insert: no overlapping active matches for either student.
@@ -167,7 +174,11 @@ studentDuelRoutes.post("/:id/accept",async c=>{
   const d=await findDuel(c,st,ID.parse(c.req.param("id")));
   if(d.challenger_id===st.id||d.status!=="invited")fail("Faqat taklif olgan o‘quvchi qabul qiladi",409);
   await current(c,st,d);
-  const candidates=await rows(c.env.DB,`SELECT * FROM (${bank}) WHERE json_extract(content_json,'$.category')=? AND COALESCE(topic,'')=? AND (?='any' OR COALESCE(json_extract(content_json,'$.level'),'medium')=?) ORDER BY RANDOM() LIMIT 100`,d.subject,d.topic,config(d).difficulty,config(d).difficulty);
+  const cfg=config(d);
+  const source=friendly(d)?friendlyBank:bank;
+  const filter=friendly(d)?criteria:"json_extract(content_json,'$.category')=? AND COALESCE(topic,'')=?";
+  const args=friendly(d)?[st.tenant_id,d.subject,d.subject,d.topic,d.topic,cfg.difficulty,cfg.difficulty]:[d.subject,d.topic];
+  const candidates=await rows(c.env.DB,`SELECT MIN(id) id,content_json,MIN(attribution) attribution FROM (${source}) WHERE ${filter} GROUP BY content_json ORDER BY RANDOM() LIMIT 60`,...args);
   const qs:Snapshot[]=[],seen=new Set<string>();
   for(const row of candidates){
     if(seen.has(row.content_json))continue;
@@ -195,7 +206,7 @@ studentDuelRoutes.post("/:id/ready",async c=>{
     status=CASE WHEN ${other}=1 THEN 'running' ELSE status END,
     started_ms=CASE WHEN ${other}=1 THEN ? ELSE started_ms END,
     expires_ms=CASE WHEN ${other}=1 THEN ? ELSE expires_ms END
-    WHERE id=? AND status='ready' AND expires_ms>? AND ${membership}`,start,start+DUEL_DURATION_MS,d.id,ts).run();
+    WHERE id=? AND status='ready' AND expires_ms>? AND ${membership}`,start,start+(friendly(d)?duration(config(d).question_count):DUEL_DURATION_MS),d.id,ts).run();
   if(r.meta.changes!==1){
     const latest=await findDuel(c,st,d.id);if(latest.status==="running")return c.json(view(latest,st));
     fail("Duel tayyorligi o‘zgargan",409);

@@ -99,7 +99,7 @@ it("declines and expires without awarding a title; changing the cohort invalidat
   expect(r.n).toBe(0);
 },60000);
 
-it("friendly duels allow cross-group peers in the same tenant, protect membership and leave rank unchanged",async()=>{
+it("friendly duels allow cross-group peers in the same tenant, protect membership and award unified XP and coins",async()=>{
   await h.db.prepare("INSERT INTO groups(id,tenant_id,name,normalized_name,created_at) VALUES(?,?,?,?,?)").bind("duel-group-2",a.tid,"Group 2","group 2",tick()).run();
   await h.db.prepare("UPDATE students SET group_id=? WHERE id='duel-bob'").bind("duel-group-2").run();
   await h.db.prepare("UPDATE assignment_submissions SET score=80 WHERE student_id='duel-bob'").run();
@@ -138,13 +138,16 @@ it("friendly duels allow cross-group peers in the same tenant, protect membershi
   expect((await req(alice)).data.stats).toEqual({played:1,wins:1,draws:0,losses:0});
   expect((await req(bob)).data.stats).toEqual({played:1,wins:0,draws:0,losses:1});
   const after=await h.request("/api/v2/public/assignments/leaderboard/"+codeA);
-  expect(after.data.me.xp).toBe(before.data.me.xp);
+  expect(after.data.me.xp).toBe(before.data.me.xp+10);
+  expect((await req(alice,p)).data.result).toMatchObject({reward_xp:10,reward_coins:5});
+  const shop=await h.request("/api/v2/public/assignments/shop/"+codeA);
+  expect(shop.data.xp).toBe(after.data.me.xp);expect(shop.data.balance).toBe(40);
   expect(after.data.my_rank).toBe(before.data.my_rank);
   const again=await req(alice,"/invite","POST",proposal);
   expect(again.status,again.text).toBe(201);expect(again.data.id).not.toBe(invite.data.id);
 },60000);
 
-it("friendly results never resolve an official same-group tie",async()=>{
+it("friendly XP updates the one ranking, repeated pairs cannot farm rewards",async()=>{
   const before=await h.request("/api/v2/public/assignments/leaderboard/"+codeA);
   const proposal={mode:"friendly",opponent_id:"duel-bob",subject:"Python",topic:"Asoslar",question_count:10};
   const invite=await req(alice,"/invite","POST",proposal);expect(invite.status,invite.text).toBe(201);
@@ -156,7 +159,40 @@ it("friendly results never resolve an official same-group tie",async()=>{
   expect((await req(alice,p+"/submit","POST",{answers:Array.from({length:10},()=>["A"])})).status).toBe(200);
   expect((await req(bob,p+"/submit","POST",{answers:Array.from({length:10},()=>["B"])})).status).toBe(200);
   const after=await h.request("/api/v2/public/assignments/leaderboard/"+codeA);
-  expect(after.data.top10.map(r=>[r.id,r.rank,r.xp,r.duel_pending])).toEqual(before.data.top10.map(r=>[r.id,r.rank,r.xp,r.duel_pending]));
-  expect((await req(alice,"/peers")).data.items.map(p=>p.id)).toEqual(["duel-bob"]);
-  expect((await req(alice,"/invite","POST",{opponent_id:"duel-bob",subject:"Python",topic:"Asoslar"})).status).toBe(201);
+  expect(after.data.me.xp).toBe(before.data.me.xp+20);
+  expect(after.data.top10.find(r=>r.id==="duel-bob").xp).toBe(before.data.top10.find(r=>r.id==="duel-bob").xp);
+  expect((await req(alice,"/peers")).data.items).toEqual([]);
+  const rematch=await req(alice,"/invite","POST",proposal);expect(rematch.status,rematch.text).toBe(201);
+  const p2="/"+rematch.data.id;
+  await req(bob,p2+"/accept","POST",{});await req(alice,p2+"/ready","POST",{});await req(bob,p2+"/ready","POST",{});
+  await h.db.prepare("UPDATE student_duels SET started_ms=?,expires_ms=? WHERE id=?").bind(ts,ts+300000,rematch.data.id).run();
+  await req(alice,p2+"/submit","POST",{answers:Array.from({length:10},()=>["A"])});await req(bob,p2+"/submit","POST",{answers:Array.from({length:10},()=>["A"])});
+  expect((await req(alice,p2)).data.result).toMatchObject({reward_xp:0,reward_coins:0});
+  expect((await h.request("/api/v2/public/assignments/leaderboard/"+codeA)).data.me.xp).toBe(after.data.me.xp);
+},60000);
+
+it("supports thirty random questions from approved public and opted-in workspace sources",async()=>{
+ const admin="/api/v2/teacher/lesson-points/duel-questions";
+ for(let i=11;i<=30;i++)await createQuestion(h,a,i,{category:"Workspace IT"});
+ const enable=await h.request(admin,{...a,method:"POST",data:{enabled:true}});expect(enable.status,enable.text).toBe(200);
+ expect((await h.request(admin,a)).data).toEqual({eligible:20,enabled:20});
+ const topics=await req(alice,"/topics?mode=friendly");
+ expect(topics.data.items).toContainEqual({subject:"",topic:"",difficulty:"any",count:30});
+ expect(topics.text).not.toContain("Private bank");
+ const invite=await req(alice,"/invite","POST",{mode:"friendly",opponent_id:"duel-bob",subject:"",topic:"",question_count:30});
+ expect(invite.status,invite.text).toBe(201);
+ const p="/"+invite.data.id;
+ expect((await req(bob,p+"/accept","POST",{})).status).toBe(200);
+ await req(alice,p+"/ready","POST",{});await req(bob,p+"/ready","POST",{});
+ const run=await req(alice,p);expect(run.data.expires_ms-run.data.started_ms).toBe(900000);
+ const ts=Date.now()-1000;
+ await h.db.prepare("UPDATE student_duels SET started_ms=?,expires_ms=? WHERE id=?").bind(ts,ts+900000,invite.data.id).run();
+ const questions=await req(alice,p);expect(questions.data.questions).toHaveLength(30);
+ expect(questions.data.questions.every(q=>!Object.hasOwn(q,"correct"))).toBe(true);
+ const correct=Array.from({length:30},()=>["A"]),incorrect=Array.from({length:30},()=>["B"]);
+ expect((await req(alice,p+"/submit","POST",{answers:correct})).status).toBe(200);
+ expect((await req(bob,p+"/submit","POST",{answers:incorrect})).status).toBe(200);
+ expect((await req(alice,p)).data.result).toMatchObject({my_correct:30,reward_xp:60,reward_coins:30});
+ expect((await req(alice,p+"/submit","POST",{answers:correct})).status).toBe(200);
+ expect((await h.db.prepare("SELECT COUNT(*) n FROM duel_reward_ledger WHERE match_id=?").bind(invite.data.id).first()).n).toBe(2);
 },60000);

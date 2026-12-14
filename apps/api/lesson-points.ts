@@ -16,7 +16,9 @@ async function ranking(c:Ctx,tid:string,group:string|null,selectedDay=lessonToda
  const sorted=await groupLadder(c,st,!group);
  const dayTotals=await rows(c.env.DB,"SELECT student_id,SUM(points) points FROM lesson_points WHERE tenant_id=? AND lesson_date=? AND revoked_at IS NULL GROUP BY student_id",tid,selectedDay);
  const daily=new Map(dayTotals.map(r=>[r.student_id,Number(r.points)]));
- return sorted.map(r=>({...r,points:r.xp,day_points:daily.get(r.id)||0,lifetime_points:r.xp,tied_count:1}));
+ const coinTotals=await rows(c.env.DB,"SELECT student_id,SUM(coins) coins FROM lesson_coin_awards WHERE tenant_id=? AND lesson_date=? AND revoked_at IS NULL GROUP BY student_id",tid,selectedDay);
+ const dailyCoins=new Map(coinTotals.map(r=>[r.student_id,Number(r.coins)]));
+ return sorted.map(r=>({...r,points:r.xp,day_points:daily.get(r.id)||0,day_coins:dailyCoins.get(r.id)||0,lifetime_points:r.xp,tied_count:1}));
 }
 async function seasonList(c:Ctx,tid:string,group:string|null){
  const list=await rows<{id:string;group_id:string;title:string;starts_on:string;ends_on:string;minimum_points:number;rewards_json:string;finalized_at:number|null}>(c.env.DB,"SELECT id,group_id,title,starts_on,ends_on,minimum_points,rewards_json,finalized_at FROM lesson_seasons WHERE tenant_id=? AND (? IS NULL OR group_id=?) ORDER BY starts_on DESC,created_at DESC LIMIT 30",tid,group,group);
@@ -30,7 +32,7 @@ lessonTeacher.get("/",async c=>{
  const selectedDay=parsed.data;
  const groups=await rows(c.env.DB,"SELECT id,name FROM groups WHERE tenant_id=? ORDER BY name",tid);
  if(group&&!groups.some(g=>g.id===group))fail("Guruh topilmadi",404);
- const [items,seasons,events]=await Promise.all([ranking(c,tid,group,selectedDay),seasonList(c,tid,group),rows(c.env.DB,`SELECT p.id,p.student_id,s.name,p.lesson_date,p.points,p.topic,p.reason,p.created_at,p.revoked_at FROM lesson_points p JOIN students s ON s.tenant_id=p.tenant_id AND s.id=p.student_id WHERE p.tenant_id=? AND (? IS NULL OR p.group_id=?) AND p.lesson_date=? ORDER BY p.created_at DESC,p.id DESC LIMIT 200`,tid,group,group,selectedDay)]);
+ const [items,seasons,events]=await Promise.all([ranking(c,tid,group,selectedDay),seasonList(c,tid,group),rows(c.env.DB,`SELECT p.id,p.student_id,s.name,p.lesson_date,p.points,0 coins,'xp' kind,p.topic,p.reason,p.created_at,p.revoked_at FROM lesson_points p JOIN students s ON s.tenant_id=p.tenant_id AND s.id=p.student_id WHERE p.tenant_id=? AND (? IS NULL OR p.group_id=?) AND p.lesson_date=? UNION ALL SELECT p.id,p.student_id,s.name,p.lesson_date,0 points,p.coins,'coin' kind,p.topic,p.reason,p.created_at,p.revoked_at FROM lesson_coin_awards p JOIN students s ON s.tenant_id=p.tenant_id AND s.id=p.student_id WHERE p.tenant_id=? AND (? IS NULL OR p.group_id=?) AND p.lesson_date=? ORDER BY created_at DESC,id DESC LIMIT 200`,tid,group,group,selectedDay,tid,group,group,selectedDay)]);
  return c.json({items,groups,seasons,events,today:lessonToday()});
 });
 lessonTeacher.post("/award",async c=>{
@@ -57,6 +59,41 @@ lessonTeacher.post("/events/:id/revoke",async c=>{
  const p=c.get("principal"),tid=p.tenantId!;
  const r=await first(c.env.DB,"UPDATE lesson_points SET revoked_at=COALESCE(revoked_at,?),revoked_by=COALESCE(revoked_by,?) WHERE tenant_id=? AND id=? RETURNING id",now(),p.userId,tid,c.req.param("id"));
  if(!r)fail("Ball topilmadi",404);
+ return c.json({ok:true});
+});
+// Coin grants share the existing shop wallet; no second balance or spend path.
+lessonTeacher.post("/coins",async c=>{
+ const p=c.get("principal"),tid=p.tenantId!;
+ const d=await body(c,z.object({request_id:z.string().uuid(),student_id:ident,group_id:ident,lesson_date:day,coins:z.number().int().min(1).max(1000),topic:z.string().trim().max(160),reason:z.string().trim().max(160)}).strict());
+ if(d.lesson_date>lessonToday())fail("Kelajakdagi darsga Coin berib bo‘lmaydi",422);
+ const existing=()=>first(c.env.DB,"SELECT student_id,group_id,lesson_date,coins,topic,reason FROM lesson_coin_awards WHERE tenant_id=? AND id=?",tid,d.request_id);
+ const same=(r:Record<string,any>)=>r.student_id===d.student_id&&r.group_id===d.group_id&&r.lesson_date===d.lesson_date&&r.coins===d.coins&&r.topic===d.topic&&r.reason===d.reason;
+ const prior=await existing();
+ if(prior){if(!same(prior))fail("So‘rov identifikatori ishlatilgan",409);return c.json({ok:true,id:d.request_id});}
+ const saved=await stmt(c.env.DB,`INSERT INTO lesson_coin_awards(tenant_id,id,student_id,group_id,lesson_date,coins,topic,reason,actor_id,created_at)
+ SELECT tenant_id,?,id,group_id,?,?,?,?,?,? FROM students WHERE tenant_id=? AND id=? AND group_id=? AND status='active'
+ ON CONFLICT(tenant_id,id) DO NOTHING RETURNING id`,d.request_id,d.lesson_date,d.coins,d.topic,d.reason,p.userId,now(),tid,d.student_id,d.group_id).first();
+ if(!saved){const r=await existing();if(!r)fail("O‘quvchi guruhda topilmadi",404);if(!same(r))fail("So‘rov identifikatori ishlatilgan",409);}
+ return c.json({ok:true,id:d.request_id});
+});
+lessonTeacher.post("/coins/:id/revoke",async c=>{
+ const p=c.get("principal"),tid=p.tenantId!;
+ const r=await first(c.env.DB,"UPDATE lesson_coin_awards SET revoked_at=COALESCE(revoked_at,?),revoked_by=COALESCE(revoked_by,?) WHERE tenant_id=? AND id=? RETURNING id",now(),p.userId,tid,c.req.param("id"));
+ if(!r)fail("Coin mukofoti topilmadi",404);
+ return c.json({ok:true});
+});
+// Owner explicitly approves current non-exam question versions for friendly practice.
+const duelEligible=`q.tenant_id=? AND q.archived=0 AND json_valid(q.content_json) AND COALESCE(json_extract(q.content_json,'$.image_url'),'')='' AND NOT EXISTS(SELECT 1 FROM card_questions cq JOIN question_versions v ON v.tenant_id=cq.tenant_id AND v.id=cq.question_version_id WHERE v.tenant_id=q.tenant_id AND v.question_id=q.id)`;
+lessonTeacher.get("/duel-questions",async c=>{
+ const tid=c.get("principal").tenantId!;
+ const r=await first(c.env.DB,`SELECT COUNT(*) eligible,COALESCE(SUM(CASE WHEN p.version=q.content_version THEN 1 ELSE 0 END),0) enabled FROM questions q LEFT JOIN duel_question_permissions p ON p.tenant_id=q.tenant_id AND p.question_id=q.id WHERE ${duelEligible}`,tid);
+ return c.json({eligible:Number(r?.eligible||0),enabled:Number(r?.enabled||0)});
+});
+lessonTeacher.post("/duel-questions",async c=>{
+ const p=c.get("principal"),tid=p.tenantId!;
+ const d=await body(c,z.object({enabled:z.boolean()}).strict());
+ if(d.enabled)await stmt(c.env.DB,`INSERT INTO duel_question_permissions(tenant_id,question_id,version,actor_id,created_at) SELECT q.tenant_id,q.id,q.content_version,?,? FROM questions q WHERE ${duelEligible} ON CONFLICT(tenant_id,question_id) DO UPDATE SET version=excluded.version,actor_id=excluded.actor_id,created_at=excluded.created_at`,p.userId,now(),tid).run();
+ else await stmt(c.env.DB,"DELETE FROM duel_question_permissions WHERE tenant_id=?",tid).run();
  return c.json({ok:true});
 });
 lessonTeacher.post("/seasons",async c=>{
@@ -107,7 +144,7 @@ export async function studentLessonRanking(c:Ctx,st:{id:string;tenant_id:string;
  const seasons=await seasonList(c,st.tenant_id,st.group_id);
  const active=seasons.find(s=>!s.finalized_at&&s.starts_on<=lessonToday()&&s.ends_on>=lessonToday());
  const season_items=active?items:[];
- const history=await rows(c.env.DB,"SELECT id,lesson_date,points,topic,reason,created_at,revoked_at FROM lesson_points WHERE tenant_id=? AND student_id=? ORDER BY created_at DESC,id DESC LIMIT 50",st.tenant_id,st.id);
+ const history=await rows(c.env.DB,"SELECT id,lesson_date,points,0 coins,'xp' kind,topic,reason,created_at,revoked_at FROM lesson_points WHERE tenant_id=? AND student_id=? UNION ALL SELECT id,lesson_date,0 points,coins,'coin' kind,topic,reason,created_at,revoked_at FROM lesson_coin_awards WHERE tenant_id=? AND student_id=? ORDER BY created_at DESC,id DESC LIMIT 50",st.tenant_id,st.id,st.tenant_id,st.id);
  const awards=await rows(c.env.DB,"SELECT se.title,se.ends_on,r.rank,r.points,r.reward,r.tied,r.delivered_at FROM lesson_season_results r JOIN lesson_seasons se ON se.tenant_id=r.tenant_id AND se.id=r.season_id WHERE r.tenant_id=? AND r.student_id=? AND r.reward!='' ORDER BY se.ends_on DESC LIMIT 30",st.tenant_id,st.id);
  return c.json({items,me:items.find(r=>r.id===st.id)||null,active:active||null,season_items,history,awards});
 }
