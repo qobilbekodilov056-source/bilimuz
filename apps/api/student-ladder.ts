@@ -122,7 +122,7 @@ export async function groupLadder(c:Ctx,st:{id:string;tenant_id:string;group_id:
   const lots=new Map(await Promise.all(peers.map(async p=>[String(p.id),await digest(JSON.stringify(["bilimuz-rank-lot-v1",st.tenant_id,p.id]))] as const)));
   const compare=(a:Progress,b:Progress)=>compareAcademicRank({...a,id:String(a.id),lot:lots.get(String(a.id))!},{...b,id:String(b.id),lot:lots.get(String(b.id))!});
   const sorted=peers.sort(compare);
-  const completed=!allGroups&&st.group_id ? await rows<Completed>(c.env.DB,"SELECT stage_key,left_id,right_id,xp,outcome FROM student_duels WHERE tenant_id=? AND group_id=? AND status='completed'",st.tenant_id,st.group_id) : [];
+  const completed=!allGroups&&st.group_id ? await rows<Completed>(c.env.DB,"SELECT stage_key,left_id,right_id,xp,outcome FROM student_duels WHERE tenant_id=? AND group_id=? AND status='completed' AND stage_key NOT LIKE 'friendly:%'",st.tenant_id,st.group_id) : [];
   const byStage=new Map<string,Completed[]>();
   for(const match of completed){const list=byStage.get(match.stage_key)||[];list.push(match);byStage.set(match.stage_key,list);}
   const result:LadderRow[]=[];

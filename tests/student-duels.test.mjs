@@ -98,3 +98,65 @@ it("declines and expires without awarding a title; changing the cohort invalidat
   const r=await h.db.prepare("SELECT COUNT(*) n FROM student_duels WHERE status='completed'").first();
   expect(r.n).toBe(0);
 },60000);
+
+it("friendly duels allow cross-group peers in the same tenant, protect membership and leave rank unchanged",async()=>{
+  await h.db.prepare("INSERT INTO groups(id,tenant_id,name,normalized_name,created_at) VALUES(?,?,?,?,?)").bind("duel-group-2",a.tid,"Group 2","group 2",tick()).run();
+  await h.db.prepare("UPDATE students SET group_id=? WHERE id='duel-bob'").bind("duel-group-2").run();
+  await h.db.prepare("UPDATE assignment_submissions SET score=80 WHERE student_id='duel-bob'").run();
+  const peers=await req(alice,"/peers?mode=friendly");
+  expect(peers.status,peers.text).toBe(200);
+  expect(peers.data.items).toEqual([{id:"duel-bob",name:"duel-bob",group_id:"duel-group-2",group_name:"Group 2",busy:0}]);
+  expect((await req(alice,"/peers")).data.items).toEqual([]);
+  const topics=await req(alice,"/topics?mode=friendly");
+  expect(topics.data.items).toContainEqual({subject:"Python",topic:"Asoslar",difficulty:"any",count:10});
+  const proposal={mode:"friendly",opponent_id:"duel-bob",subject:"Python",topic:"Asoslar",question_count:5,difficulty:"any"};
+  expect((await req(alice,"/invite","POST",{...proposal,opponent_id:"duel-outsider"})).status).toBe(409);
+  expect((await req(alice,"/invite","POST",{...proposal,opponent_id:"duel-alice"})).status).toBe(409);
+  const before=await h.request("/api/v2/public/assignments/leaderboard/"+codeA);
+  const invite=await req(alice,"/invite","POST",proposal);
+  expect(invite.status,invite.text).toBe(201);
+  expect(invite.data).toMatchObject({mode:"friendly",question_count:5,difficulty:"any",xp:0});
+  const p="/"+invite.data.id;
+  expect((await req(outsider,p)).status).toBe(404);
+  expect((await req(bob)).data.items.map(d=>d.id)).toContain(invite.data.id);
+  expect((await h.request(base+"/notifications",bob)).data.items.some(n=>n.id==="duel:"+invite.data.id+":invited")).toBe(true);
+  expect((await req(alice,p+"/accept","POST",{})).status).toBe(409);
+  expect((await req(bob,p+"/accept","POST",{})).status).toBe(200);
+  expect((await req(alice,p+"/ready","POST",{})).status).toBe(200);
+  expect((await req(bob,p+"/ready","POST",{})).status).toBe(200);
+  const ts=Date.now()-1000;
+  await h.db.prepare("UPDATE student_duels SET started_ms=?,expires_ms=? WHERE id=?").bind(ts,ts+300000,invite.data.id).run();
+  const qa=await req(alice,p),qb=await req(bob,p);
+  expect(qa.data.questions).toHaveLength(5);expect(qa.data.questions).toEqual(qb.data.questions);
+  expect(qa.data.questions.every(q=>!Object.hasOwn(q,"correct"))).toBe(true);
+  // Academic progress changes during friendly play must not invalidate the round.
+  await h.db.prepare("UPDATE assignment_submissions SET score=90 WHERE student_id='duel-bob'").run();
+  expect((await req(alice,p+"/submit","POST",{answers:Array.from({length:10},()=>["A"])})).status).toBe(422);
+  expect((await req(alice,p+"/submit","POST",{answers:Array.from({length:5},()=>["A"])})).status).toBe(200);
+  expect((await req(bob,p+"/submit","POST",{answers:Array.from({length:5},()=>["B"])})).status).toBe(200);
+  expect((await req(alice,p)).data.result).toMatchObject({my_correct:5,opponent_correct:0,outcome:"win"});
+  expect((await req(alice)).data.stats).toEqual({played:1,wins:1,draws:0,losses:0});
+  expect((await req(bob)).data.stats).toEqual({played:1,wins:0,draws:0,losses:1});
+  const after=await h.request("/api/v2/public/assignments/leaderboard/"+codeA);
+  expect(after.data.me.xp).toBe(before.data.me.xp);
+  expect(after.data.my_rank).toBe(before.data.my_rank);
+  const again=await req(alice,"/invite","POST",proposal);
+  expect(again.status,again.text).toBe(201);expect(again.data.id).not.toBe(invite.data.id);
+},60000);
+
+it("friendly results never resolve an official same-group tie",async()=>{
+  const before=await h.request("/api/v2/public/assignments/leaderboard/"+codeA);
+  const proposal={mode:"friendly",opponent_id:"duel-bob",subject:"Python",topic:"Asoslar",question_count:10};
+  const invite=await req(alice,"/invite","POST",proposal);expect(invite.status,invite.text).toBe(201);
+  const p="/"+invite.data.id;
+  expect((await req(bob,p+"/accept","POST",{})).status).toBe(200);
+  await req(alice,p+"/ready","POST",{});await req(bob,p+"/ready","POST",{});
+  const ts=Date.now()-1000;
+  await h.db.prepare("UPDATE student_duels SET started_ms=?,expires_ms=? WHERE id=?").bind(ts,ts+300000,invite.data.id).run();
+  expect((await req(alice,p+"/submit","POST",{answers:Array.from({length:10},()=>["A"])})).status).toBe(200);
+  expect((await req(bob,p+"/submit","POST",{answers:Array.from({length:10},()=>["B"])})).status).toBe(200);
+  const after=await h.request("/api/v2/public/assignments/leaderboard/"+codeA);
+  expect(after.data.top10.map(r=>[r.id,r.rank,r.xp,r.duel_pending])).toEqual(before.data.top10.map(r=>[r.id,r.rank,r.xp,r.duel_pending]));
+  expect((await req(alice,"/peers")).data.items.map(p=>p.id)).toEqual(["duel-bob"]);
+  expect((await req(alice,"/invite","POST",{opponent_id:"duel-bob",subject:"Python",topic:"Asoslar"})).status).toBe(201);
+},60000);
