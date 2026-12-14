@@ -6776,12 +6776,14 @@ dialog::-webkit-scrollbar,
 .lp-section-head {
   margin-bottom: 22px;
 }
+.lp-section-head h1,
 .lp-section-head h2 {
   margin: 4px 0 0;
   font-size: clamp(24px, 3vw, 34px);
   letter-spacing: -0.7px;
   color: #0f172a;
 }
+.lp-section-head h1 { font-weight: 700; }
 .lp-tile.is-navy small,
 .lp-tile.is-slate small,
 .lp-tile.is-cosmic small {
@@ -8368,4 +8370,91 @@ dialog::-webkit-scrollbar,
   text-align: center;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* 0054.3 — responsive landing only. Keep desktop styling unchanged. */
+@media (max-width: 1020px) {
+  .lp-3screen .lp-header { gap: 12px; }
+  .lp-3screen .lp-header .lp-brand { flex: 0 0 auto; white-space: nowrap; }
+  .lp-3screen .lp-header-right { flex: 0 0 auto; }
+  .lp-3screen .lp-header-right > * { flex-shrink: 0; }
+  .lp-3screen .lp-header .lp-burger { display: inline-flex; }
+}
+@media (max-width: 780px) {
+  .lp-3screen .lp-screen { min-height: 0; }
+  .lp-3screen .lp-screen-inner { padding: 16px; justify-content: flex-start; min-width: 0; }
+  .lp-3screen .lp-header { padding-bottom: 0; margin-bottom: 22px; gap: 8px; }
+  .lp-3screen .lp-header .lp-brand { gap: 7px; }
+  .lp-3screen .lp-header .lp-brand img { width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0; }
+  .lp-3screen .lp-header .lp-brand strong { font-size: 16px; line-height: 1.2; }
+  .lp-3screen .lp-header .lp-brand small { display: none; }
+  .lp-3screen .lp-header-right { gap: 8px; }
+  .lp-3screen .lp-header-right .lp-upgrade-link { display: none; }
+  .lp-3screen .lp-header-right .lp-pill-cta { min-height: 40px; padding: 8px 12px; font-size: 12px; gap: 5px; white-space: nowrap; }
+  .lp-3screen .lp-header-right .lp-pill-cta svg { width: 14px; }
+  .lp-3screen .lp-header .lp-burger { width: 40px; height: 40px; flex: 0 0 40px; }
+  .lp-3screen .lp-mobile-nav { margin-top: -10px; margin-bottom: 20px; gap: 4px; }
+  .lp-3screen .lp-mobile-nav a { min-height: 40px; display: flex; align-items: center; }
+  .lp-3screen .lp-mobile-nav a.lp-pill-cta { color: #fff; }
+  .lp-3screen .lp-section-head { margin-bottom: 12px; }
+  .lp-3screen .lp-section-head .lp-eyebrow { font-size: 10px; margin-bottom: 5px; }
+  .lp-3screen .lp-section-head h1 { font-size: clamp(22px, 5vw, 28px); line-height: 1.18; margin-top: 0; }
+  .lp-3screen .lp-bento-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 0 18px; }
+  .lp-3screen .lp-bento-card { min-width: 0; padding: 14px; border-radius: 16px; }
+  .lp-3screen .lp-bento-ico { width: 34px; height: 34px; margin-bottom: 10px; flex-shrink: 0; }
+  .lp-3screen .lp-bento-ico svg { width: 17px; height: 17px; }
+  .lp-3screen .lp-bento-card h3 { font-size: 14px; line-height: 1.3; margin-bottom: 6px; overflow-wrap: anywhere; }
+  .lp-3screen .lp-bento-card p { font-size: 12px; line-height: 1.5; margin-bottom: 12px; }
+  .lp-3screen .lp-bento-card .lp-pill-outline { padding: 7px 9px; font-size: 11.5px; min-height: 36px; max-width: 100%; text-align: center; }
+  .lp-3screen .lp-mosaic { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .lp-3screen .lp-tile { min-width: 0; min-height: 90px; padding: 10px 7px; border-radius: 12px; }
+  .lp-3screen .lp-tile svg { width: 17px; height: 17px; flex-shrink: 0; }
+  .lp-3screen .lp-tile strong { font-size: 11.5px; line-height: 1.2; margin-top: 8px; overflow-wrap: anywhere; }
+  .lp-3screen .lp-tile small { font-size: 10px; line-height: 1.3; overflow-wrap: anywhere; }
+  .lp-3screen .lp-spotlight-row { grid-template-columns: minmax(0,1fr); gap: 14px; margin: 0 0 12px; }
+  .lp-3screen .lp-spot-visual { grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); gap: 10px; }
+  .lp-3screen .lp-spot-dark, .lp-3screen .lp-spot-apk { min-width: 0; padding: 14px; border-radius: 16px; }
+  .lp-3screen .lp-spot-dark h3 { font-size: 15px; }
+  .lp-3screen .lp-spot-eyebrow, .lp-3screen .lp-apk-badge { font-size: 9px; letter-spacing: .4px; }
+  .lp-3screen .lp-spot-stats strong { font-size: 12px; }
+  .lp-3screen .lp-spot-stats small, .lp-3screen .lp-spot-apk small { font-size: 11px; }
+  .lp-3screen .lp-spot-pill, .lp-3screen .lp-apk-btn { max-width: 100%; padding: 8px 10px; font-size: 11px; text-align: center; justify-content: center; }
+  .lp-3screen .lp-apk-icon { width: 44px; height: 44px; border-radius: 12px; }
+  .lp-3screen .lp-apk-icon svg { width: 26px; height: 26px; }
+  .lp-3screen .lp-spot-apk strong { font-size: 14px; }
+  .lp-3screen .lp-parent-download { padding: 14px; margin-bottom: 16px; }
+  .lp-3screen .lp-parent-download h3 { font-size: 19px; }
+  .lp-3screen .lp-spot-copy h2 { font-size: 21px; }
+  .lp-3screen .lp-spot-copy p { font-size: 13px; margin-bottom: 12px; }
+  .lp-3screen .lp-role-pills { gap: 6px; }
+  .lp-3screen .lp-role-btn { font-size: 12px; padding: 8px 12px; min-height: 36px; }
+  .lp-3screen .lp-screen-1 .lp-screen-inner { padding: 20px 16px; }
+  .lp-3screen .lp-screen-1 .lp-hero { grid-template-columns: minmax(0,1fr); margin: 0; padding: 0; gap: 18px; }
+  .lp-3screen .lp-hero-title { font-size: clamp(26px,6vw,36px); letter-spacing: -.7px; }
+  .lp-3screen .lp-hero-desc { font-size: 14px; margin: 12px 0 16px; }
+  .lp-3screen .lp-hero-right { padding: 10px 0; min-width: 0; }
+  .lp-3screen .lp-hero-aura { inset: 0; }
+  .lp-3screen .lp-float-orb, .lp-3screen .lp-float-chip { display: none !important; }
+  .lp-3screen .lp-test-card { max-width: none; border-radius: 18px; padding: 16px; }
+  .lp-3screen .lp-test-card-head h2 { font-size: 18px; }
+  .lp-3screen .lp-trust-strip { gap: 10px; margin-top: 16px; font-size: 12px; }
+  .lp-3screen .lpd-wrap { padding: 20px 16px; gap: 28px; min-width: 0; }
+  .lp-3screen .lpd-stats-bar, .lp-3screen .lpd-stage, .lp-3screen .lpd-calc-band { padding: 16px; border-radius: 18px; }
+  .lp-3screen .lpd-stats-grid { flex-basis: 100%; min-width: 0; gap: 12px; }
+  .lp-3screen .lpd-demo-grid, .lp-3screen .lpd-calc-band { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .lp-3screen .lpd-tab { padding: 8px 10px; font-size: 12px; }
+  .lp-3screen .lpd-phone { max-width: 100%; }
+  .lp-3screen .lp-screen-3 { padding: 12px 0; }
+  .lp-3screen .lp-screen-3 .lp-screen-inner { gap: 16px; }
+  .lp-3screen .lp-final-cta { padding: 24px 16px; border-radius: 18px; margin: 0; }
+  .lp-3screen .lp-footer-card { padding: 18px 14px; border-radius: 18px; }
+  .lp-3screen .lp-footer-grid { gap: 18px; }
+}
+@media (max-width: 380px) {
+  .lp-3screen .lp-screen-inner, .lp-3screen .lp-screen-1 .lp-screen-inner, .lp-3screen .lpd-wrap { padding-left: 12px; padding-right: 12px; }
+  .lp-3screen .lp-header-right { gap: 6px; }
+  .lp-3screen .lp-bento-card { padding: 11px; }
+  .lp-3screen .lp-mosaic { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .lp-3screen .lp-tile { min-height: 78px; padding: 10px; }
+  .lp-3screen .lp-spot-dark, .lp-3screen .lp-spot-apk { padding: 11px; }
 }
