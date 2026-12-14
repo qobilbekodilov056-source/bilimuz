@@ -88,12 +88,17 @@ test("mobile landing fits narrow screens and preserves navigation and education 
         twoColumns:Math.abs(cards[0].top-cards[1].top)<2&&cards[0].right<=cards[1].left+1,
         pageFits:document.documentElement.scrollWidth<=innerWidth+1};
     });
-    expect(geometry, "viewport "+width).toEqual({headerFits:true,twoColumns:true,pageFits:true});
+    const overflow=await page.evaluate(()=>Array.from(document.querySelectorAll(".lp-3screen *")).filter(el=>{
+      const r=el.getBoundingClientRect();
+      return r.width>0&&(r.right>innerWidth+1||r.left< -1);
+    }).map(el=>({tag:el.tagName,className:el.getAttribute("class"),right:Math.round(el.getBoundingClientRect().right)})).slice(0,20));
+    expect(geometry, "viewport "+width+"; overflow: "+JSON.stringify(overflow)).toEqual({headerFits:true,twoColumns:true,pageFits:true});
     await menu.click();
     await expect(menu).toHaveAttribute("aria-expanded","true");
     const nav=page.getByRole("navigation",{name:"Mobil navigatsiya"});
     await expect(nav.getByRole("link",{name:"Upgrade"})).toHaveAttribute("href","/pricing");
     await expect(nav.getByRole("link",{name:"O‘quvchi kabineti"})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"expanded mobile menu "+width).toBe(true);
     await menu.click();
     await expect(nav).toHaveCount(0);
     await expect(page.locator("#test-access").getByLabel("Test kodi",{exact:true})).toBeVisible();
