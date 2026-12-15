@@ -45,6 +45,7 @@ type ChatMessage = {
   senderBadge?: string;
   verified?: boolean;
   battleId?: string;
+  battleStatus?: {status:string;capacity:number;count:number};
   text: string;
   ts: number;
   replyTo?: {
@@ -637,7 +638,7 @@ export function ChatPage({ studioMode = false, cabinetMode = false, parentMode =
                                 <span>{m.replyTo.text}</span>
                               </div>
                             )}
-                            <div className="chat-bubble-text">{m.verified&&m.battleId?<div className="battle-invite"><strong>TEAM BATTLE</strong><span>{m.text}</span>{onBattleJoin&&<button type="button" className="btn primary" onClick={()=>onBattleJoin(m.battleId!)}>Jangga qo‘shilish</button>}</div>:m.text}</div>
+                            <div className="chat-bubble-text">{m.verified&&m.battleId?<div className="battle-invite"><strong>TEAM BATTLE</strong><span>{m.text}</span>{m.battleStatus&&<><span>{m.battleStatus.count}/{m.battleStatus.capacity} · {m.battleStatus.status==="lobby"?"Lobby":m.battleStatus.status==="running"?"Jang boshlandi":m.battleStatus.status==="completed"?"Yakunlandi":"Bekor qilindi"}</span><progress value={m.battleStatus.count} max={m.battleStatus.capacity}/></>}{onBattleJoin&&m.battleStatus&&<button type="button" className="btn primary" disabled={m.battleStatus.status==="cancelled"} onClick={()=>onBattleJoin(m.battleId!)}>{m.battleStatus.status==="lobby"?(m.battleStatus.count>=m.battleStatus.capacity?"Lobby to‘lgan — ko‘rish":"Jangga qo‘shilish"):"Jangni ko‘rish"}</button>}</div>:m.text}</div>
                             <div className="chat-bubble-foot">
                               <span>{fmtTime(m.ts)}</span>
                             </div>

@@ -1939,6 +1939,7 @@ teacher.get("/account/export", async (c) => {
     "duel_question_permissions",
     "team_battles",
     "team_battle_members",
+    "team_battle_settings",
   ] as const;
   const out: Record<string, Row[]> = {};
   for (const table of tables) {

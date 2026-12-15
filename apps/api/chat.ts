@@ -145,10 +145,16 @@ chatRoutes.get("/rooms/:room",async c=>{
     firebase(c.env,[...path,"pin"]),firebase(c.env,[...path,"mutes",me.id]),
   ]);
   const messages: Record<string,unknown> = Object.create(null);
+  const invites: {mid:string;id:string}[]=[];
   for (const [mid,value] of Object.entries(raw && typeof raw==="object" ? raw : {})) {
     if (!keySchema.safeParse(mid).success) continue;
     const m = await readMessage(c,room.id,mid,value);
-    if (m) messages[mid]=m;
+    if (m) {messages[mid]=m;if(m.verified&&m.battleId)invites.push({mid,id:m.battleId});}
+  }
+  if(invites.length){
+    const session=me.role==="student"?await cabinetSession(c):null;
+    const tenant=me.role==="teacher"?c.get("principal")?.tenantId:session?.student.tenant_id;
+    if(tenant){const ids=[...new Set(invites.map(i=>i.id))];const live=await rows(c.env.DB,`SELECT b.id,b.status,b.team_size,b.expires_ms,(SELECT COUNT(*) FROM team_battle_members m WHERE m.tenant_id=b.tenant_id AND m.battle_id=b.id) member_count FROM team_battles b WHERE b.tenant_id=? AND b.id IN (SELECT value FROM json_each(?)) AND (?=1 OR b.group_id IS NULL OR b.group_id=?)`,tenant,JSON.stringify(ids),me.role==="teacher"?1:0,session?.student.group_id??null);const index=new Map(live.map(b=>[b.id,b]));for(const inv of invites){const b=index.get(inv.id);if(b)messages[inv.mid]={...(messages[inv.mid] as Record<string,unknown>),battleStatus:{status:b.expires_ms<=Date.now()&&b.status==="lobby"?"cancelled":b.status,capacity:b.team_size*2,count:b.member_count}};}}
   }
   const p = z.object({id:keySchema,senderName:z.string().max(160),text:z.string().max(220),ts:z.number().int().nonnegative().max(8640000000000000)}).safeParse(pin);
   return c.json({messages,pin:p.success?p.data:null,mutes:{[me.id]:typeof mute==="number"?mute:0}});

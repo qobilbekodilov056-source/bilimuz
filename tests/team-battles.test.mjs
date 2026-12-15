@@ -38,11 +38,24 @@ it("settles teacher 5v5 exactly once, preserves tenant boundary and shares the e
   const answers=Array.from({length:5},(_,j)=>[i<5||j<4?"A":"B"]);
   const r=await call(players[i],p+"/submit","POST",{answers});expect(r.status,r.text).toBe(200);
  }
- const done=await call(players[0],p);expect(done.data.status).toBe("completed");expect(done.data.winner).toBe("red");
+ const done=await call(players[0],p);expect(done.data.status).toBe("completed");expect(done.data.winner).toBe("red");expect(done.data.score.red.correct).toBe(25);expect(done.data.score.blue.correct).toBe(20);expect(done.data.mvp.length).toBeGreaterThan(0);
  expect(done.data.members.filter(m=>m.team==="red").map(m=>m.reward_coins)).toEqual([200,200,200,200,200]);
  expect(done.data.members.filter(m=>m.team==="blue").map(m=>m.reward_coins)).toEqual([40,40,40,40,40]);
  expect(done.data.members.every(m=>m.reward_xp===0)).toBe(true);
  await call(players[0],p+"/submit","POST",{answers:Array.from({length:5},()=>["A"])});
  const after=await call(players[0],"/api/v2/public/assignments/shop/"+players[0].code);expect(after.data.balance).toBe(before.data.balance+200);
  expect((await call(players[0],"/api/v2/student-cabinet/notifications")).data.items.some(n=>n.id==="team-battle-reward:"+created.data.id)).toBe(true);
+},60000);
+
+it("honors teacher creation toggle, keeps teacher tournaments available and prevents overlapping duels",async()=>{
+ const prop={title:"Practice",team_size:2,question_count:5};
+ expect((await call(teacher,staff+"/settings","POST",{student_creation_enabled:false})).status).toBe(200);
+ expect((await call(players[0],root,"POST",prop)).status).toBe(403);
+ expect((await call(teacher,staff+"/settings","POST",{student_creation_enabled:true})).status).toBe(200);
+ const created=await call(players[0],root,"POST",prop);expect(created.status,created.text).toBe(201);
+ const duel=await call(players[0],"/api/v2/student-duels/invite","POST",{mode:"friendly",opponent_id:players[1].id,subject:"",topic:"",question_count:5});expect(duel.status,duel.text).toBe(409);
+ expect((await call(players[0],root+"/"+created.data.id+"/cancel","POST",{})).status).toBe(200);
+ const next=await call(players[0],"/api/v2/student-duels/invite","POST",{mode:"friendly",opponent_id:players[1].id,subject:"",topic:"",question_count:5});expect(next.status,next.text).toBe(201);
+ const room=await call(teacher,staff,"POST",{...prop,coin_pool:100,loser_coins:50});expect(room.status,room.text).toBe(201);
+ expect((await call(players[1],root+"/"+room.data.id+"/join","POST",{team:"blue"})).status).toBe(409);
 },60000);

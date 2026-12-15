@@ -35,7 +35,7 @@ try:
         "Unsupported backup format"
     )
 
-    pre_team_battles = [t for t in included if t not in {"team_battles", "team_battle_members"}]
+    pre_team_battles = [t for t in included if t not in {"team_battles", "team_battle_members", "team_battle_settings"}]
     pre_duel_rewards = [t for t in pre_team_battles if t not in {"duel_reward_ledger", "lesson_coin_awards", "duel_question_permissions"}]
     pre_game_rewards = [t for t in pre_duel_rewards if t != "game_reward_ledger"]
     pre_lesson_points = [t for t in pre_game_rewards if not t.startswith("lesson_")]

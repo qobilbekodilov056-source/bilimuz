@@ -140,11 +140,12 @@ studentDuelRoutes.post("/invite",async c=>{
   const written=await stmt(c.env.DB,`INSERT INTO student_duels(id,tenant_id,group_id,left_id,right_id,challenger_id,stage_key,xp,subject,topic,status,created_ms,expires_ms)
     SELECT ?,?,?,?,?,?,?,?,?,?,'invited',?,? WHERE NOT EXISTS(
       SELECT 1 FROM student_duels WHERE tenant_id=? AND status IN ${live} AND expires_ms>? AND (left_id IN (?,?) OR right_id IN (?,?)))
+    AND NOT EXISTS(SELECT 1 FROM team_battle_members m JOIN team_battles b ON b.tenant_id=m.tenant_id AND b.id=m.battle_id WHERE m.tenant_id=? AND m.student_id IN (?,?) AND b.status IN ('lobby','running') AND b.expires_ms>?)
     AND NOT EXISTS(SELECT 1 FROM student_duels WHERE tenant_id=? AND group_id=? AND stage_key=? AND left_id=? AND right_id=? AND status!='cancelled' AND (status='completed' OR expires_ms>?))
     AND EXISTS(SELECT 1 FROM students l JOIN students r ON r.tenant_id=l.tenant_id JOIN tenants t ON t.id=l.tenant_id WHERE l.id=? AND r.id=? AND l.tenant_id=? AND ((?='friendly' AND l.group_id IS NOT NULL AND r.group_id IS NOT NULL) OR (l.group_id=? AND r.group_id=?)) AND l.status='active' AND r.status='active' AND t.status='active')
     ON CONFLICT DO NOTHING`,
     rid,st.tenant_id,st.group_id,left,right,st.id,stageKey,xp,d.subject,d.topic,ts,ts+WAIT_MS,
-    st.tenant_id,ts,left,right,left,right,st.tenant_id,st.group_id,stageKey,left,right,ts,
+    st.tenant_id,ts,left,right,left,right,st.tenant_id,left,right,ts,st.tenant_id,st.group_id,stageKey,left,right,ts,
     left,right,st.tenant_id,d.mode,st.group_id,st.group_id).run();
   if(written.meta.changes!==1)fail("Faol taklif yoki duel mavjud",409);
   return c.json(view(await findDuel(c,st,rid),st),201);

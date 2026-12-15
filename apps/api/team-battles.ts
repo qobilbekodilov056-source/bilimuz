@@ -42,6 +42,10 @@ async function find(c:Ctx,a:Actor,rid:string){
  if(!b)fail("Jang topilmadi",404);
  return b;
 }
+async function studentCreationEnabled(db:D1Database,tenant:string){
+ const s=await first(db,"SELECT student_creation_enabled FROM team_battle_settings WHERE tenant_id=?",tenant);
+ return Number(s?.student_creation_enabled??1)===1;
+}
 const host=(a:Actor,b:Battle)=>a.id===b.host_id&&a.kind===b.host_kind;
 function requireHost(a:Actor,b:Battle){if(!host(a,b))fail("Faqat host boshqaradi",403);}
 async function members(c:Ctx,b:Battle){
@@ -70,11 +74,14 @@ export async function finalizeExpiredTeamBattles(env:Bindings){
 }
 async function detail(c:Ctx,a:Actor,b:Battle){
  await settle(c.env.DB,b);b=await find(c,a,b.id);
- const ms=await members(c,b),me=ms.find(m=>m.student_id===a.id);
+ const ms=await members(c,b),me=a.kind==="student"?ms.find(m=>m.student_id===a.id):undefined;
  const show=b.status==="running"&&!!me&&me.submitted_ms===null&&Date.now()>=Number(b.started_ms)&&Date.now()<b.expires_ms;
  const qs=show?(JSON.parse(b.questions_json||"[]") as Question[]).map((q,i)=>({position:i,title:q.title,kind:q.kind,code:q.code,options:q.options})):[];
  const metadata=Object.fromEntries(fields.split(",").map(k=>[k,b[k]]));
- return c.json({...metadata,server_ms:Date.now(),is_host:host(a,b),my_id:a.kind==="student"?a.id:null,questions:qs,
+ const score=Object.fromEntries((["red","blue"] as const).map(side=>[side,{correct:ms.filter(m=>m.team===side).reduce((n,m)=>n+(m.correct??0),0),submitted:ms.filter(m=>m.team===side&&m.submitted_ms!==null).length}]));
+ const best=b.status==="completed"?ms.filter(m=>m.submitted_ms!==null&&(m.correct??0)>0).sort((x,y)=>(y.correct??0)-(x.correct??0)||Number(x.submitted_ms)-Number(y.submitted_ms)||x.student_id.localeCompare(y.student_id)): [];
+ const mvp=best.length?best.filter(m=>m.correct===best[0].correct&&m.submitted_ms===best[0].submitted_ms).map(m=>m.student_id):[];
+ return c.json({...metadata,server_ms:Date.now(),is_host:host(a,b),my_id:a.kind==="student"?a.id:null,questions:qs,score,mvp,
  members:ms.map(m=>({student_id:m.student_id,name:m.name,team:m.team,ready:!!m.ready,submitted:m.submitted_ms!==null,
  ...(b.status==="completed"?{correct:m.correct??0,answered:m.answered??0,reward_xp:m.reward_xp,reward_coins:m.reward_coins}: {})}))});
 }
@@ -84,11 +91,12 @@ async function list(c:Ctx,a:Actor){
  const expired=await rows<Battle>(c.env.DB,"SELECT * FROM team_battles WHERE tenant_id=? AND status IN ('lobby','running') AND expires_ms<=? AND (?='teacher' OR group_id IS NULL OR group_id=?) LIMIT 30",a.tenant_id,t,a.kind,a.group_id);
  for(const b of expired)await settle(c.env.DB,b);
  const items=await rows(c.env.DB,`SELECT ${fields},(SELECT COUNT(*) FROM team_battle_members m WHERE m.tenant_id=team_battles.tenant_id AND m.battle_id=team_battles.id) member_count FROM team_battles WHERE tenant_id=? AND (?='teacher' OR group_id IS NULL OR group_id=?) ORDER BY CASE WHEN status IN ('lobby','running') THEN 0 ELSE 1 END,created_ms DESC LIMIT 40`,a.tenant_id,a.kind,a.group_id);
- return c.json({items});
+ return c.json({items,student_creation_enabled:await studentCreationEnabled(c.env.DB,a.tenant_id)});
 }
 async function create(c:Ctx,a:Actor){
  await rate(c,"team-battle-create",5,600,a.id);
  const d=await body(c,createSchema);
+ if(a.kind==="student"&&!await studentCreationEnabled(c.env.DB,a.tenant_id))fail("O‘quvchilar uchun jang yaratish o‘chirilgan",403);
  if(!d.subject&&d.topic)fail("Mavzu uchun fan tanlang",422);
  if(a.kind==="student"&&(d.team_size>10||d.xp_pool||d.coin_pool||d.loser_xp||d.loser_coins))fail("Maxsus sovrinlarni faqat o‘qituvchi belgilaydi",403);
  if(a.kind==="student"&&d.group_id&&d.group_id!==a.group_id)fail("Guruhga ruxsat yo‘q",403);
@@ -99,8 +107,10 @@ async function create(c:Ctx,a:Actor){
  const rid=id(),ts=Date.now();
  const insert=stmt(c.env.DB,`INSERT INTO team_battles(id,tenant_id,group_id,host_id,host_kind,title,team_size,question_count,subject,topic,difficulty,xp_pool,coin_pool,loser_xp,loser_coins,created_ms,expires_ms)
  SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM team_battles WHERE tenant_id=? AND host_id=? AND host_kind=? AND status IN ('lobby','running') AND expires_ms>?)
+ AND (?='teacher' OR COALESCE((SELECT student_creation_enabled FROM team_battle_settings WHERE tenant_id=?),1)=1)
+ AND (?='teacher' OR NOT EXISTS(SELECT 1 FROM student_duels d WHERE d.tenant_id=? AND (d.left_id=? OR d.right_id=?) AND d.status IN ('invited','ready','running') AND d.expires_ms>?))
  AND (?='teacher' OR NOT EXISTS(SELECT 1 FROM team_battle_members m JOIN team_battles b ON b.tenant_id=m.tenant_id AND b.id=m.battle_id WHERE m.tenant_id=? AND m.student_id=? AND b.status IN ('lobby','running') AND b.expires_ms>?))`,
- rid,a.tenant_id,d.group_id,a.id,a.kind,d.title,d.team_size,d.question_count,d.subject,d.topic,d.difficulty,d.xp_pool,d.coin_pool,d.loser_xp,d.loser_coins,ts,ts+1800000,a.tenant_id,a.id,a.kind,ts,a.kind,a.tenant_id,a.id,ts);
+ rid,a.tenant_id,d.group_id,a.id,a.kind,d.title,d.team_size,d.question_count,d.subject,d.topic,d.difficulty,d.xp_pool,d.coin_pool,d.loser_xp,d.loser_coins,ts,ts+1800000,a.tenant_id,a.id,a.kind,ts,a.kind,a.tenant_id,a.kind,a.tenant_id,a.id,a.id,ts,a.kind,a.tenant_id,a.id,ts);
  const result=a.kind==="teacher"?[await insert.run()]:await c.env.DB.batch([insert,stmt(c.env.DB,"INSERT INTO team_battle_members(tenant_id,battle_id,student_id,team,joined_ms) SELECT tenant_id,id,?,'red',? FROM team_battles WHERE tenant_id=? AND id=?",a.id,ts,a.tenant_id,rid)]);
  if(result[0].meta.changes!==1)fail("Faol jang mavjud",409);
  return c.json({id:rid},201);
@@ -111,7 +121,8 @@ async function join(c:Ctx,a:Actor,b:Battle){
  SELECT b.tenant_id,b.id,?,?,? FROM team_battles b WHERE b.tenant_id=? AND b.id=? AND b.status='lobby' AND b.expires_ms>?
  AND (b.group_id IS NULL OR b.group_id=?) AND (SELECT COUNT(*) FROM team_battle_members m WHERE m.tenant_id=b.tenant_id AND m.battle_id=b.id AND m.team=? AND m.student_id<>?)<b.team_size
  AND NOT EXISTS(SELECT 1 FROM team_battle_members m JOIN team_battles x ON x.tenant_id=m.tenant_id AND x.id=m.battle_id WHERE m.tenant_id=b.tenant_id AND m.student_id=? AND m.battle_id<>b.id AND x.status IN ('lobby','running') AND x.expires_ms>?)
- ON CONFLICT(tenant_id,battle_id,student_id) DO UPDATE SET team=excluded.team,ready=0`,a.id,d.team,t,a.tenant_id,b.id,t,a.group_id,d.team,a.id,a.id,t).run();
+ AND NOT EXISTS(SELECT 1 FROM student_duels d WHERE d.tenant_id=b.tenant_id AND (d.left_id=? OR d.right_id=?) AND d.status IN ('invited','ready','running') AND d.expires_ms>?)
+ ON CONFLICT(tenant_id,battle_id,student_id) DO UPDATE SET team=excluded.team,ready=CASE WHEN team_battle_members.team=excluded.team THEN team_battle_members.ready ELSE 0 END`,a.id,d.team,t,a.tenant_id,b.id,t,a.group_id,d.team,a.id,a.id,t,a.id,a.id,t).run();
  if(result.meta.changes!==1)fail("Jamoa to‘lgan yoki boshqa faol jang mavjud",409);
  return detail(c,a,b);
 }
@@ -138,6 +149,7 @@ async function start(c:Ctx,a:Actor,b:Battle){
 }
 async function submit(c:Ctx,a:Actor,b:Battle){
  const received=Date.now(),d=await body(c,z.object({answers:z.array(z.array(z.string().max(32)).max(8)).min(5).max(30)}).strict());
+ if(!await first(c.env.DB,"SELECT student_id FROM team_battle_members WHERE tenant_id=? AND battle_id=? AND student_id=?",a.tenant_id,b.id,a.id))fail("Siz ushbu jang ishtirokchisi emassiz",403);
  if(b.status==="completed")return detail(c,a,b);
  if(b.status!=="running"||received<Number(b.started_ms)||received>=b.expires_ms)fail("Jang faol emas",409);
  const qs=JSON.parse(b.questions_json||"[]") as Question[];
@@ -159,6 +171,8 @@ async function cancel(c:Ctx,a:Actor,b:Battle){
  const r=await stmt(c.env.DB,"UPDATE team_battles SET status='cancelled' WHERE tenant_id=? AND id=? AND status='lobby'",a.tenant_id,b.id).run();
  if(r.meta.changes!==1)fail("Boshlangan jangni bekor qilib bo‘lmaydi",409);return detail(c,a,b);
 }
+teamBattleTeacher.get("/settings",async c=>{const a=await actor(c,true);return c.json({student_creation_enabled:await studentCreationEnabled(c.env.DB,a.tenant_id)});});
+teamBattleTeacher.post("/settings",async c=>{const a=await actor(c,true),d=await body(c,z.object({student_creation_enabled:z.boolean()}).strict());await stmt(c.env.DB,"INSERT INTO team_battle_settings(tenant_id,student_creation_enabled) VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET student_creation_enabled=excluded.student_creation_enabled",a.tenant_id,d.student_creation_enabled?1:0).run();return c.json(d);});
 for(const [router,isTeacher] of [[teamBattleStudent,false],[teamBattleTeacher,true]] as const){
  router.get("/",async c=>list(c,await actor(c,isTeacher)));
  router.post("/",async c=>create(c,await actor(c,isTeacher)));

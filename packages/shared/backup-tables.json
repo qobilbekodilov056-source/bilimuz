@@ -71,7 +71,8 @@
     "lesson_coin_awards",
     "duel_question_permissions",
     "team_battles",
-    "team_battle_members"
+    "team_battle_members",
+    "team_battle_settings"
   ],
   "excluded": [
     "sessions",

@@ -58,3 +58,8 @@ BEGIN
    ELSE (CASE WHEN team=NEW.winner THEN 20 ELSE 10 END)*correct/NEW.question_count END
  WHERE tenant_id=NEW.tenant_id AND battle_id=NEW.id;
 END;
+
+CREATE TABLE team_battle_settings (
+ tenant_id TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+ student_creation_enabled INTEGER NOT NULL DEFAULT 1 CHECK(student_creation_enabled IN (0,1))
+);
