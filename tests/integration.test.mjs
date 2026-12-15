@@ -1163,6 +1163,22 @@ describe("Store consent, Owner moderation and operations", () => {
     const embeddedUser={cookie:cabinCookie+"; "+embeddedCookie,headers:{"X-Chat-Identity":"stu_chat-student"}};
     expect((await request(embeddedUser,embeddedPath)).status).toBe(200);
     expect((await request({...embeddedUser,cookie:embeddedCookie},embeddedPath)).status).toBe(401);
+    // A verified invitation is bound to the actual host, tenant and group.
+    await h.db.prepare("INSERT INTO team_battles(id,tenant_id,group_id,host_id,host_kind,title,team_size,question_count,difficulty,coin_pool,created_ms,expires_ms) VALUES(?,?,?,?, 'teacher','Chat Tournament',2,5,'any',100,?,?)").bind("chat-battle",a.tid,group.id,a.uid,Date.now(),Date.now()+60000).run();
+    const battleStaff={...a,headers:{"X-Chat-Mode":"studio","X-Chat-Identity":"tch_"+a.uid}};
+    const inv=await request(battleStaff,embeddedPath+"/messages",{method:"POST",data:{text:"Untrusted label",battleId:"chat-battle"}});
+    expect(inv.status,inv.text).toBe(201);
+    expect((await request(embeddedUser,embeddedPath+"/messages",{method:"POST",data:{text:"Not my battle",battleId:"chat-battle"}})).status).toBe(404);
+    const initialInvite=await request(embeddedUser,embeddedPath);
+    expect(initialInvite.data.messages[inv.data.id]).toMatchObject({verified:true,battleId:"chat-battle",text:"Chat Tournament · 2v2",battleStatus:{status:"lobby",capacity:4,count:0}});
+    const joined=await request({cookie:cabinCookie},"team-battles/chat-battle/join",{method:"POST",data:{team:"red"}});
+    expect(joined.status,joined.text).toBe(200);
+    expect((await request(embeddedUser,embeddedPath)).data.messages[inv.data.id].battleStatus.count).toBe(1);
+    expect((await request(battleStaff,"chat/rooms/public_all/messages",{method:"POST",data:{text:"Wrong room",battleId:"chat-battle"}})).status).toBe(403);
+    const battleKey="/rooms/"+embedded.data.rooms.find(r=>r.type==="group").id+"/messages/"+inv.data.id;
+    h.firebaseData.set(battleKey,{...h.firebaseData.get(battleKey),battleId:"forged-battle"});
+    const tampered=(await request(embeddedUser,embeddedPath)).data.messages[inv.data.id];
+    expect(tampered.verified).toBe(false);expect(tampered.battleStatus).toBeUndefined();
     await h.db.prepare("UPDATE students SET student_code=? WHERE id='chat-student'").bind("CHAT12345").run();
     const access=await request({},"chat/public-access",{method:"POST",data:{code:"CHAT12345"}});
     expect(access.status,access.text).toBe(200);
@@ -2743,7 +2759,15 @@ describe("Store consent, Owner moderation and operations", () => {
       h.db.prepare("INSERT INTO duel_question_permissions(tenant_id,question_id,version,actor_id,created_at) SELECT tenant_id,id,content_version,?,? FROM questions WHERE tenant_id=? ORDER BY id LIMIT 1").bind(a.uid,ts,a.tid),
     ]);
 
+    await h.db.batch([
+      h.db.prepare("INSERT INTO team_battles(id,tenant_id,group_id,host_id,host_kind,title,team_size,question_count,difficulty,coin_pool,loser_coins,status,created_ms,expires_ms,started_ms,completed_ms,winner) VALUES(?,?,?,?, 'teacher','Restore tournament',2,5,'any',100,25,'completed',?,?,?,?,'red')").bind("restore-battle",a.tid,gid,a.uid,ts*1000-5000,ts*1000+1000,ts*1000-4000,ts*1000),
+      h.db.prepare("INSERT INTO team_battle_members(tenant_id,battle_id,student_id,team,ready,joined_ms,submitted_ms,correct,answered,reward_coins) VALUES(?,?,?,'red',1,?,?,5,5,50)").bind(a.tid,"restore-battle","restore-student-1",ts*1000-5000,ts*1000),
+      h.db.prepare("INSERT INTO team_battle_settings(tenant_id,student_creation_enabled) VALUES(?,0)").bind(a.tid),
+    ]);
     const financialTables = [
+      "team_battles",
+      "team_battle_members",
+      "team_battle_settings",
       "lesson_coin_awards",
       "duel_reward_ledger",
       "duel_question_permissions",

@@ -157,7 +157,7 @@ async function submit(c:Ctx,a:Actor,b:Battle){
  let correct=0,answered=0;
  for(let i=0;i<qs.length;i++){const q=qs[i],s=d.answers[i];if(new Set(s).size!==s.length||s.some(x=>!q.options.some(o=>o.id===x))||(q.kind!=="multiple"&&s.length>1))fail("Javob varianti noto‘g‘ri",422);if(s.length)answered++;if(s.length===q.correct.length&&s.every(x=>q.correct.includes(x)))correct++;}
  const r=await stmt(c.env.DB,`UPDATE team_battle_members SET correct=?,answered=?,submitted_ms=? WHERE tenant_id=? AND battle_id=? AND student_id=? AND submitted_ms IS NULL
- AND EXISTS(SELECT 1 FROM team_battles b WHERE b.tenant_id=? AND b.id=? AND b.status='running' AND b.started_ms<=? AND b.expires_ms>?)`,correct,answered,received,a.tenant_id,b.id,a.id,a.tenant_id,b.id,received,received).run();
+ AND EXISTS(SELECT 1 FROM team_battles b JOIN students s ON s.tenant_id=b.tenant_id AND s.id=team_battle_members.student_id WHERE b.tenant_id=? AND b.id=? AND b.status='running' AND b.started_ms<=? AND b.expires_ms>? AND s.status='active' AND s.group_id IS NOT NULL AND (b.group_id IS NULL OR s.group_id=b.group_id))`,correct,answered,received,a.tenant_id,b.id,a.id,a.tenant_id,b.id,received,received).run();
  if(r.meta.changes!==1&&!await first(c.env.DB,"SELECT student_id FROM team_battle_members WHERE tenant_id=? AND battle_id=? AND student_id=? AND submitted_ms IS NOT NULL",a.tenant_id,b.id,a.id))fail("Javob qabul qilinmadi",409);
  return detail(c,a,b);
 }

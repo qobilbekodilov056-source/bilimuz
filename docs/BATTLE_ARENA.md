@@ -8,3 +8,6 @@ CI and D1 migration tests; browser E2E for create/lobby/join/ready/start/answer/
 
 ## Phase 3 checkpoint
 Fix first CI TypeScript error; add teacher creation toggle, live aggregate scoreboard and MVP, live verified chat card occupancy, student-scoped answer drafts, mutual duel/team battle exclusion and tests. Remaining: actual CI and browser/device acceptance, chat test coverage, backup restoration with nonempty team data, production cutover checks. No merge/deploy until verified.
+
+## Phase 4 verification additions
+Added tests for chat invitation ownership, scoped room, occupancy and tamper rejection in the real Worker/Firebase harness; nonempty team battle reward/settings encrypted restore fixture; browser 2v2 tournament acceptance; mobile overflow check; historical migration preservation. Live reward settlement and release remain gated on successful CI, authenticated acceptance and production active-session cutover.

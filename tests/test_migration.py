@@ -114,6 +114,7 @@ def test_parent_identity_additive_migration_and_restore(tmp_path):
     db.executescript((ROOT/'migrations/0057_team_battle.sql').read_text())
     assert before==snapshot(before['included_tables'],before['excluded_tables'])
     assert pre_rewards==snapshot(pre_rewards['included_tables'],pre_rewards['excluded_tables'])
+    assert pre_team==snapshot(pre_team['included_tables'],pre_team['excluded_tables'])
     phone='a'*64
     db.execute("INSERT INTO parent_contacts(id,tenant_id,student_id,phone_hash,phone_last4,created_at) VALUES('c','a','as',?,'4567',1)",(phone,))
     db.execute("INSERT INTO parent_accounts(id,tenant_id,display_name,phone_hash,phone_last4,created_at,verified_at) VALUES('p','a','Parent',?,'4567',1,1)",(phone,))
@@ -136,6 +137,6 @@ def test_parent_identity_additive_migration_and_restore(tmp_path):
             assert restored.execute('SELECT COUNT(*) FROM parent_devices').fetchone()[0]==0
             assert restored.execute('SELECT COUNT(*) FROM parent_registration_challenges').fetchone()[0]==0
             assert restored.execute('SELECT student_code FROM students ORDER BY id').fetchall()==[('aCODE',),('bCODE',)]
-            for table in ('duel_reward_ledger','lesson_coin_awards','duel_question_permissions'):
+            for table in ('duel_reward_ledger','lesson_coin_awards','duel_question_permissions','team_battles','team_battle_members','team_battle_settings'):
                 assert restored.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]==0
             assert not restored.execute('PRAGMA foreign_key_check').fetchall()
