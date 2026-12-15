@@ -41,6 +41,7 @@ import { rosterExport } from "./roster-export";
 import { textbooksTeacher } from "./textbooks";
 import { parentTeacher } from "./parent-app";
 import { lessonTeacher } from "./lesson-points";
+import { teamBattleTeacher } from "./team-battles";
 import {tuitionPrizeTeacher} from "./tuition-prizes";
 export const teacher = new Hono<AppEnv>();
 teacher.use("*", async (c, next) => {
@@ -63,6 +64,7 @@ teacher.route("/parent-center", parentTeacher);
 teacher.route("/library", libraryTeacher);
 teacher.route("/assignments", assignmentsTeacher);
 teacher.route("/lesson-points", lessonTeacher);
+teacher.route("/team-battles", teamBattleTeacher);
 teacher.route("/tuition-prizes",tuitionPrizeTeacher);
 teacher.get("/referral", async (c) => {
   const tid = c.get("principal").tenantId!;
@@ -1935,6 +1937,8 @@ teacher.get("/account/export", async (c) => {
     "lesson_coin_awards",
     "duel_reward_ledger",
     "duel_question_permissions",
+    "team_battles",
+    "team_battle_members",
   ] as const;
   const out: Record<string, Row[]> = {};
   for (const table of tables) {

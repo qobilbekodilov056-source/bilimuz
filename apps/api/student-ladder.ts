@@ -89,6 +89,8 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
   const gameXp=new Map(games.map(r=>[r.student_id,Number(r.xp)]));
   const duelRewards=await rows(c.env.DB,"SELECT student_id,SUM(xp) xp FROM duel_reward_ledger WHERE tenant_id=? GROUP BY student_id",st.tenant_id);
   const duelXp=new Map(duelRewards.map(r=>[r.student_id,Number(r.xp)]));
+  const battleRewards=await rows(c.env.DB,"SELECT m.student_id,SUM(m.reward_xp) xp FROM team_battle_members m JOIN team_battles b ON b.tenant_id=m.tenant_id AND b.id=m.battle_id WHERE m.tenant_id=? AND b.status='completed' GROUP BY m.student_id",st.tenant_id);
+  for(const r of battleRewards)duelXp.set(r.student_id,(duelXp.get(r.student_id)||0)+Number(r.xp));
   return peers.map((p: any) => {
       const a = attMap.get(p.id) || { total: 0, good: 0 };
       const t = testMap.get(p.id) || { taken: 0, avg: 0 };

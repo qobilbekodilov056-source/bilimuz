@@ -666,11 +666,12 @@ async function computeEarnedCoins(db: any, st: any) {
   const games=await first(db,"SELECT COALESCE(SUM(xp),0) xp,COALESCE(SUM(coins),0) coins FROM game_reward_ledger WHERE tenant_id=? AND student_id=?",st.tenant_id,st.id);
   const duel=await first(db,"SELECT COALESCE(SUM(xp),0) xp,COALESCE(SUM(coins),0) coins FROM duel_reward_ledger WHERE tenant_id=? AND student_id=?",st.tenant_id,st.id);
   const journalCoins=await first(db,"SELECT COALESCE(SUM(coins),0) coins FROM lesson_coin_awards WHERE tenant_id=? AND student_id=? AND revoked_at IS NULL",st.tenant_id,st.id);
-  const xp = studentXp(attemptRows.length ? Math.round(pctSum/attemptRows.length*10)/10 : 0,attemptRows.length,attPct,hwDone,Number(hw?.grade_bonus || 0),Number(practice?.bonus || 0),Number(adjustment?.points||0)+Number(games?.xp||0)+Number(duel?.xp||0));
+  const battle=await first(db,"SELECT COALESCE(SUM(m.reward_xp),0) xp,COALESCE(SUM(m.reward_coins),0) coins FROM team_battle_members m JOIN team_battles b ON b.tenant_id=m.tenant_id AND b.id=m.battle_id WHERE m.tenant_id=? AND m.student_id=? AND b.status='completed'",st.tenant_id,st.id);
+  const xp = studentXp(attemptRows.length ? Math.round(pctSum/attemptRows.length*10)/10 : 0,attemptRows.length,attPct,hwDone,Number(hw?.grade_bonus || 0),Number(practice?.bonus || 0),Number(adjustment?.points||0)+Number(games?.xp||0)+Number(duel?.xp||0)+Number(battle?.xp||0));
   // Strictly merit-based: 0 coins if student hasn't completed tests or homework!
   const testCoins = Number(tst?.test_coins || 0);
   const hwCoins = Number(hw?.hw_coins || 0);
-  const baseEarned = testCoins + hwCoins + Number(games?.coins||0)+Number(duel?.coins||0)+Number(journalCoins?.coins||0);
+  const baseEarned = testCoins + hwCoins + Number(games?.coins||0)+Number(duel?.coins||0)+Number(journalCoins?.coins||0)+Number(battle?.coins||0);
   return { xp, baseEarned };
 }
 

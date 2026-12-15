@@ -20,6 +20,7 @@ import { assignmentsPublic } from "./assignments";
 import { studentCabinetRoutes } from "./student-cabinet";
 import { parentApp } from "./parent-app";
 import { studentDuelRoutes } from "./student-duels";
+import { teamBattleStudent } from "./team-battles";
 import {
   fail,
   first,
@@ -200,6 +201,7 @@ app.route("/api/v2/public/assignments", assignmentsPublic);
 app.route("/api/v2/student-cabinet", studentCabinetRoutes);
 app.route("/api/v2/parent-app", parentApp);
 app.route("/api/v2/student-duels", studentDuelRoutes);
+app.route("/api/v2/team-battles", teamBattleStudent);
 app.get("/api/v2/app/bilimuz.apk", async (c) => {
   const obj = await c.env.FILES.get("app/BilimUZ.apk");
   if (!obj) fail("Android ilova hali yuklanmagan. Tez orada qo‘shiladi.", 404);

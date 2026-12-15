@@ -69,7 +69,9 @@
     "game_reward_ledger",
     "duel_reward_ledger",
     "lesson_coin_awards",
-    "duel_question_permissions"
+    "duel_question_permissions",
+    "team_battles",
+    "team_battle_members"
   ],
   "excluded": [
     "sessions",

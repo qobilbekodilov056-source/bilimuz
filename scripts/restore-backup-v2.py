@@ -35,7 +35,8 @@ try:
         "Unsupported backup format"
     )
 
-    pre_duel_rewards = [t for t in included if t not in {"duel_reward_ledger", "lesson_coin_awards", "duel_question_permissions"}]
+    pre_team_battles = [t for t in included if t not in {"team_battles", "team_battle_members"}]
+    pre_duel_rewards = [t for t in pre_team_battles if t not in {"duel_reward_ledger", "lesson_coin_awards", "duel_question_permissions"}]
     pre_game_rewards = [t for t in pre_duel_rewards if t != "game_reward_ledger"]
     pre_lesson_points = [t for t in pre_game_rewards if not t.startswith("lesson_")]
     pre_smart_tuition = [t for t in pre_lesson_points if not t.startswith("tuition_")]
@@ -50,7 +51,7 @@ try:
     pre_textbooks = [t for t in pre_practice if t not in {"teacher_textbooks", "teacher_textbook_groups"}]
     legacy_included = [t for t in pre_textbooks if t != "teacher_trials"]
     require(
-        backup["included_tables"] in [included, pre_duel_rewards, pre_game_rewards, pre_lesson_points, pre_smart_tuition, pre_notices, pre_tuition, pre_photo, pre_parent, pre_duels, pre_practice, pre_textbooks, legacy_included],
+        backup["included_tables"] in [included, pre_team_battles, pre_duel_rewards, pre_game_rewards, pre_lesson_points, pre_smart_tuition, pre_notices, pre_tuition, pre_photo, pre_parent, pre_duels, pre_practice, pre_textbooks, legacy_included],
         "Included table mismatch"
     )
 
