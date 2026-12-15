@@ -44,6 +44,7 @@ type ChatMessage = {
   senderRole: string;
   senderBadge?: string;
   verified?: boolean;
+  battleId?: string;
   text: string;
   ts: number;
   replyTo?: {
@@ -104,7 +105,7 @@ function fmtDay(ts: number): string {
   }).format(d);
 }
 
-export function ChatPage({ studioMode = false, cabinetMode = false, parentMode = false }: { studioMode?: boolean; cabinetMode?: boolean; parentMode?: boolean }) {
+export function ChatPage({ studioMode = false, cabinetMode = false, parentMode = false,onBattleJoin }: { studioMode?: boolean; cabinetMode?: boolean; parentMode?: boolean; onBattleJoin?:(id:string)=>void }) {
   const { code: paramCode } = useParams();
   const toast = useToast();
 
@@ -636,7 +637,7 @@ export function ChatPage({ studioMode = false, cabinetMode = false, parentMode =
                                 <span>{m.replyTo.text}</span>
                               </div>
                             )}
-                            <div className="chat-bubble-text">{m.text}</div>
+                            <div className="chat-bubble-text">{m.verified&&m.battleId?<div className="battle-invite"><strong>TEAM BATTLE</strong><span>{m.text}</span>{onBattleJoin&&<button type="button" className="btn primary" onClick={()=>onBattleJoin(m.battleId!)}>Jangga qo‘shilish</button>}</div>:m.text}</div>
                             <div className="chat-bubble-foot">
                               <span>{fmtTime(m.ts)}</span>
                             </div>

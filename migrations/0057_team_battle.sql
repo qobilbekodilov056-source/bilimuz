@@ -14,7 +14,7 @@ CREATE TABLE team_battles (
  created_ms INTEGER NOT NULL, expires_ms INTEGER NOT NULL, started_ms INTEGER, completed_ms INTEGER,
  questions_json TEXT, winner TEXT CHECK(winner IN ('red','blue','draw')),
  UNIQUE(tenant_id,id),
- FOREIGN KEY(tenant_id,group_id) REFERENCES groups(tenant_id,id) ON DELETE CASCADE,
+ -- group_id is an audience snapshot: group deletion must not erase earned rewards.
  CHECK(host_kind='teacher' OR (team_size<=10 AND xp_pool=0 AND coin_pool=0 AND loser_xp=0 AND loser_coins=0)),
  CHECK(host_kind='student' OR ((xp_pool>0 OR coin_pool>0) AND xp_pool%team_size=0 AND coin_pool%team_size=0
    AND (xp_pool>0 OR loser_xp=0) AND (coin_pool>0 OR loser_coins=0)

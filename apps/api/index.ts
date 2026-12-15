@@ -20,7 +20,7 @@ import { assignmentsPublic } from "./assignments";
 import { studentCabinetRoutes } from "./student-cabinet";
 import { parentApp } from "./parent-app";
 import { studentDuelRoutes } from "./student-duels";
-import { teamBattleStudent } from "./team-battles";
+import { teamBattleStudent, finalizeExpiredTeamBattles } from "./team-battles";
 import {
   fail,
   first,
@@ -559,6 +559,7 @@ export default {
     ctx.waitUntil(
       (async () => {
         await finalizeExpired(env);
+        await finalizeExpiredTeamBattles(env).catch(()=>console.warn("TEAM_BATTLE_SETTLEMENT_FAILED"));
         await settleTuitionPrizes(env).catch(()=>console.warn("TUITION_PRIZE_SETTLEMENT_FAILED"));
         await generateMonthlyTuition(env).catch(()=>console.warn("TUITION_AUTOMATION_CYCLE_FAILED"));
         await applyTuitionPrizes(env).catch(()=>console.warn("TUITION_PRIZE_APPLICATION_FAILED"));

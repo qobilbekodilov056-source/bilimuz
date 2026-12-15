@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { questionSchema, type Question } from "../../packages/shared/schema";
 import { body, fail, first, id, json, rate, rows, stmt } from "./core";
-import type { AppEnv, Ctx, Row } from "./types";
+import type { AppEnv, Ctx, Row, Bindings } from "./types";
 import { cabinetSession } from "./student-cabinet";
 import { approvedQuestionBank } from "./approved-question-bank";
 
@@ -47,13 +47,13 @@ function requireHost(a:Actor,b:Battle){if(!host(a,b))fail("Faqat host boshqaradi
 async function members(c:Ctx,b:Battle){
  return rows<Member>(c.env.DB,"SELECT m.*,s.name FROM team_battle_members m JOIN students s ON s.tenant_id=m.tenant_id AND s.id=m.student_id WHERE m.tenant_id=? AND m.battle_id=? ORDER BY m.team,m.joined_ms,m.student_id",b.tenant_id,b.id);
 }
-async function settle(c:Ctx,b:Battle){
+async function settle(db:D1Database,b:Battle){
  const t=Date.now();
- if(b.status==="lobby"&&b.expires_ms<=t){await stmt(c.env.DB,"UPDATE team_battles SET status='cancelled' WHERE tenant_id=? AND id=? AND status='lobby' AND expires_ms<=?",b.tenant_id,b.id,t).run();return;}
+ if(b.status==="lobby"&&b.expires_ms<=t){await stmt(db,"UPDATE team_battles SET status='cancelled' WHERE tenant_id=? AND id=? AND status='lobby' AND expires_ms<=?",b.tenant_id,b.id,t).run();return;}
  if(b.status!=="running")return;
  // One conditional write checks readiness of settlement and computes the winner
  // using only persisted, server-scored answers and server timestamps.
- await stmt(c.env.DB,`UPDATE team_battles AS b SET status='completed',completed_ms=?,
+ await stmt(db,`UPDATE team_battles AS b SET status='completed',completed_ms=?,
  winner=CASE
  WHEN (SELECT COUNT(*) FROM team_battle_members m WHERE m.tenant_id=b.tenant_id AND m.battle_id=b.id AND m.team='red')<>b.team_size OR
       (SELECT COUNT(*) FROM team_battle_members m WHERE m.tenant_id=b.tenant_id AND m.battle_id=b.id AND m.team='blue')<>b.team_size THEN 'draw'
@@ -64,8 +64,12 @@ async function settle(c:Ctx,b:Battle){
  WHEN (SELECT SUM(CASE WHEN team='red' THEN 1 ELSE -1 END*(COALESCE(submitted_ms,b.expires_ms)-b.started_ms)) FROM team_battle_members m WHERE m.tenant_id=b.tenant_id AND m.battle_id=b.id)>0 THEN 'blue' ELSE 'draw' END
  WHERE tenant_id=? AND id=? AND status='running' AND (expires_ms<=? OR NOT EXISTS(SELECT 1 FROM team_battle_members m WHERE m.tenant_id=b.tenant_id AND m.battle_id=b.id AND m.submitted_ms IS NULL))`,t,b.tenant_id,b.id,t).run();
 }
+export async function finalizeExpiredTeamBattles(env:Bindings){
+ const expired=await rows<Battle>(env.DB,"SELECT * FROM team_battles WHERE status IN ('lobby','running') AND expires_ms<=? ORDER BY expires_ms LIMIT 100",Date.now());
+ for(const b of expired)await settle(env.DB,b);
+}
 async function detail(c:Ctx,a:Actor,b:Battle){
- await settle(c,b);b=await find(c,a,b.id);
+ await settle(c.env.DB,b);b=await find(c,a,b.id);
  const ms=await members(c,b),me=ms.find(m=>m.student_id===a.id);
  const show=b.status==="running"&&!!me&&me.submitted_ms===null&&Date.now()>=Number(b.started_ms)&&Date.now()<b.expires_ms;
  const qs=show?(JSON.parse(b.questions_json||"[]") as Question[]).map((q,i)=>({position:i,title:q.title,kind:q.kind,code:q.code,options:q.options})):[];
@@ -78,7 +82,7 @@ async function list(c:Ctx,a:Actor){
  const t=Date.now();
  // Opportunistically finalize expired rooms even if no one remains in the lobby.
  const expired=await rows<Battle>(c.env.DB,"SELECT * FROM team_battles WHERE tenant_id=? AND status IN ('lobby','running') AND expires_ms<=? AND (?='teacher' OR group_id IS NULL OR group_id=?) LIMIT 30",a.tenant_id,t,a.kind,a.group_id);
- for(const b of expired)await settle(c,b);
+ for(const b of expired)await settle(c.env.DB,b);
  const items=await rows(c.env.DB,`SELECT ${fields},(SELECT COUNT(*) FROM team_battle_members m WHERE m.tenant_id=team_battles.tenant_id AND m.battle_id=team_battles.id) member_count FROM team_battles WHERE tenant_id=? AND (?='teacher' OR group_id IS NULL OR group_id=?) ORDER BY CASE WHEN status IN ('lobby','running') THEN 0 ELSE 1 END,created_ms DESC LIMIT 40`,a.tenant_id,a.kind,a.group_id);
  return c.json({items});
 }

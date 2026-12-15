@@ -36,6 +36,7 @@ import { api, ApiError } from "./api";
 import { Challenge } from "./pages-auth";
 import { ChatPage } from "./pages-chat";
 import { StudentDuelPanel } from "./student-duel-panel";
+import { TeamBattlePanel } from "./team-battle-panel";
 import { useStudentNoticeSound } from "./student-notice-sound";
 import { StudentProfileAvatar,StudentPhotoDialog } from "./student-profile-photo";
 import "./student-workspace.css";
@@ -278,6 +279,8 @@ export function StudentCabinetPage() {
   const [tab, setTab] = useState<NavTab>("dashboard");
   const [duelOpponent,setDuelOpponent]=useState("");
   const [duelId,setDuelId]=useState("");
+  const [arenaMode,setArenaMode]=useState<"duel"|"team">("duel");
+  const [teamBattleId,setTeamBattleId]=useState("");
   const [activeGame, setActiveGame] = useState<any>(null);
   useEffect(() => {
     if (typeof window !== "undefined" && window.location.hash === "#daily-quests") {
@@ -535,7 +538,7 @@ export function StudentCabinetPage() {
                   key={id}
                   type="button"
                   className={active ? "mg-nav-item is-active" : "mg-nav-item"}
-                  onClick={() => {if(id==="duel"){setDuelOpponent("");setDuelId("");} if(id==="rating")lbData.reload();setTab(id);}}
+                  onClick={() => {if(id==="duel"){setDuelOpponent("");setDuelId("");setTeamBattleId("");setArenaMode("duel");} if(id==="rating")lbData.reload();setTab(id);}}
                 >
                   <span className="mg-nav-orb">
                     <Icon size={17} />
@@ -639,10 +642,10 @@ export function StudentCabinetPage() {
           </header>
 
           {tab === "duel" ? (
-            <main className="student-duel-workspace"><StudentDuelPanel key={session?.student_id+":"+duelOpponent+":"+duelId} studentId={session?.student_id||""} initialOpponent={duelOpponent} initialDuel={duelId} onRankChange={()=>{lbData.reload();shopData.reload();}}/></main>
+            <main className="student-duel-workspace"><div className="battle-mode-switch"><button className={"btn "+(arenaMode==="duel"?"primary":"secondary")} onClick={()=>setArenaMode("duel")}>1v1 Duel</button><button className={"btn "+(arenaMode==="team"?"primary":"secondary")} onClick={()=>setArenaMode("team")}>Team Battle</button></div>{arenaMode==="team"?<TeamBattlePanel initialId={teamBattleId} onRewards={()=>{lbData.reload();shopData.reload();}}/>:<StudentDuelPanel key={session?.student_id+":"+duelOpponent+":"+duelId} studentId={session?.student_id||""} initialOpponent={duelOpponent} initialDuel={duelId} onRankChange={()=>{lbData.reload();shopData.reload();}}/>}</main>
           ) : tab === "chat" ? (
             <main className="student-chat-workspace" aria-label="Kabinetdagi guruh chati">
-              <ChatPage key={session?.student_id} cabinetMode />
+              <ChatPage key={session?.student_id} cabinetMode onBattleJoin={id=>{setTeamBattleId(id);setArenaMode("team");setTab("duel");}} />
             </main>
           ) : loadingAny ? (
             <div style={{ padding: 40 }}><Busy /></div>
@@ -912,7 +915,7 @@ export function StudentCabinetPage() {
 
                 {/* VIEW 5: GURUH REYTINGI (TOP-10) */}
                 {tab === "rating" && (
-                  <GamingRanking key={session!.student_id} studentId={session!.student_id} photoVersion={session?.photo_version??null} xpRows={lb?.top10||[]} onPhoto={()=>setPhotoOpen(true)} onDuel={id=>{setDuelId("");setDuelOpponent(id);setTab("duel");}}>
+                  <GamingRanking key={session!.student_id} studentId={session!.student_id} photoVersion={session?.photo_version??null} xpRows={lb?.top10||[]} onPhoto={()=>setPhotoOpen(true)} onDuel={id=>{setDuelId("");setDuelOpponent(id);setArenaMode("duel");setTab("duel");}}>
                   {lbData.loading ? <Busy /> : !lb?.top10?.length ? (
                     <div className="mg-card"><Empty title="Reyting hali shakllanmagan" text="Testlar va vazifalar bajarilgani sari Top-10 reyting shu yerda chiqadi." /></div>
                   ) : (
@@ -958,7 +961,7 @@ export function StudentCabinetPage() {
                                           {r.is_me && <span className="mg-mini-badge is-green">Siz</span>}
                                           {r.champion && <span className="duel-champion"><Trophy size={12}/> Oliy daraja</span>}
                                           {r.duel_pending && <span className="duel-status">Duel mumkin</span>}
-                                          {canDuel&&<button type="button" className="btn secondary tiny" onClick={()=>{setDuelId("");setDuelOpponent(r.id);setTab("duel");}}><Swords size={14}/> Duel</button>}
+                                          {canDuel&&<button type="button" className="btn secondary tiny" onClick={()=>{setDuelId("");setDuelOpponent(r.id);setArenaMode("duel");setTab("duel");}}><Swords size={14}/> Duel</button>}
                                         </div>
                                       </div>
                                     </div>
@@ -1218,7 +1221,7 @@ export function StudentCabinetPage() {
         <div className="student-sound-settings"><span>{sound.enabled?(sound.ready?"Ovoz yoqilgan":"Ovoz yoqilgan · brauzer ruxsati uchun sinov tugmasini bosing."):"Ovoz o‘chirilgan"}</span><button type="button" className="btn secondary tiny" disabled={!sound.enabled} onClick={()=>void sound.preview()}><Volume2 size={14}/> Ovozni sinash</button></div>
         {noticeError && <p className="muted" role="status">Yangilashda xatolik. Aloqa tiklanganda qayta uriniladi.</p>}
         {!chatAvailable && <p className="muted">Guruh chati bildirishnomalari hozir mavjud emas.</p>}
-        {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")setTab("chat");else if(n.kind==="duel"){setDuelOpponent("");setDuelId(n.id.split(":")[1]||"");setTab("duel");}else if(n.kind==="lesson")setTab("rating");else setTab("hw");}}>
+        {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")setTab("chat");else if(n.kind==="duel"){setDuelOpponent("");setDuelId(n.id.split(":")[1]||"");setArenaMode("duel");setTab("duel");}else if(n.kind==="lesson")setTab("rating");else setTab("hw");}}>
           {n.kind==="chat"?<MessageCircle size={19}/>:n.kind==="duel"?<Swords size={19}/>:n.kind==="grade"?<CheckCircle2 size={19}/>:<ClipboardList size={19}/>}<span><strong>{n.title}</strong><small>{n.detail}</small><small>{fmtDateTime(n.ts)}</small></span>{!readIds.includes(n.id)&&<span className="student-notice-dot" aria-label="O‘qilmagan"/>}</button>)}</div>}
       </Modal>}
       {photoOpen&&session&&<StudentPhotoDialog key={session.student_id} studentId={session.student_id} version={session.photo_version??null} shared={session.photo_shared??false} close={()=>setPhotoOpen(false)} onChange={(version,shared)=>setSession(current=>current?{...current,photo_version:version,photo_shared:shared}:current)}/> }
