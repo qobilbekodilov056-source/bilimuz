@@ -2806,7 +2806,7 @@ describe("Store consent, Owner moderation and operations", () => {
       BACKUP_ENCRYPTION_KEY:key,
     },2);
 
-    expect(Object.keys(backup.table_counts)).toHaveLength(72);
+    expect(Object.keys(backup.table_counts)).toHaveLength(73);
     for(const table of ["tuition_automation_rules","tuition_payment_audit","tuition_prizes","duel_reward_ledger","lesson_coin_awards","duel_question_permissions"])expect(backup.table_counts).toHaveProperty(table);
     expect(backup.table_counts.parent_notice_events).toBe(0);
     expect(backup.table_counts.tenant_plans).toBe(2);
@@ -2881,7 +2881,7 @@ describe("Store consent, Owner moderation and operations", () => {
       const report = JSON.parse(result.stdout);
 
       expect(report.ok).toBe(true);
-      expect(report.restored_tables).toBe(72);
+      expect(report.restored_tables).toBe(73);
       expect(report.restored_triggers).toBe(20);
       expect(report.exact_content_match).toBe(true);
       expect(report.foreign_key_errors).toBe(0);
@@ -5023,6 +5023,13 @@ describe("MEGA01 student credentials", () => {
     expect(created.status, created.text).toBe(201);
     const {id: sid, student_code: code} = created.data;
     expect(code).toMatch(/^[A-F0-9]{32}$/);
+    const alias=created.data.login_code;
+    expect(alias).toMatch(/^[A-Z][0-9]{5}$/);
+    expect((await request({},"student-cabinet/login",{method:"POST",data:{code:alias}})).status).toBe(401);
+    const shortLogin=await request({},"student-cabinet/login",{method:"POST",data:{code:alias,turnstile_token:"test:student-cabinet"}});
+    expect(shortLogin.status,shortLogin.text).toBe(200);
+    expect(shortLogin.data.student_id).toBe(sid);
+    expect((await request({},"public/assignments/student/"+alias)).status).toBe(404);
     const forged = await request(a, "teacher/students/"+sid, {method:"PUT",data:{name:"Mega Student",student_code:"A12345"}});
     expect(forged.status).toBe(422);
     const before = await request({}, "public/assignments/student/"+code);
@@ -5032,6 +5039,7 @@ describe("MEGA01 student credentials", () => {
     const current = await h.db.prepare("SELECT student_code FROM students WHERE id=?").bind(sid).first();
     expect(current.student_code).toMatch(/^[A-F0-9]{32}$/);
     expect(current.student_code).not.toBe(code);
+    expect((await request({},"student-cabinet/login",{method:"POST",data:{code:alias,turnstile_token:"test:student-cabinet"}})).status).toBe(401);
     expect((await request({}, "public/assignments/student/"+code)).status).toBe(404);
     expect((await request({}, "public/assignments/student/"+current.student_code)).status).toBe(200);
   });

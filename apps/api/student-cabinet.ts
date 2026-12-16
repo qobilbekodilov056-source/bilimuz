@@ -53,12 +53,16 @@ studentCabinetRoutes.post("/login",async c=>{
     if (!d.turnstile_token) fail("Xavfsizlik tekshiruvidan o‘ting",401);
     await turnstile(c,d.turnstile_token,"student-cabinet");
   }
-  const st=await find(c,code);
+  // Short aliases are only resolved at the challenged cabinet login boundary.
+  const matches=legacy?await rows(c.env.DB,`SELECT s.id,s.tenant_id,s.group_id,s.student_code FROM students s JOIN tenants t ON t.id=s.tenant_id WHERE UPPER(REPLACE(REPLACE(s.student_code,'-',''),' ',''))=? AND s.status='active' AND t.status='active'
+    UNION ALL SELECT s.id,s.tenant_id,s.group_id,s.student_code FROM student_login_codes l JOIN students s ON s.tenant_id=l.tenant_id AND s.id=l.student_id JOIN tenants t ON t.id=s.tenant_id WHERE l.code=? AND s.status='active' AND t.status='active' LIMIT 2`,code,code):[];
+  const st=legacy?(matches.length===1?matches[0]:null):await find(c,code);
   if (!st) { await invalidStudentLookup(c); fail("O‘quvchi kodi tasdiqlanmadi",401); }
   const ts=now(), exp=ts+STUDENT_CABINET_TTL;
-  const jwt=await new SignJWT({tenant:st.tenant_id,codeHash:await digest(code)}).setProtectedHeader({alg:"HS256"}).setIssuer("bilimuz-student-cabinet").setAudience("bilimuz-student-cabinet").setSubject(st.id).setIssuedAt(ts).setExpirationTime(exp).sign(await key(c));
+  const canonical=normalize(String(st.student_code));
+  const jwt=await new SignJWT({tenant:st.tenant_id,codeHash:await digest(canonical)}).setProtectedHeader({alg:"HS256"}).setIssuer("bilimuz-student-cabinet").setAudience("bilimuz-student-cabinet").setSubject(st.id).setIssuedAt(ts).setExpirationTime(exp).sign(await key(c));
   setCookie(c,COOKIE,jwt,{...cookieOptions(c),maxAge:STUDENT_CABINET_TTL});
-  return c.json({student_id:st.id,code,expires_at:exp});
+  return c.json({student_id:st.id,code:canonical,expires_at:exp});
 });
 studentCabinetRoutes.get("/session",async c=>{
   const s=await cabinetSession(c);

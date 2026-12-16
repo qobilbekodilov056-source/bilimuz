@@ -1128,12 +1128,12 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
                 className="btn secondary"
                 disabled={busy}
                 onClick={async () => {
-                  if (!confirm("Eski formatdagi barcha o‘quvchilarga 32 belgili xavfsiz kod berilsinmi? Eski havolalar ishlamaydi; yangi kodlarni o‘quvchilarga tarqating.")) return;
+                  if (!confirm("32 belgili kodli faol o‘quvchilarga qisqa kabinet kodi yaratilsinmi? Mavjud kodlar va ota-ona havolalari saqlanadi.")) return;
                   setBusy(true);
                   try {
                     const res = await api(base + "/students/upgrade-codes", { method: "POST", data: {} });
                     result.reload();
-                    toast(res.updated ? `${res.updated} ta o‘quvchi kodi yangilandi` : "Barcha kodlar allaqachon yangi formatda");
+                    toast(res.updated ? `${res.updated} ta o‘quvchi kodi yangilandi` : "Barcha faol o‘quvchilarda qisqa kod mavjud");
                   } catch (e) {
                     setError(e);
                   } finally {
@@ -1141,7 +1141,7 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
                   }
                 }}
               >
-                Eski kodlarni yangilash
+                Qisqa kodlarni yaratish
               </button>
             )}
             <button
@@ -1189,7 +1189,7 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
                         {r.status === "archived" && <Pill>Arxiv</Pill>}
                       </div>
                     </td>
-                    <td>{students ? r.student_code : r.description || "—"}</td>
+                    <td>{students ? <span>{r.login_code||r.student_code} <button type="button" className="btn secondary tiny" onClick={async()=>{try{await navigator.clipboard.writeText(r.login_code||r.student_code);toast("Kod nusxalandi");}catch{toast("Nusxalashda xatolik");}}}>Nusxa</button></span> : r.description || "—"}</td>
                     <td>
                       {students ? r.group_name || "Guruhsiz" : r.student_count}
                     </td>
@@ -1269,8 +1269,9 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
                 <div className="field">
                   <label htmlFor={studentCodeId}>O‘quvchi kodi</label>
                   <div style={{ display: "flex", gap: 8 }}>
-                    <input id={studentCodeId} name="student_code"
-                      value={edit._codeRecovered ? "__rotate__" : edit.student_code || ""}
+                    <input type="hidden" name="student_code" value={edit._codeRecovered?"__rotate__":edit.student_code||""}/>
+                    <input id={studentCodeId}
+                      value={edit._codeRecovered ? "Saqlanganda yangi kod" : edit.login_code || edit.student_code || ""}
                       readOnly
                       placeholder="Saqlanganda server yaratadi"
                       style={{ flex: 1 }}
@@ -1285,7 +1286,7 @@ export function GroupsStudents({ students = false }: { students?: boolean }) {
                       >{edit._codeRecovered ? "Yangilash belgilandi" : "Kodni yangilash"}</button>
                     )}
                   </div>
-                  <small>Kodni faqat o‘quvchi yoki vakolatli ota-onaga bering.</small>
+                  <small>Qisqa kod kabinetga kirish uchun. Ota-onaga alohida havolani yuboring.</small>
                 </div>
                 <Field label="Guruh">
                   <select name="group_id" defaultValue={edit.group_id || ""}>

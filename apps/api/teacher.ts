@@ -491,7 +491,7 @@ teacher.get("/students", async (c) => {
   return c.json({
     items: await rows(
       c.env.DB,
-      "SELECT s.*,g.name group_name FROM students s LEFT JOIN groups g ON g.tenant_id=s.tenant_id AND g.id=s.group_id WHERE s.tenant_id=? ORDER BY s.created_at DESC LIMIT ? OFFSET ?",
+      "SELECT s.*,g.name group_name,COALESCE(l.code,s.student_code) login_code FROM students s LEFT JOIN groups g ON g.tenant_id=s.tenant_id AND g.id=s.group_id LEFT JOIN student_login_codes l ON l.tenant_id=s.tenant_id AND l.student_id=s.id WHERE s.tenant_id=? ORDER BY s.created_at DESC LIMIT ? OFFSET ?",
       c.get("principal").tenantId,
       limit,
       offset,
@@ -509,25 +509,29 @@ async function generateStudentCode(db: D1Database): Promise<string> {
   }
   return fail("Xavfsiz kod yaratilmadi. Qayta urinib ko‘ring.", 503);
 }
+async function generateShortLoginCode(db:D1Database):Promise<string>{
+  const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZ",space=2600000,limit=Math.floor(0x100000000/space)*space;
+  for(let i=0;i<30;i++){
+    let n:number;do{n=crypto.getRandomValues(new Uint32Array(1))[0];}while(n>=limit);
+    n%=space;
+    const code=alphabet[Math.floor(n/100000)]+String(n%100000).padStart(5,"0");
+    if(!await first(db,"SELECT 1 ok FROM student_login_codes WHERE code=? UNION ALL SELECT 1 ok FROM students WHERE UPPER(REPLACE(REPLACE(student_code,'-',''),' ',''))=? LIMIT 1",code,code))return code;
+  }
+  return fail("Qisqa kod yaratilmadi. Qayta urinib ko‘ring.",503);
+}
 teacher.post("/students/upgrade-codes", async (c) => {
   const tid = c.get("principal").tenantId!;
   const list = await rows(
     c.env.DB,
-    "SELECT id, student_code FROM students WHERE tenant_id=?",
+    "SELECT s.id,s.student_code FROM students s LEFT JOIN student_login_codes l ON l.tenant_id=s.tenant_id AND l.student_id=s.id WHERE s.tenant_id=? AND s.status='active' AND l.student_id IS NULL",
     tid,
   );
   let updated = 0;
   for (const s of list) {
-    if (!/^[A-F0-9]{32}$/.test(String(s.student_code || ""))) {
-      const code = await generateStudentCode(c.env.DB);
-      await stmt(
-        c.env.DB,
-        "UPDATE students SET student_code=? WHERE tenant_id=? AND id=?",
-        code,
-        tid,
-        s.id,
-      ).run();
-      updated++;
+    if (/^[A-F0-9]{32}$/.test(String(s.student_code || ""))) {
+      const code = await generateShortLoginCode(c.env.DB);
+      const result=await stmt(c.env.DB,"INSERT INTO student_login_codes(tenant_id,student_id,code) VALUES(?,?,?) ON CONFLICT DO NOTHING",tid,s.id,code).run();
+      updated+=result.meta.changes;
     }
   }
   return c.json({ ok: true, updated });
@@ -537,19 +541,12 @@ teacher.post("/students", async (c) => {
   if (d.group_id) await scoped(c, "groups", d.group_id);
   const tid = c.get("principal").tenantId!;
   const sid = id();
-  const code = await generateStudentCode(c.env.DB);
-  await stmt(
-    c.env.DB,
-    "INSERT INTO students(id,tenant_id,group_id,student_code,name,note,created_at) VALUES(?,?,?,?,?,?,?)",
-    sid,
-    tid,
-    d.group_id,
-    code,
-    d.name,
-    d.note || "",
-    now(),
-  ).run();
-  return c.json({ id: sid, student_code: code }, 201);
+  const code = await generateStudentCode(c.env.DB),login_code=await generateShortLoginCode(c.env.DB);
+  await c.env.DB.batch([
+    stmt(c.env.DB,"INSERT INTO students(id,tenant_id,group_id,student_code,name,note,created_at) VALUES(?,?,?,?,?,?,?)",sid,tid,d.group_id,code,d.name,d.note||"",now()),
+    stmt(c.env.DB,"INSERT INTO student_login_codes(tenant_id,student_id,code) VALUES(?,?,?)",tid,sid,login_code)
+  ]);
+  return c.json({ id: sid, student_code: code,login_code }, 201);
 });
 teacher.put("/students/:id", async (c) => {
   const current = await scoped(c, "students", c.req.param("id"));
@@ -558,16 +555,13 @@ teacher.put("/students/:id", async (c) => {
     fail("Kodni faqat server orqali tiklash mumkin", 422);
   const nextCode = d.student_code === "__rotate__" ? await generateStudentCode(c.env.DB) : current.student_code;
   if (d.group_id) await scoped(c, "groups", d.group_id);
-  await stmt(
-    c.env.DB,
-    "UPDATE students SET group_id=?,student_code=?,name=?,note=? WHERE tenant_id=? AND id=?",
-    d.group_id,
-    nextCode,
-    d.name,
-    d.note || "",
-    c.get("principal").tenantId,
-    c.req.param("id"),
-  ).run();
+  const tid=c.get("principal").tenantId!,sid=c.req.param("id");
+  const changes=[stmt(c.env.DB,"UPDATE students SET group_id=?,student_code=?,name=?,note=? WHERE tenant_id=? AND id=?",d.group_id,nextCode,d.name,d.note||"",tid,sid)];
+  if(d.student_code==="__rotate__"){
+    const short=await generateShortLoginCode(c.env.DB);
+    changes.push(stmt(c.env.DB,"INSERT INTO student_login_codes(tenant_id,student_id,code) VALUES(?,?,?) ON CONFLICT(tenant_id,student_id) DO UPDATE SET code=excluded.code",tid,sid,short));
+  }
+  await c.env.DB.batch(changes);
   return c.json({ ok: true });
 });
 teacher.delete("/students/:id", async (c) => {
@@ -1941,6 +1935,7 @@ teacher.get("/account/export", async (c) => {
     "team_battle_members",
     "team_battle_settings",
     "team_battle_invites",
+    "student_login_codes",
   ] as const;
   const out: Record<string, Row[]> = {};
   for (const table of tables) {
