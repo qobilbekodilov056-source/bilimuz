@@ -98,6 +98,8 @@ studentCabinetRoutes.get("/notifications",async c=>{
   for(const d of duels){
     events.push({id:"duel:"+d.id+":"+d.status,kind:"duel",title:d.status==="invited"?"Duel taklifi":d.status==="completed"?"Duel yakunlandi":d.status==="ready"?"Duelga tayyorlaning":"Duel boshlandi",detail:String(d.opponent_name)+" · "+String(d.topic||d.subject),ts:Math.floor(Number(d.completed_ms||d.created_ms)/1000)});
   }
+  const invites=st.group_id?await rows(c.env.DB,`SELECT b.id,b.title,b.team_size,i.created_ms FROM team_battle_invites i JOIN team_battles b ON b.tenant_id=i.tenant_id AND b.id=i.battle_id WHERE i.tenant_id=? AND i.student_id=? AND i.declined_ms IS NULL AND b.status='lobby' AND b.expires_ms>? AND (b.group_id IS NULL OR b.group_id=?) AND NOT EXISTS(SELECT 1 FROM team_battle_members m WHERE m.tenant_id=i.tenant_id AND m.battle_id=i.battle_id AND m.student_id=i.student_id) ORDER BY i.created_ms DESC LIMIT 20`,st.tenant_id,st.id,Date.now(),st.group_id):[];
+  for(const i of invites)events.push({id:"team-battle-invite:"+i.id,kind:"team-battle",title:"Jamoaviy jang taklifi",detail:String(i.title)+" · "+i.team_size+"v"+i.team_size,ts:Math.floor(Number(i.created_ms)/1000)});
   let chat_available=false;
   try {
     if (st.group_id && chatReady(c.env,await settings(c.env)) && await hasTeacherFeature(c.env.DB,st.tenant_id,"group_chat")) {

@@ -93,6 +93,36 @@ async function list(c:Ctx,a:Actor){
  const items=await rows(c.env.DB,`SELECT ${fields},(SELECT COUNT(*) FROM team_battle_members m WHERE m.tenant_id=team_battles.tenant_id AND m.battle_id=team_battles.id) member_count FROM team_battles WHERE tenant_id=? AND (?='teacher' OR group_id IS NULL OR group_id=?) ORDER BY CASE WHEN status IN ('lobby','running') THEN 0 ELSE 1 END,created_ms DESC LIMIT 40`,a.tenant_id,a.kind,a.group_id);
  return c.json({items,student_creation_enabled:await studentCreationEnabled(c.env.DB,a.tenant_id)});
 }
+async function invitees(c:Ctx,a:Actor,b:Battle){
+ requireHost(a,b);
+ if(b.status!=="lobby"||b.expires_ms<=Date.now())fail("Lobby faol emas",409);
+ const items=await rows(c.env.DB,`SELECT s.id,s.name,g.name group_name,
+ CASE WHEN m.student_id IS NOT NULL THEN 'joined' WHEN i.declined_ms IS NOT NULL THEN 'declined' WHEN i.student_id IS NOT NULL THEN 'invited' ELSE 'available' END status
+ FROM students s JOIN groups g ON g.tenant_id=s.tenant_id AND g.id=s.group_id
+ LEFT JOIN team_battle_invites i ON i.tenant_id=s.tenant_id AND i.student_id=s.id AND i.battle_id=?
+ LEFT JOIN team_battle_members m ON m.tenant_id=s.tenant_id AND m.student_id=s.id AND m.battle_id=?
+ WHERE s.tenant_id=? AND s.status='active' AND (? IS NULL OR s.group_id=?) AND (?='teacher' OR s.id<>?) ORDER BY g.name,s.name,s.id LIMIT 2500`,b.id,b.id,a.tenant_id,b.group_id,b.group_id,a.kind,a.id);
+ return c.json({items});
+}
+async function inviteStudent(c:Ctx,a:Actor,b:Battle){
+ requireHost(a,b);await rate(c,"team-battle-invite",45,60,a.id);
+ const d=await body(c,z.object({student_id:ID}).strict()),t=Date.now();
+ const r=await stmt(c.env.DB,`INSERT INTO team_battle_invites(tenant_id,battle_id,student_id,created_ms)
+ SELECT b.tenant_id,b.id,s.id,? FROM team_battles b JOIN students s ON s.tenant_id=b.tenant_id
+ WHERE b.tenant_id=? AND b.id=? AND b.status='lobby' AND b.expires_ms>? AND s.id=? AND s.status='active' AND s.group_id IS NOT NULL
+ AND (b.group_id IS NULL OR s.group_id=b.group_id) AND (b.host_kind='teacher' OR s.id<>b.host_id)
+ AND (SELECT COUNT(*) FROM team_battle_members m WHERE m.tenant_id=b.tenant_id AND m.battle_id=b.id)<b.team_size*2
+ AND NOT EXISTS(SELECT 1 FROM team_battle_members m WHERE m.tenant_id=b.tenant_id AND m.battle_id=b.id AND m.student_id=s.id)
+ ON CONFLICT(tenant_id,battle_id,student_id) DO NOTHING`,t,a.tenant_id,b.id,t,d.student_id).run();
+ if(r.meta.changes!==1)fail("Taklif mavjud yoki o‘quvchi/lobby mos emas",409);
+ return c.json({ok:true},201);
+}
+async function declineInvite(c:Ctx,a:Actor,b:Battle){
+ await body(c,empty);
+ const r=await stmt(c.env.DB,"UPDATE team_battle_invites SET declined_ms=? WHERE tenant_id=? AND battle_id=? AND student_id=? AND declined_ms IS NULL",Date.now(),a.tenant_id,b.id,a.id).run();
+ if(r.meta.changes!==1)fail("Taklif topilmadi",404);
+ return c.json({ok:true});
+}
 async function create(c:Ctx,a:Actor){
  await rate(c,"team-battle-create",5,600,a.id);
  const d=await body(c,createSchema);
@@ -177,9 +207,12 @@ for(const [router,isTeacher] of [[teamBattleStudent,false],[teamBattleTeacher,tr
  router.get("/",async c=>list(c,await actor(c,isTeacher)));
  router.post("/",async c=>create(c,await actor(c,isTeacher)));
  router.get("/:id",async c=>{const a=await actor(c,isTeacher);return detail(c,a,await find(c,a,ID.parse(c.req.param("id"))));});
+ router.get("/:id/invitees",async c=>{const a=await actor(c,isTeacher);return invitees(c,a,await find(c,a,ID.parse(c.req.param("id"))));});
+ router.post("/:id/invite",async c=>{const a=await actor(c,isTeacher);return inviteStudent(c,a,await find(c,a,ID.parse(c.req.param("id"))));});
  router.post("/:id/start",async c=>{const a=await actor(c,isTeacher);return start(c,a,await find(c,a,ID.parse(c.req.param("id"))));});
  router.post("/:id/cancel",async c=>{const a=await actor(c,isTeacher);return cancel(c,a,await find(c,a,ID.parse(c.req.param("id"))));});
 }
+teamBattleStudent.post("/:id/decline-invite",async c=>{const a=await actor(c,false);return declineInvite(c,a,await find(c,a,ID.parse(c.req.param("id"))));});
 teamBattleStudent.post("/:id/join",async c=>{const a=await actor(c,false);return join(c,a,await find(c,a,ID.parse(c.req.param("id"))));});
 teamBattleStudent.post("/:id/ready",async c=>{const a=await actor(c,false);return ready(c,a,await find(c,a,ID.parse(c.req.param("id"))));});
 teamBattleStudent.post("/:id/leave",async c=>{const a=await actor(c,false);return leave(c,a,await find(c,a,ID.parse(c.req.param("id"))));});

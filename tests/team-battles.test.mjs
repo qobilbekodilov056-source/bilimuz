@@ -59,3 +59,21 @@ it("honors teacher creation toggle, keeps teacher tournaments available and prev
  const room=await call(teacher,staff,"POST",{...prop,coin_pool:100,loser_coins:50});expect(room.status,room.text).toBe(201);
  expect((await call(players[1],root+"/"+room.data.id+"/join","POST",{team:"blue"})).status).toBe(409);
 },60000);
+
+it("delivers individual lobby invitations only to intended students and lets them decline or join",async()=>{
+ const room=await call(teacher,staff,"POST",{title:"Private invitation",team_size:2,question_count:5,coin_pool:100,loser_coins:25});expect(room.status,room.text).toBe(201);
+ const p=root+"/"+room.data.id,t=staff+"/"+room.data.id;
+ const list=await call(teacher,t+"/invitees");expect(list.status,list.text).toBe(200);expect(list.data.items.map(x=>x.id)).toContain(players[1].id);expect(list.data.items.map(x=>x.id)).not.toContain(outsider.id);
+ expect((await call(players[0],p+"/invite","POST",{student_id:players[1].id})).status).toBe(403);
+ expect((await call(teacher,t+"/invite","POST",{student_id:outsider.id})).status).toBe(409);
+ expect((await call(teacher,t+"/invite","POST",{student_id:players[1].id})).status).toBe(201);
+ expect((await call(teacher,t+"/invite","POST",{student_id:players[1].id})).status).toBe(409);
+ const notice="team-battle-invite:"+room.data.id;
+ expect((await call(players[1],"/api/v2/student-cabinet/notifications")).data.items.some(n=>n.id===notice)).toBe(true);
+ expect((await call(players[2],"/api/v2/student-cabinet/notifications")).data.items.some(n=>n.id===notice)).toBe(false);
+ expect((await call(players[1],p+"/decline-invite","POST",{})).status).toBe(200);
+ expect((await call(players[1],"/api/v2/student-cabinet/notifications")).data.items.some(n=>n.id===notice)).toBe(false);
+ expect((await call(teacher,t+"/invite","POST",{student_id:players[2].id})).status).toBe(201);
+ expect((await call(players[2],p+"/join","POST",{team:"red"})).status).toBe(200);
+ expect((await call(players[2],"/api/v2/student-cabinet/notifications")).data.items.some(n=>n.id===notice)).toBe(false);
+},60000);

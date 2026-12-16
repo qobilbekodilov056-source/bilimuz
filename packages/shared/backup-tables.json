@@ -72,7 +72,8 @@
     "duel_question_permissions",
     "team_battles",
     "team_battle_members",
-    "team_battle_settings"
+    "team_battle_settings",
+    "team_battle_invites"
   ],
   "excluded": [
     "sessions",
