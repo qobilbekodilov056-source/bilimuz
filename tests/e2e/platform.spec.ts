@@ -218,11 +218,15 @@ test("teacher dashboard, question editor, groups and student form work against r
     .click();
   const createdStudent = await studentSaved;
   expect(createdStudent.status(), "Student creation API").toBe(201);
-  const { student_code } = await createdStudent.json();
+  const { student_code, login_code } = await createdStudent.json();
   expect(student_code).toMatch(/^[A-F0-9]{32}$/);
+  expect(login_code).toMatch(/^[A-Z][0-9]{5}$/);
   const row = page.getByRole("row").filter({ hasText: "Brauzer Student" });
   await expect(row).toBeVisible();
-  await expect(row.getByRole("cell", { name: student_code, exact: true })).toBeVisible();
+  const codeCell = row.getByRole("cell").filter({hasText:login_code});
+  await expect(codeCell).toBeVisible();
+  await expect(codeCell.getByRole("button",{name:"Nusxa",exact:true})).toBeVisible();
+  await expect(row).not.toContainText(student_code);
   await expect(row.getByRole("cell", { name: "Brauzer guruhi", exact: true })).toBeVisible();
 });
 test("Uzbek import file uploads, previews and commits in three steps", async ({
