@@ -17,15 +17,18 @@ test("Team Battle student lobby and teacher tournament complete in browser",asyn
  const opt=await request.post("/api/v2/teacher/lesson-points/duel-questions",{headers:staff,data:{enabled:true}});expect(opt.status()).toBe(200);
  const create=await request.post("/api/v2/teacher/team-battles",{headers:staff,data:{title:"Browser battle "+suffix,group_id,team_size:2,question_count:5,subject,coin_pool:100,loser_coins:25}});expect(create.status(),await create.text()).toBe(201);const {id}=await create.json();
  const root="/api/v2/team-battles/"+id;
+ const invited=await request.post("/api/v2/teacher/team-battles/"+id+"/invite",{headers:staff,data:{student_id:students[0].id}});expect(invited.status(),await invited.text()).toBe(201);
  const contexts=await Promise.all(students.slice(1).map(()=>browser.newContext({baseURL:origin})));
  try{
   const clients=[page.request,...contexts.map(c=>c.request)];
   for(let i=0;i<4;i++){const r=await clients[i].post("/api/v2/student-cabinet/login",{headers:same,data:{code:students[i].student_code}});expect(r.status(),await r.text()).toBe(200);}
   await page.goto("/student");
-  await page.locator(".mg-nav").getByRole("button",{name:"Bilim Duel",exact:true}).click();
-  await page.getByRole("button",{name:"Team Battle",exact:true}).click();
+  const invite=page.locator(".battle-incoming-notice");
+  await expect(invite).toContainText("Browser battle "+suffix,{timeout:20000});
+  await invite.getByRole("button",{name:"Qabul qilish",exact:true}).click();
   const arena=page.getByRole("region",{name:"Team Battle"});
-  await arena.getByRole("button",{name:new RegExp("Browser battle "+suffix)}).click();
+  await expect(arena.locator(".battle-team.red")).toBeVisible();
+  await page.goto("/student?battle="+encodeURIComponent(id));
   await expect(arena.locator(".battle-team.red")).toBeVisible();
   await arena.locator(".battle-team.red").getByRole("button",{name:"Jamoaga qo‘shilish"}).click();
   await arena.getByRole("button",{name:"READY",exact:true}).click();

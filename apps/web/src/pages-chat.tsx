@@ -19,6 +19,7 @@ import {
 import { Busy, ErrorBox, useToast, SmartBackLink } from "./ui";
 import { api } from "./api";
 import { createChatPolling } from "./chat-polling";
+import "./team-battle.css";
 
 type ChatRoomMeta = {
   id: string;
@@ -638,7 +639,7 @@ export function ChatPage({ studioMode = false, cabinetMode = false, parentMode =
                                 <span>{m.replyTo.text}</span>
                               </div>
                             )}
-                            <div className="chat-bubble-text">{m.verified&&m.battleId?<div className="battle-invite"><strong>TEAM BATTLE</strong><span>{m.text}</span>{m.battleStatus&&<><span>{m.battleStatus.count}/{m.battleStatus.capacity} · {m.battleStatus.status==="lobby"?"Lobby":m.battleStatus.status==="running"?"Jang boshlandi":m.battleStatus.status==="completed"?"Yakunlandi":"Bekor qilindi"}</span><progress value={m.battleStatus.count} max={m.battleStatus.capacity}/></>}{me?.role==="student"&&!studioMode&&!parentMode&&m.battleStatus?.status!=="cancelled"&&(onBattleJoin?<button type="button" className="btn primary" disabled={!m.battleStatus} onClick={()=>onBattleJoin(m.battleId!)}>{m.battleStatus?.status==="lobby"?(m.battleStatus.count>=m.battleStatus.capacity?"Lobby to‘lgan — ko‘rish":"Jangga qo‘shilish"):"Jangni ko‘rish"}</button>:<Link className="btn primary" to={"/student?battle="+encodeURIComponent(m.battleId!)}>{m.battleStatus?.status==="lobby"?"Jangga qo‘shilish":"Kabinet orqali jangni ochish"}</Link>)}</div>:m.text}</div>
+                            <div className="chat-bubble-text">{m.verified&&m.battleId?<div className="battle-invite"><strong>TEAM BATTLE</strong><span>{m.text}</span>{m.battleStatus&&<><span>{m.battleStatus.count}/{m.battleStatus.capacity} · {m.battleStatus.status==="lobby"?"Lobby":m.battleStatus.status==="running"?"Jang boshlandi":m.battleStatus.status==="completed"?"Yakunlandi":"Bekor qilindi"}</span><progress value={m.battleStatus.count} max={m.battleStatus.capacity}/></>}{me?.role==="student"&&!studioMode&&!parentMode&&m.battleStatus?.status!=="cancelled"&&(onBattleJoin?<button type="button" className="btn primary" disabled={!m.battleStatus} onClick={()=>onBattleJoin(m.battleId!)}>{m.battleStatus?.status==="lobby"?(m.battleStatus.count>=m.battleStatus.capacity?"Lobby to‘lgan — ko‘rish":"Jangga qo‘shilish"):"Jangni ko‘rish"}</button>:<Link className="btn primary" to={"/student?battle="+encodeURIComponent(m.battleId!)}>{!m.battleStatus||m.battleStatus.status==="lobby"?"Jangga qo‘shilish":"Jangni ko‘rish"}</Link>)}</div>:m.text}</div>
                             <div className="chat-bubble-foot">
                               <span>{fmtTime(m.ts)}</span>
                             </div>
