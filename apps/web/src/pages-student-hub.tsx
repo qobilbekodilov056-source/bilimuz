@@ -2,7 +2,7 @@ import { GamingRanking, RankEmblem } from "./lesson-ranking";
 import {rankProgress} from "./ranked-presentation";
 import { StudentTextbooks } from "./private-textbooks";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
@@ -217,6 +217,9 @@ function readNoticeIds(studentId: string): string[] {
 export function StudentCabinetPage() {
   const { code = "" } = useParams();
   const navigate = useNavigate();
+  const [searchParams]=useSearchParams();
+  const requestedBattle=searchParams.get("battle")||"";
+  const validBattle=/^[A-Za-z0-9_-]{1,120}$/.test(requestedBattle)?requestedBattle:"";
   const toast = useToast();
   const [session,setSession] = useState<CabinetSession|null>(null);
   const [photoOpen,setPhotoOpen]=useState(false);
@@ -242,7 +245,7 @@ export function StudentCabinetPage() {
       if (controller.signal.aborted) return;
       if (value.expires_at*1000<=Date.now()) { clearStudentSession(); return; }
       storeStudentSession(value);setSession(value);setReadIds(readNoticeIds(value.student_id));setInputCode("");
-      if (code) navigate("/student",{replace:true});
+      if (code) navigate("/student"+(validBattle?"?battle="+encodeURIComponent(validBattle):""),{replace:true});
     }).catch(e=>{if (!controller.signal.aborted) {clearStudentSession();if (!(e instanceof ApiError && e.status===401)) toast("Sessiyani tekshirib bo‘lmadi. Qayta kiring.");}})
       .finally(()=>{if(!controller.signal.aborted)setCheckingSession(false);});
     return ()=>controller.abort();
@@ -280,7 +283,8 @@ export function StudentCabinetPage() {
   const [duelOpponent,setDuelOpponent]=useState("");
   const [duelId,setDuelId]=useState("");
   const [arenaMode,setArenaMode]=useState<"duel"|"team">("duel");
-  const [teamBattleId,setTeamBattleId]=useState("");
+  const [teamBattleId,setTeamBattleId]=useState(validBattle);
+  useEffect(()=>{if(validBattle){setTeamBattleId(validBattle);setArenaMode("team");setTab("duel");}},[validBattle]);
   const [activeGame, setActiveGame] = useState<any>(null);
   useEffect(() => {
     if (typeof window !== "undefined" && window.location.hash === "#daily-quests") {
@@ -337,7 +341,7 @@ export function StudentCabinetPage() {
       const result=await api<CabinetSession>("/api/v2/student-cabinet/login",{method:"POST",data:{code:cleaned,...(needsChallenge?{turnstile_token:challenge}:{})}});
       clearStudentSession();storeStudentSession(result);
       // Remount all data hooks when changing identity; no stale prior student data.
-      window.location.replace("/student");
+      window.location.replace("/student"+(validBattle?"?battle="+encodeURIComponent(validBattle):""));
     }catch(e){toast(e instanceof Error?e.message:"Kirishda xatolik");setChallenge("");setChallengeVersion(v=>v+1);setLoginBusy(false);}
   }
   async function logout(){
@@ -513,7 +517,7 @@ export function StudentCabinetPage() {
     { id: "tests", label: "Natijalarim", Icon: Award, badge: pData?.tests?.items?.length || 0 },
     { id: "attendance", label: "Davomatim", Icon: CalendarDays },
     { id: "rating", label: "Reyting", Icon: Trophy },
-    { id: "duel", label: "Bilim Duel", Icon: Swords, badge:notices.filter(n=>n.kind==="duel"&&!readIds.includes(n.id)).length },
+    { id: "duel", label: "Bilim Duel", Icon: Swords, badge:notices.filter(n=>(n.kind==="duel"||n.kind==="team-battle")&&!readIds.includes(n.id)).length },
     { id: "shop", label: "Do‘kon", Icon: ShoppingBag },
     { id: "chat", label: "Guruh chati", Icon: MessageCircle, badge: notices.filter(n=>n.kind==="chat"&&!readIds.includes(n.id)).length },
   ];
@@ -1216,13 +1220,14 @@ export function StudentCabinetPage() {
         </div>
       </div>
 
+      {session&&notices.filter(n=>n.kind==="team-battle"&&!readIds.includes(n.id)).slice(0,1).map(n=><aside key={n.id} role="status" className="battle-incoming-notice"><strong>{n.title}</strong><span>{n.detail}</span><div className="battle-actions"><button className="btn primary" onClick={()=>{markNotices([n.id]);setTeamBattleId(n.id.split(":")[1]||"");setArenaMode("team");setTab("duel");}}>Qabul qilish</button><button className="btn secondary" onClick={async()=>{try{await api("/api/v2/team-battles/"+encodeURIComponent(n.id.split(":")[1]||"")+"/decline-invite",{method:"POST",data:{}});markNotices([n.id]);}catch(e){toast(e instanceof Error?e.message:"Taklifni rad etib bo‘lmadi");}}}>Rad etish</button></div></aside>)}
       {noticeOpen && <Modal title="Bildirishnomalar" close={()=>setNoticeOpen(false)} className="student-notice-modal">
         <div className="student-notice-tools"><span className="muted">{unread} ta o‘qilmagan · 7 kunlik tarix</span><button type="button" className="btn secondary tiny" onClick={()=>markNotices(notices.map(n=>n.id))}>Barchasini o‘qilgan qilish</button></div>
         <div className="student-sound-settings"><span>{sound.enabled?(sound.ready?"Ovoz yoqilgan":"Ovoz yoqilgan · brauzer ruxsati uchun sinov tugmasini bosing."):"Ovoz o‘chirilgan"}</span><button type="button" className="btn secondary tiny" disabled={!sound.enabled} onClick={()=>void sound.preview()}><Volume2 size={14}/> Ovozni sinash</button></div>
         {noticeError && <p className="muted" role="status">Yangilashda xatolik. Aloqa tiklanganda qayta uriniladi.</p>}
         {!chatAvailable && <p className="muted">Guruh chati bildirishnomalari hozir mavjud emas.</p>}
-        {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")setTab("chat");else if(n.kind==="duel"){setDuelOpponent("");setDuelId(n.id.split(":")[1]||"");setArenaMode("duel");setTab("duel");}else if(n.kind==="lesson")setTab("rating");else setTab("hw");}}>
-          {n.kind==="chat"?<MessageCircle size={19}/>:n.kind==="duel"?<Swords size={19}/>:n.kind==="grade"?<CheckCircle2 size={19}/>:<ClipboardList size={19}/>}<span><strong>{n.title}</strong><small>{n.detail}</small><small>{fmtDateTime(n.ts)}</small></span>{!readIds.includes(n.id)&&<span className="student-notice-dot" aria-label="O‘qilmagan"/>}</button>)}</div>}
+        {notices.length===0 ? <Empty title="Yangi bildirishnomalar yo‘q" text="Vazifa, baho va guruh xabarlari shu yerda ko‘rinadi."/> : <div className="student-notice-list">{notices.map(n=><button key={n.id} type="button" className={"student-notice-row"+(!readIds.includes(n.id)?" is-unread":"")} onClick={()=>{markNotices([n.id]);setNoticeOpen(false);if(n.kind==="chat")setTab("chat");else if(n.kind==="team-battle"){setTeamBattleId(n.id.split(":")[1]||"");setArenaMode("team");setTab("duel");}else if(n.kind==="duel"){setDuelOpponent("");setDuelId(n.id.split(":")[1]||"");setArenaMode("duel");setTab("duel");}else if(n.kind==="lesson")setTab("rating");else setTab("hw");}}>
+          {n.kind==="chat"?<MessageCircle size={19}/>:(n.kind==="duel"||n.kind==="team-battle")?<Swords size={19}/>:n.kind==="grade"?<CheckCircle2 size={19}/>:<ClipboardList size={19}/>}<span><strong>{n.title}</strong><small>{n.detail}</small><small>{fmtDateTime(n.ts)}</small></span>{!readIds.includes(n.id)&&<span className="student-notice-dot" aria-label="O‘qilmagan"/>}</button>)}</div>}
       </Modal>}
       {photoOpen&&session&&<StudentPhotoDialog key={session.student_id} studentId={session.student_id} version={session.photo_version??null} shared={session.photo_shared??false} close={()=>setPhotoOpen(false)} onChange={(version,shared)=>setSession(current=>current?{...current,photo_version:version,photo_shared:shared}:current)}/> }
       {/* Code Switcher Modal */}
