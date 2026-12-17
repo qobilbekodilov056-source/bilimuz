@@ -254,15 +254,16 @@ export function StudentCabinetPage() {
     if (!session) return;
     let stopped=false;
     let request: AbortController|null=null;
+    let failures=0;let nextPoll=0;
     const expire=()=>{clearStudentSession();setSession(null);setNotices([]);setNoticeOpen(false);setInputCode("");setActiveHw(null);setShowCodeModal(false);toast("2 soatlik sessiya tugadi. Qayta kiring.");navigate("/student",{replace:true});};
     const tick=()=>{const time=Date.now();setClock(time);if(time>=session.expires_at*1000){stopped=true;request?.abort();expire();}};
     async function poll(){
-      if(stopped||request)return;
+      if(stopped||request||document.hidden||Date.now()<nextPoll)return;
       const controller=new AbortController();request=controller;
       try{
         const d=await api<{items:StudentNotice[];chat_available:boolean}>("/api/v2/student-cabinet/notifications",{signal:controller.signal});
-        if(!stopped){sound.onNotices(session!.student_id,d.items);setNotices(d.items);setChatAvailable(d.chat_available);setNoticeError(false);}
-      }catch(e){if(!stopped){if(e instanceof ApiError&&e.status===401){stopped=true;expire();}else setNoticeError(true);}}
+        if(!stopped){sound.onNotices(session!.student_id,d.items);setNotices(d.items);setChatAvailable(d.chat_available);setNoticeError(false);failures=0;nextPoll=0;}
+      }catch(e){if(!stopped){if(e instanceof ApiError&&e.status===401){stopped=true;expire();}else{setNoticeError(true);failures++;nextPoll=Date.now()+Math.min(120000,30000*2**Math.min(failures,2));}}}
       finally{request=null;}
     }
     tick();void poll();

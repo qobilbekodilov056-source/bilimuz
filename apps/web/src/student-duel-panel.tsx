@@ -59,15 +59,17 @@ export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankCh
   },[revision,studentId,mode]);
   useEffect(()=>{
     if(busy)return;
-    let stopped=false,request:AbortController|null=null;
+    let stopped=false,terminal=false,failures=0,request:AbortController|null=null;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    function schedule(delay:number){clearTimeout(timer);if(!stopped&&!terminal&&!document.hidden)timer=setTimeout(()=>void poll(),delay);}
     async function poll(){
-      if(stopped||request||document.hidden)return;
+      if(stopped||terminal||request||document.hidden)return;
       request=new AbortController();
       try{
         if(selected){
           const d=await api<Duel>(base+"/"+encodeURIComponent(selected),{signal:request.signal});
           if(stopped)return;
-          setDuel(d);setOffset(d.server_ms-Date.now());
+          setDuel(d);setOffset(d.server_ms-Date.now());terminal=d.status==="completed"||d.status==="cancelled";
           if(d.status==="completed"&&latestResult.current!==d.id){
             latestResult.current=d.id;callback.current();setRevision(v=>v+1);
             try{sessionStorage.removeItem(draftKey);}catch{/* optional */}
@@ -76,13 +78,13 @@ export function StudentDuelPanel({studentId,initialOpponent,initialDuel,onRankCh
           const r=await api<{items:Duel[];stats?:Stats}>(base,{signal:request.signal});
           if(!stopped){setItems(r.items);if(r.stats)setStats(r.stats);}
         }
-        if(!stopped)setError(null);
-      }catch(e){if(!stopped)setError(e);}
-      finally{request=null;if(!stopped)setLoading(false);}
+        if(!stopped){setError(null);failures=0;}
+      }catch(e){if(!stopped){setError(e);failures++;}}
+      finally{request=null;if(!stopped)setLoading(false);schedule(Math.min(60000,(selected?4000:12000)*2**Math.min(failures,4)));}
     }
-    void poll();const interval=window.setInterval(()=>void poll(),selected?1800:5000);
-    const visible=()=>void poll();document.addEventListener("visibilitychange",visible);
-    return ()=>{stopped=true;request?.abort();clearInterval(interval);document.removeEventListener("visibilitychange",visible);};
+    void poll();
+    const visible=()=>{if(document.hidden)clearTimeout(timer);else if(!request)schedule(0);};document.addEventListener("visibilitychange",visible);
+    return ()=>{stopped=true;request?.abort();clearTimeout(timer);document.removeEventListener("visibilitychange",visible);};
   },[selected,busy,revision,draftKey]);
   function choose(position:number,option:string,multiple:boolean){
     setAnswers(previous=>{

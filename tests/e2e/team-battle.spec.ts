@@ -33,7 +33,7 @@ test("Team Battle student lobby and teacher tournament complete in browser",asyn
   await arena.locator(".battle-team.red").getByRole("button",{name:"Jamoaga qo‘shilish"}).click();
   await arena.getByRole("button",{name:"READY",exact:true}).click();
   for(let i=1;i<4;i++){const j=await clients[i].post(root+"/join",{headers:same,data:{team:i<2?"red":"blue"}});expect(j.status(),await j.text()).toBe(200);const r=await clients[i].post(root+"/ready",{headers:same,data:{ready:true}});expect(r.status(),await r.text()).toBe(200);}
-  await expect(arena.locator(".battle-status")).toContainText("4/4 READY");
+  await expect(arena.locator(".battle-status")).toContainText("4/4 READY",{timeout:15000});
   const start=await request.post("/api/v2/teacher/team-battles/"+id+"/start",{headers:staff,data:{}});expect(start.status(),await start.text()).toBe(200);
   await expect(arena.locator(".battle-questions article")).toHaveCount(5,{timeout:15000});
   await page.setViewportSize({width:390,height:844});
@@ -44,5 +44,12 @@ test("Team Battle student lobby and teacher tournament complete in browser",asyn
   await expect(arena.locator(".battle-victory")).toHaveText("RED TEAM — VICTORY",{timeout:15000});
   await expect(arena.locator(".battle-team.red")).toContainText("+50 Coin");
   await expect(arena.locator(".battle-scoreboard")).toContainText("RED TEAM");
+  // Completed results must not keep spending D1 quota.
+  let repeatReads=0;
+  const countRead=(r:import("@playwright/test").Request)=>{if(r.method()==="GET"&&new URL(r.url()).pathname===root)repeatReads++;};
+  page.on("request",countRead);
+  await page.waitForTimeout(9000);
+  page.off("request",countRead);
+  expect(repeatReads).toBe(0);
  }finally{for(const ctx of contexts)await ctx.close();}
 });

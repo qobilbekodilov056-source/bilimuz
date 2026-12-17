@@ -49,10 +49,10 @@ export function GamingRanking({studentId,photoVersion,xpRows,onPhoto,onDuel,chil
  const [view,setView]=useState<"board"|"ranks"|"history">("board");
  const [movement,setMovement]=useState<ReturnType<typeof rankMovement>>(null);
  const last=useRef<{xp:number;position:number}|null>(null);
- useEffect(()=>{let stopped=false;let active:AbortController|null=null;async function poll(){if(stopped||active||document.hidden)return;const ctrl=new AbortController();active=ctrl;try{const result=await api<StudentBoard>("/api/v2/student-cabinet/lesson-points",{signal:ctrl.signal});if(!stopped){
+ useEffect(()=>{let stopped=false,failures=0,nextPoll=0;let active:AbortController|null=null;async function poll(){if(stopped||active||document.hidden||Date.now()<nextPoll)return;const ctrl=new AbortController();active=ctrl;try{const result=await api<StudentBoard>("/api/v2/student-cabinet/lesson-points",{signal:ctrl.signal});if(!stopped){
  const me=orderedPositions(result.items).find(r=>r.id===studentId);
  if(me){const current={xp:me.xp,position:me.position};const change=rankMovement(last.current,current);if(change)setMovement(change);last.current=current;}
- setD(result);setError(null);}}catch(e){if(!stopped)setError(e);}finally{active=null;}}void poll();const timer=window.setInterval(()=>void poll(),15000);return()=>{stopped=true;active?.abort();clearInterval(timer);};},[studentId,photoVersion,refresh]);
+ setD(result);setError(null);failures=0;nextPoll=0;}}catch(e){if(!stopped){setError(e);failures++;nextPoll=Date.now()+Math.min(180000,60000*2**Math.min(failures,2));}}finally{active=null;}}void poll();const timer=window.setInterval(()=>void poll(),60000);const visible=()=>{if(!document.hidden)void poll();};document.addEventListener("visibilitychange",visible);return()=>{stopped=true;active?.abort();clearInterval(timer);document.removeEventListener("visibilitychange",visible);};},[studentId,photoVersion,refresh]);
  const items=orderedPositions(d?.items||xpRows);
  const me=items.find(r=>r.id===studentId)||d?.me;
  const level=rankProgress(me?.xp||0),active=d?.active;
