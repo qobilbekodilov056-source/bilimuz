@@ -265,6 +265,7 @@ export function ChatPage({ studioMode = false, cabinetMode = false, parentMode =
     const url = `${dbUrl}/rooms/${encodeURIComponent(activeRoom.id)}`;
     const headers = { "X-Chat-Mode": studioMode ? "studio" : "public", "X-Chat-Identity": identity };
     const polling = createChatPolling<RoomState>({
+      intervalMs:12000,
       active: () => !document.hidden && navigator.onLine,
       read: signal => api<RoomState>(url, {headers, signal}),
       onData: data => { setRoomSnapshot({key: roomKey, data}); setConnStatus("live"); },

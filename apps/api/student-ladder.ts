@@ -16,6 +16,8 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
   );
 
   if (!peers.length) return [];
+  // Aggregate only active students actually present on this board. One JSON bind avoids D1 parameter limits.
+  const peerIds=JSON.stringify(peers.map(p=>p.id));
 
   const attStats = await rows(
     c.env.DB,
@@ -23,9 +25,9 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
       COUNT(*) total_days,
       SUM(CASE WHEN status IN ('present','late') THEN 1 ELSE 0 END) good_days
      FROM attendance_records
-     WHERE tenant_id=?
+     WHERE tenant_id=? AND student_id IN (SELECT value FROM json_each(?))
      GROUP BY student_id`,
-    st.tenant_id,
+    st.tenant_id,peerIds,
   );
   const attMap = new Map<string, { total: number; good: number }>();
   for (const r of attStats) {
@@ -37,16 +39,16 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
     `SELECT student_id,
       COUNT(*) tests_taken,
       ROUND(AVG(percentage), 1) avg_pct
-     FROM attempts WHERE tenant_id=? AND status='submitted' AND student_id IS NOT NULL
+     FROM attempts WHERE tenant_id=? AND status='submitted' AND student_id IN (SELECT value FROM json_each(?))
      GROUP BY student_id`,
-    st.tenant_id,
+    st.tenant_id,peerIds,
   );
   const testMap = new Map<string, { taken: number; avg: number }>();
   for (const r of testStats) {
     testMap.set(r.student_id, { taken: Number(r.tests_taken || 0), avg: Number(r.avg_pct || 0) });
   }
 
-  const practiceStats = await rows(c.env.DB, `SELECT student_id,COUNT(*) taken,COALESCE(SUM(percentage),0) pct_sum,COALESCE(SUM(10+ROUND(percentage*0.5)),0) bonus FROM student_practice_results WHERE tenant_id=? GROUP BY student_id`,st.tenant_id);
+  const practiceStats = await rows(c.env.DB, `SELECT student_id,COUNT(*) taken,COALESCE(SUM(percentage),0) pct_sum,COALESCE(SUM(10+ROUND(percentage*0.5)),0) bonus FROM student_practice_results WHERE tenant_id=? AND student_id IN (SELECT value FROM json_each(?)) GROUP BY student_id`,st.tenant_id,peerIds);
   const practiceMap = new Map(practiceStats.map(r=>[r.student_id,{taken:Number(r.taken),sum:Number(r.pct_sum),bonus:Number(r.bonus)}]));
 
   const hwStats = await rows(
@@ -54,9 +56,9 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
     `SELECT s.student_id, COUNT(*) hw_done, ${homeworkGradeBonus} grade_bonus,
        AVG(CASE WHEN s.status='graded' AND s.score IS NOT NULL AND a.max_score>0 THEN 100.0*MIN(1.0,MAX(0.0,s.score*1.0/a.max_score)) END) avg_homework
      FROM assignment_submissions s JOIN assignments a ON a.id=s.assignment_id AND a.tenant_id=s.tenant_id
-     WHERE s.tenant_id=?
+     WHERE s.tenant_id=? AND s.student_id IN (SELECT value FROM json_each(?))
      GROUP BY s.student_id`,
-    st.tenant_id,
+    st.tenant_id,peerIds,
   );
   const hwMap = new Map<string, {done:number; bonus:number; avg:number|null}>();
   for (const r of hwStats) {
@@ -69,9 +71,9 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
       c.env.DB,
       `SELECT sc.student_id, sc.equipped_banner, sc.equipped_frame, sc.equipped_avatar, sc.equipped_title
        FROM student_cosmetics sc
-       JOIN students s ON s.id = sc.student_id
-       WHERE s.tenant_id=?`,
-      st.tenant_id,
+       JOIN students s ON s.id = sc.student_id AND s.tenant_id=sc.tenant_id
+       WHERE sc.tenant_id=? AND sc.student_id IN (SELECT value FROM json_each(?))`,
+      st.tenant_id,peerIds,
     );
     for (const r of cosRows) {
       cosMap.set(r.student_id, {
@@ -83,13 +85,13 @@ export async function groupProgress(c:Ctx,st:{id:string;tenant_id:string;group_i
     }
   } catch { /* Optional cosmetic decorations unavailable; keep default peer display. */ }
 
-  const adjustments=await rows(c.env.DB,"SELECT student_id,SUM(points) points FROM lesson_points WHERE tenant_id=? AND revoked_at IS NULL GROUP BY student_id",st.tenant_id);
+  const adjustments=await rows(c.env.DB,"SELECT student_id,SUM(points) points FROM lesson_points WHERE tenant_id=? AND revoked_at IS NULL AND student_id IN (SELECT value FROM json_each(?)) GROUP BY student_id",st.tenant_id,peerIds);
   const manual=new Map(adjustments.map(r=>[r.student_id,Number(r.points)]));
-  const games=await rows(c.env.DB,"SELECT student_id,SUM(xp) xp FROM game_reward_ledger WHERE tenant_id=? GROUP BY student_id",st.tenant_id);
+  const games=await rows(c.env.DB,"SELECT student_id,SUM(xp) xp FROM game_reward_ledger WHERE tenant_id=? AND student_id IN (SELECT value FROM json_each(?)) GROUP BY student_id",st.tenant_id,peerIds);
   const gameXp=new Map(games.map(r=>[r.student_id,Number(r.xp)]));
-  const duelRewards=await rows(c.env.DB,"SELECT student_id,SUM(xp) xp FROM duel_reward_ledger WHERE tenant_id=? GROUP BY student_id",st.tenant_id);
+  const duelRewards=await rows(c.env.DB,"SELECT student_id,SUM(xp) xp FROM duel_reward_ledger WHERE tenant_id=? AND student_id IN (SELECT value FROM json_each(?)) GROUP BY student_id",st.tenant_id,peerIds);
   const duelXp=new Map(duelRewards.map(r=>[r.student_id,Number(r.xp)]));
-  const battleRewards=await rows(c.env.DB,"SELECT m.student_id,SUM(m.reward_xp) xp FROM team_battle_members m JOIN team_battles b ON b.tenant_id=m.tenant_id AND b.id=m.battle_id WHERE m.tenant_id=? AND b.status='completed' GROUP BY m.student_id",st.tenant_id);
+  const battleRewards=await rows(c.env.DB,"SELECT m.student_id,SUM(m.reward_xp) xp FROM team_battle_members m JOIN team_battles b ON b.tenant_id=m.tenant_id AND b.id=m.battle_id WHERE m.tenant_id=? AND b.status='completed' AND m.student_id IN (SELECT value FROM json_each(?)) GROUP BY m.student_id",st.tenant_id,peerIds);
   for(const r of battleRewards)duelXp.set(r.student_id,(duelXp.get(r.student_id)||0)+Number(r.xp));
   return peers.map((p: any) => {
       const a = attMap.get(p.id) || { total: 0, good: 0 };
