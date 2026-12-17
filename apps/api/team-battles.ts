@@ -72,9 +72,17 @@ export async function finalizeExpiredTeamBattles(env:Bindings){
  const expired=await rows<Battle>(env.DB,"SELECT * FROM team_battles WHERE status IN ('lobby','running') AND expires_ms<=? ORDER BY expires_ms LIMIT 100",Date.now());
  for(const b of expired)await settle(env.DB,b);
 }
-async function detail(c:Ctx,a:Actor,b:Battle){
- await settle(c.env.DB,b);b=await find(c,a,b.id);
- const ms=await members(c,b),me=a.kind==="student"?ms.find(m=>m.student_id===a.id):undefined;
+async function detail(c:Ctx,a:Actor,b:Battle,fresh=false){
+ // Mutations may have changed the row; GET already has the scoped snapshot.
+ if(!fresh)b=await find(c,a,b.id);
+ let ms=await members(c,b);
+ const t=Date.now();
+ // Never run the expensive settlement UPDATE while answers are still pending.
+ // The conditional SQL remains the final concurrency guard.
+ if((b.status==="lobby"&&b.expires_ms<=t)||(b.status==="running"&&(b.expires_ms<=t||ms.every(m=>m.submitted_ms!==null)))){
+   await settle(c.env.DB,b);b=await find(c,a,b.id);ms=await members(c,b);
+ }
+ const me=a.kind==="student"?ms.find(m=>m.student_id===a.id):undefined;
  const show=b.status==="running"&&!!me&&me.submitted_ms===null&&Date.now()>=Number(b.started_ms)&&Date.now()<b.expires_ms;
  const qs=show?(JSON.parse(b.questions_json||"[]") as Question[]).map((q,i)=>({position:i,title:q.title,kind:q.kind,code:q.code,options:q.options})):[];
  const metadata=Object.fromEntries(fields.split(",").map(k=>[k,b[k]]));
@@ -206,7 +214,7 @@ teamBattleTeacher.post("/settings",async c=>{const a=await actor(c,true),d=await
 for(const [router,isTeacher] of [[teamBattleStudent,false],[teamBattleTeacher,true]] as const){
  router.get("/",async c=>list(c,await actor(c,isTeacher)));
  router.post("/",async c=>create(c,await actor(c,isTeacher)));
- router.get("/:id",async c=>{const a=await actor(c,isTeacher);return detail(c,a,await find(c,a,ID.parse(c.req.param("id"))));});
+ router.get("/:id",async c=>{const a=await actor(c,isTeacher);return detail(c,a,await find(c,a,ID.parse(c.req.param("id"))),true);});
  router.get("/:id/invitees",async c=>{const a=await actor(c,isTeacher);return invitees(c,a,await find(c,a,ID.parse(c.req.param("id"))));});
  router.post("/:id/invite",async c=>{const a=await actor(c,isTeacher);return inviteStudent(c,a,await find(c,a,ID.parse(c.req.param("id"))));});
  router.post("/:id/start",async c=>{const a=await actor(c,isTeacher);return start(c,a,await find(c,a,ID.parse(c.req.param("id"))));});

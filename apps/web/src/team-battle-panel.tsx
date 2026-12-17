@@ -28,13 +28,15 @@ export function TeamBattlePanel({teacher=false,initialId="",studentId="",onRewar
  useEffect(()=>{const t=setInterval(()=>setNow(Date.now()),250);return()=>clearInterval(t);},[]);
  useEffect(()=>{if(!teacher)return;const c=new AbortController();void api<{items:{id:string;name:string}[]}>("/api/v2/teacher/groups?limit=100",{signal:c.signal}).then(r=>setGroups(r.items)).catch(e=>{if(!c.signal.aborted)setError(e);});return()=>c.abort();},[teacher]);
  useEffect(()=>{
-  if(busy)return;let stopped=false;let request:AbortController|null=null;
-  async function poll(){if(stopped||request||document.hidden)return;request=new AbortController();
-   try{if(selected){const r=await api<Battle>(base+"/"+encodeURIComponent(selected),{signal:request.signal});if(stopped)return;setBattle(r);setOffset(r.server_ms-Date.now());if(r.status==="completed"&&notified.current!==r.id){notified.current=r.id;callback.current?.();try{sessionStorage.removeItem(draftKey);}catch{/* optional */}}}
+  if(busy)return;let stopped=false,terminal=false,failures=0;let request:AbortController|null=null;let timer:ReturnType<typeof setTimeout>|undefined;
+  function schedule(delay:number){clearTimeout(timer);if(!stopped&&!terminal&&!document.hidden)timer=setTimeout(()=>void poll(),delay);}
+  async function poll(){if(stopped||terminal||request||document.hidden)return;request=new AbortController();
+   try{if(selected){const r=await api<Battle>(base+"/"+encodeURIComponent(selected),{signal:request.signal});if(stopped)return;setBattle(r);setOffset(r.server_ms-Date.now());terminal=r.status==="completed"||r.status==="cancelled";if(r.status==="completed"&&notified.current!==r.id){notified.current=r.id;callback.current?.();try{sessionStorage.removeItem(draftKey);}catch{/* optional */}}}
     else{const r=await api<{items:Battle[];student_creation_enabled:boolean}>(base,{signal:request.signal});if(!stopped){setItems(r.items);setCreationEnabled(r.student_creation_enabled);}}
-    if(!stopped)setError(null);
-   }catch(e){if(!stopped)setError(e);}finally{request=null;}}
-  void poll();const timer=setInterval(()=>void poll(),2000);return()=>{stopped=true;request?.abort();clearInterval(timer);};
+    if(!stopped){setError(null);failures=0;}
+   }catch(e){if(!stopped){setError(e);failures++;}}finally{request=null;schedule(Math.min(60000,(selected?4000:12000)*2**Math.min(failures,4)));}}
+  const visible=()=>{if(document.hidden)clearTimeout(timer);else if(!request)schedule(0);};
+  void poll();document.addEventListener("visibilitychange",visible);return()=>{stopped=true;request?.abort();clearTimeout(timer);document.removeEventListener("visibilitychange",visible);};
  },[base,selected,busy,draftKey]);
  async function action(path:string,data:unknown,created=false){if(busy)return;setBusy(true);setError(null);try{const r=await api<Battle>(base+path,{method:"POST",data});if(created)setSelected(r.id);else{setBattle(r);setOffset(r.server_ms-Date.now());}}catch(e){setError(e);}finally{setBusy(false);}}
  function selectAnswer(q:Question,option:string){setAnswers(old=>{const next=old.map(a=>[...a]);const p=next[q.position];next[q.position]=q.kind==="multiple"?(p.includes(option)?p.filter(x=>x!==option):[...p,option]):p.includes(option)?[]:[option];try{sessionStorage.setItem(draftKey,JSON.stringify(next));}catch{/* optional */}return next;});}
