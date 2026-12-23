@@ -21,6 +21,35 @@ import {
 import { useConfig } from "./app-context";
 import { DynamicLandingShowcase } from "./pages-landing-dynamic";
 
+const ACADEMY_TELEGRAM = "https://t.me/BILIMUZ_DPDNS_ORG";
+
+function TelegramIcon({ size = 24 }: { size?: number }) {
+  return (
+    <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" style={{ flexShrink: 0 }}>
+      <circle cx="12" cy="12" r="12" fill="#229ED9"/>
+      <path fill="#fff" d="M18.2 6.8 15.9 18c-.17.79-.63.98-1.28.61l-3.54-2.61-1.71 1.65c-.19.19-.35.35-.72.35l.25-3.6 6.55-5.92c.29-.25-.06-.39-.44-.14L6.91 13.45l-3.49-1.09c-.76-.24-.78-.76.16-1.12l13.65-5.27c.63-.23 1.19.15.97.83Z"/>
+    </svg>
+  );
+}
+
+function AcademyTelegramCard() {
+  return (
+    <a href={ACADEMY_TELEGRAM} target="_blank" rel="noopener noreferrer"
+      aria-label="BilimUZ Academy — Telegram guruhiga qo‘shilish (yangi oynada)"
+      className="lp-bento-card" style={{ display:"flex", flexDirection:"row", flexWrap:"wrap", alignItems:"center", gap:14, margin:"0 0 20px", background:"#f2faff", borderColor:"#b9dff2", textDecoration:"none" }}>
+      <TelegramIcon size={48} />
+      <div style={{ flex:"1 1 190px", minWidth:0 }}>
+        <span style={{ display:"inline-flex", alignItems:"center", gap:5, fontWeight:700, fontSize:11, color:"#075985", letterSpacing:".04em" }}><Users size={14} aria-hidden="true"/> O‘QUVCHILAR HAMJAMIYATI</span>
+        <h3 style={{ margin:"4px 0", color:"#122d40" }}>BilimUZ Academy</h3>
+        <p style={{ margin:0, color:"#40566a" }}>Darslar, savollar va e’lonlar uchun Telegram guruhimizga qo‘shiling.</p>
+      </div>
+      <span style={{ display:"inline-flex", alignItems:"center", justifyContent:"center", gap:8, background:"#096b9e", color:"#fff", borderRadius:999, padding:"11px 16px", fontWeight:700, fontSize:13, flexShrink:0 }}>
+        Guruhga qo‘shilish <ArrowRight size={16} aria-hidden="true"/>
+      </span>
+    </a>
+  );
+}
+
 function LandingBrand() {
   return (
     <Link to="/" className="lp-brand">
@@ -233,6 +262,8 @@ export function LandingPage() {
             </Link>
           </div>
         </section>
+
+        <AcademyTelegramCard />
 
         {/* 4. SPLIT SPOTLIGHT + ANDROID APK SECTION */}
         <section className="lp-spotlight-row">
@@ -462,6 +493,7 @@ export function LandingPage() {
               {cfg.parent_enabled && <Link to="/parent">Ota-ona kabineti</Link>}
               <a href={cfg.parent_apk_enabled?"/api/v2/app/bilimuz-parent.apk":"#parent-app"} download={cfg.parent_apk_enabled?"BilimUZ-Parent.apk":undefined}>BilimUZ Parent (Android)</a>
               {cfg.assignments_enabled && <Link to="/vazifalar">Uyga vazifalar</Link>}
+              <a href={ACADEMY_TELEGRAM} target="_blank" rel="noopener noreferrer" style={{display:"inline-flex",alignItems:"center",gap:7}}><TelegramIcon size={20} /> BilimUZ Academy Telegram</a>
             </div>
 
             <div className="lp-footer-col">
