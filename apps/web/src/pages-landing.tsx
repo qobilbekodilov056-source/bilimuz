@@ -36,14 +36,14 @@ function AcademyTelegramCard() {
   return (
     <a href={ACADEMY_TELEGRAM} target="_blank" rel="noopener noreferrer"
       aria-label="BilimUZ Academy — Telegram guruhiga qo‘shilish (yangi oynada)"
-      className="lp-bento-card" style={{ display:"flex", flexDirection:"row", flexWrap:"wrap", alignItems:"center", gap:14, margin:"0 0 20px", background:"#f2faff", borderColor:"#b9dff2", textDecoration:"none" }}>
+      className="lp-academy-telegram" style={{ display:"flex", flexDirection:"row", flexWrap:"wrap", alignItems:"center", gap:14, margin:"0 0 20px", padding:"14px", background:"#f2faff", border:"1px solid #b9dff2", borderRadius:18, minWidth:0, textDecoration:"none" }}>
       <TelegramIcon size={48} />
       <div style={{ flex:"1 1 190px", minWidth:0 }}>
         <span style={{ display:"inline-flex", alignItems:"center", gap:5, fontWeight:700, fontSize:11, color:"#075985", letterSpacing:".04em" }}><Users size={14} aria-hidden="true"/> O‘QUVCHILAR HAMJAMIYATI</span>
-        <h3 style={{ margin:"4px 0", color:"#122d40" }}>BilimUZ Academy</h3>
-        <p style={{ margin:0, color:"#40566a" }}>Darslar, savollar va e’lonlar uchun Telegram guruhimizga qo‘shiling.</p>
+        <h3 style={{ margin:"4px 0", color:"#122d40", fontSize:17, lineHeight:1.3 }}>BilimUZ Academy</h3>
+        <p style={{ margin:0, color:"#40566a", fontSize:13.5, lineHeight:1.55 }}>Darslar, savollar va e’lonlar uchun Telegram guruhimizga qo‘shiling.</p>
       </div>
-      <span style={{ display:"inline-flex", alignItems:"center", justifyContent:"center", gap:8, background:"#096b9e", color:"#fff", borderRadius:999, padding:"11px 16px", fontWeight:700, fontSize:13, flexShrink:0 }}>
+      <span style={{ display:"inline-flex", alignItems:"center", justifyContent:"center", gap:8, background:"#096b9e", color:"#fff", borderRadius:999, padding:"11px 16px", fontWeight:700, fontSize:13, flexShrink:0, maxWidth:"100%", boxSizing:"border-box" }}>
         Guruhga qo‘shilish <ArrowRight size={16} aria-hidden="true"/>
       </span>
     </a>

@@ -80,6 +80,12 @@ test("mobile landing fits narrow screens and preserves navigation and education 
     await expect(header.getByRole("link",{name:"Upgrade"})).toBeHidden();
     await expect(page.locator(".lp-bento-card")).toHaveCount(2);
     await expect(page.locator(".lp-mosaic .lp-tile")).toHaveCount(8);
+    const academy=page.locator(".lp-academy-telegram");
+    await expect(academy).toHaveCount(1);
+    await expect(academy).toBeVisible();
+    await expect(academy).toHaveAttribute("href","https://t.me/BILIMUZ_DPDNS_ORG");
+    await expect(academy.locator("svg").first()).toBeVisible();
+    await expect(page.locator(".lp-footer-card a[href=\"https://t.me/BILIMUZ_DPDNS_ORG\"]")).toHaveCount(1);
     const geometry=await page.evaluate(()=>{
       const a=document.querySelector(".lp-header .lp-brand")!.getBoundingClientRect();
       const b=document.querySelector(".lp-header-right")!.getBoundingClientRect();
