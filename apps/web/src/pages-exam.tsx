@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { api, uuidToken, ApiError, studentEducationHeaders } from "./api";
 import { openCertificatePrint } from "./cert-pdf";
+import { Challenge } from "./pages-auth";
 import { Busy, ErrorBox, Field, Modal, Pill, useData, SmartBackLink } from "./ui";
 type Answer = {
   position: number;
@@ -43,6 +44,11 @@ export function ExamPage() {
     [error, setError] = useState<unknown>(null),
     [busy, setBusy] = useState(false);
   const card = useData("/api/v2/public/cards/" + encodeURIComponent(slug));
+  const config = useData<{turnstile_site_key:string}>("/api/v2/config");
+  const [studentCode,setStudentCode] = useState(() => studentEducationHeaders()["X-Student-Code"] || "");
+  const [challenge,setChallenge] = useState("");
+  const [challengeVersion,setChallengeVersion] = useState(0);
+  const needsChallenge = /^[A-Z0-9]{6}$/.test(studentCode.trim().toUpperCase().replace(/[\s-]+/g,""));
   const [resumeKey] = useState(() => {
     const key = sessionStorage.getItem(storageKey + ":start") || uuidToken();
     sessionStorage.setItem(storageKey + ":start", key);
@@ -54,13 +60,25 @@ export function ExamPage() {
     setError(null);
     try {
       const form = Object.fromEntries(new FormData(e.currentTarget));
+      let verifiedCode = String(form.student_code || "");
+      const shortCode = verifiedCode.trim().toUpperCase().replace(/[\s-]+/g,"");
+      if (/^[A-Z0-9]{6}$/.test(shortCode)) {
+        if (!challenge) throw new ApiError(401, "Xavfsizlik tekshiruvidan o‘ting");
+        // Resolve short codes only at the established, human-challenged cabinet boundary.
+        const verified = await api<{student_id:string;code:string;expires_at:number}>("/api/v2/student-cabinet/login", {
+          method: "POST",
+          data: {code:shortCode,turnstile_token:challenge},
+        });
+        if (!/^[A-F0-9]{32}$/.test(verified.code)) throw new ApiError(401,"O‘quvchi kodi tasdiqlanmadi");
+        verifiedCode = verified.code;
+      }
       const r = await api(
         "/api/v2/public/cards/" + encodeURIComponent(slug) + "/attempts",
         {
           method: "POST",
           data: {
             name: form.name,
-            student_code: form.student_code || "",
+            student_code: verifiedCode,
             pin: form.pin || "",
             resume_key: resumeKey,
           },
@@ -74,6 +92,8 @@ export function ExamPage() {
       setSession(s);
     } catch (e) {
       setError(e);
+      setChallenge("");
+      setChallengeVersion(v=>v+1);
     } finally {
       setBusy(false);
     }
@@ -179,11 +199,16 @@ export function ExamPage() {
                   name="student_code"
                   required={card.data.card.roster_required}
                   placeholder="O‘qituvchingiz bergan kod"
-                  defaultValue={studentEducationHeaders()["X-Student-Code"] || ""}
+                  value={studentCode}
+                  onChange={e=>{setStudentCode(e.target.value);setChallenge("");setChallengeVersion(v=>v+1);}}
                   maxLength={64}
                   autoComplete="off"
                 />
               </Field>
+              {needsChallenge && <>
+                <p className="muted">6 belgili o‘quvchi kodingizni tasdiqlash uchun xavfsizlik tekshiruvidan o‘ting.</p>
+                {config.data?.turnstile_site_key ? <Challenge siteKey={config.data.turnstile_site_key} action="student-cabinet" version={challengeVersion} onToken={setChallenge}/> : <p className="muted" role="status">Xavfsizlik tekshiruvi yuklanmoqda. Ochilmasa, <Link to="/student">o‘quvchi kabinetiga kiring</Link>.</p>}
+              </>}
               {card.data.card.access_mode === "pin" && (
                 <Field label="Test PIN kodi">
                   <input
@@ -207,7 +232,7 @@ export function ExamPage() {
               </label>
               <button
                 className="btn primary full"
-                disabled={busy || card.data.card.status !== "active"}
+                disabled={busy || card.data.card.status !== "active" || (needsChallenge&&!challenge)}
               >
                 {busy ? "Boshlanmoqda…" : "Testni boshlash"}
                 <ArrowRight size={17} />
