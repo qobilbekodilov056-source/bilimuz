@@ -97,7 +97,9 @@ def test_parent_identity_additive_migration_and_restore(tmp_path):
     def snapshot(tables,excluded):
         data={t:[dict(r) for r in db.execute(f'SELECT * FROM "{t}"')] for t in tables}
         return dict(format=config['format'],version=2,included_tables=tables,excluded_tables=excluded,data=data,table_counts={t:len(v) for t,v in data.items()})
-    before=snapshot([t for t in config['included'] if t not in ('student_profile_photos', 'game_reward_ledger', 'duel_reward_ledger', 'duel_question_permissions','team_battles','team_battle_members','team_battle_settings','team_battle_invites','student_login_codes') and not t.startswith(('parent_', 'tuition_', 'lesson_'))],[t for t in config['excluded'] if t != 'student_profile_photos' and not t.startswith('parent_')])
+    old_included=[t for t in config['included'] if not t.startswith('academy_')]
+    old_excluded=[t for t in config['excluded'] if not t.startswith('academy_')]
+    before=snapshot([t for t in old_included if t not in ('student_profile_photos', 'game_reward_ledger', 'duel_reward_ledger', 'duel_question_permissions','team_battles','team_battle_members','team_battle_settings','team_battle_invites','student_login_codes') and not t.startswith(('parent_', 'tuition_', 'lesson_'))],[t for t in old_excluded if t != 'student_profile_photos' and not t.startswith('parent_')])
     db.executescript((ROOT/'migrations/0044_parent_identity.sql').read_text())
     db.executescript((ROOT/'migrations/0045_student_profile_photos.sql').read_text())
     db.executescript((ROOT/'migrations/0046_parent_tuition.sql').read_text())
@@ -108,19 +110,22 @@ def test_parent_identity_additive_migration_and_restore(tmp_path):
     db.executescript((ROOT/'migrations/0053_lesson_points.sql').read_text())
     db.executescript((ROOT/'migrations/0054_prize_approval.sql').read_text())
     db.executescript((ROOT/'migrations/0055_verified_game_rewards.sql').read_text())
-    pre_rewards=snapshot([t for t in config['included'] if t not in ('duel_reward_ledger','lesson_coin_awards','duel_question_permissions','team_battles','team_battle_members','team_battle_settings','team_battle_invites','student_login_codes')],config['excluded'])
+    pre_rewards=snapshot([t for t in old_included if t not in ('duel_reward_ledger','lesson_coin_awards','duel_question_permissions','team_battles','team_battle_members','team_battle_settings','team_battle_invites','student_login_codes')],old_excluded)
     db.executescript((ROOT/'migrations/0056_duel_rewards_and_lesson_coins.sql').read_text())
-    pre_team=snapshot([t for t in config['included'] if t not in ('team_battles','team_battle_members','team_battle_settings','team_battle_invites','student_login_codes')],config['excluded'])
+    pre_team=snapshot([t for t in old_included if t not in ('team_battles','team_battle_members','team_battle_settings','team_battle_invites','student_login_codes')],old_excluded)
     db.executescript((ROOT/'migrations/0057_team_battle.sql').read_text())
-    pre_invites=snapshot([t for t in config['included'] if t not in ('team_battle_invites','student_login_codes')],config['excluded'])
+    pre_invites=snapshot([t for t in old_included if t not in ('team_battle_invites','student_login_codes')],old_excluded)
     db.executescript((ROOT/'migrations/0058_team_battle_invites.sql').read_text())
-    pre_login_codes=snapshot([t for t in config['included'] if t != 'student_login_codes'],config['excluded'])
+    pre_login_codes=snapshot([t for t in old_included if t != 'student_login_codes'],old_excluded)
     db.executescript((ROOT/'migrations/0059_student_login_codes.sql').read_text())
     assert pre_login_codes==snapshot(pre_login_codes['included_tables'],pre_login_codes['excluded_tables'])
     assert pre_invites==snapshot(pre_invites['included_tables'],pre_invites['excluded_tables'])
     assert before==snapshot(before['included_tables'],before['excluded_tables'])
     assert pre_rewards==snapshot(pre_rewards['included_tables'],pre_rewards['excluded_tables'])
     assert pre_team==snapshot(pre_team['included_tables'],pre_team['excluded_tables'])
+    pre_academy=snapshot(old_included,old_excluded)
+    db.executescript((ROOT/'migrations/0060_academy_telegram.sql').read_text())
+    assert pre_academy==snapshot(old_included,old_excluded)
     phone='a'*64
     db.execute("INSERT INTO parent_contacts(id,tenant_id,student_id,phone_hash,phone_last4,created_at) VALUES('c','a','as',?,'4567',1)",(phone,))
     db.execute("INSERT INTO parent_accounts(id,tenant_id,display_name,phone_hash,phone_last4,created_at,verified_at) VALUES('p','a','Parent',?,'4567',1,1)",(phone,))
@@ -135,7 +140,7 @@ def test_parent_identity_additive_migration_and_restore(tmp_path):
     db.execute("INSERT INTO parent_devices(id,tenant_id,parent_id,refresh_hash,created_at,last_seen_at,expires_at) VALUES('device','a','p',?,1,1,100)",('d'*64,))
     db.execute("INSERT INTO parent_registration_challenges(id,tenant_id,student_id,contact_id,phone_hash,parent_name,challenge_hash,created_at,expires_at) VALUES('otp','a','as','c',?,'Parent',?,1,100)",(phone,'e'*64))
     assert not db.execute('PRAGMA foreign_key_check').fetchall()
-    for payload,count in [(before,0),(pre_rewards,0),(pre_team,0),(pre_invites,0),(pre_login_codes,0),(snapshot(config['included'],config['excluded']),1)]:
+    for payload,count in [(before,0),(pre_rewards,0),(pre_team,0),(pre_invites,0),(pre_login_codes,0),(pre_academy,0),(snapshot(config['included'],config['excluded']),1)]:
         result=subprocess.run([sys.executable,str(ROOT/'scripts/restore-backup-v2.py'),str(tmp_path)],input=json.dumps(payload),text=True,capture_output=True)
         assert result.returncode==0,result.stderr
         with sqlite3.connect(json.loads(result.stdout)['database']) as restored:

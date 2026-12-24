@@ -35,6 +35,9 @@
     "assignment_submissions",
     "content_promo_codes",
     "student_telegram_links",
+    "academy_telegram_links",
+    "academy_daily_questions",
+    "academy_quiz_answers",
     "library_books",
     "library_chapters",
     "library_book_orders",
@@ -77,6 +80,7 @@
     "student_login_codes"
   ],
   "excluded": [
+    "academy_telegram_codes",
     "sessions",
     "auth_tokens",
     "oidc_flows",

@@ -1,0 +1,3 @@
+project_id = "bilimuz-academy-bot"
+[functions.academy-bot]
+verify_jwt = false

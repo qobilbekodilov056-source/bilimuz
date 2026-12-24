@@ -1,0 +1,68 @@
+import {answerData,clean,dueSlots,formatDue,groupRanking,localClock,parseAnswer,payLabel} from './logic.ts';
+const env=(k:string)=>Deno.env.get(k)||'';
+const cfg=()=>({token:env('ACADEMY_TELEGRAM_TOKEN'),telegramSecret:env('ACADEMY_TELEGRAM_WEBHOOK_SECRET'),cronSecret:env('ACADEMY_CRON_SECRET'),bridgeSecret:env('ACADEMY_BRIDGE_SECRET'),origin:env('BILIMUZ_ORIGIN'),group:env('ACADEMY_CHAT_ID'),assign:Number(env('ACADEMY_ASSIGNMENTS_TOPIC')),rank:Number(env('ACADEMY_RANKING_TOPIC')),questions:Number(env('ACADEMY_QUESTIONS_TOPIC')),payments:Number(env('ACADEMY_PAYMENTS_TOPIC')),review:Number(env('ACADEMY_REVIEW_HOUR')||18),admin:env('ACADEMY_ADMIN_TELEGRAM_ID'),db:env('SUPABASE_URL'),dbKey:env('SUPABASE_SERVICE_ROLE_KEY')});
+type Config=ReturnType<typeof cfg>;
+const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{'cache-control':'no-store'}});
+function valid(c:Config){return c.token&&c.telegramSecret.length>=32&&c.cronSecret.length>=32&&c.bridgeSecret.length>=32&&/^https:\/\/bilimuz\.dpdns\.org\/?$/.test(c.origin)&&/^-[1-9]\d+$/.test(c.group)&&[c.assign,c.rank,c.questions,c.payments].every(x=>Number.isInteger(x)&&x>1)&&new Set([c.assign,c.rank,c.questions,c.payments]).size===4&&Number.isInteger(c.review)&&c.review>=18&&c.review<=22&&c.db&&c.dbKey;}
+class RemoteError extends Error{constructor(public status:number, message:string){super(message);}}
+async function remote(url:string,init:RequestInit){const r=await fetch(url,{...init,signal:AbortSignal.timeout(10000)});const data=await r.json().catch(()=>({}));if(!r.ok)throw new RemoteError(r.status,String(data.error||'Remote service error'));return data;}
+async function bridge(c:Config,path:string,data:Record<string,unknown>={}){return remote(`${c.origin.replace(/\/$/,'')}/api/v2/academy-bot/${path}`,{method:'POST',headers:{authorization:'Bearer '+c.bridgeSecret,'content-type':'application/json'},body:JSON.stringify(data)});}
+async function tg(c:Config,method:string,body:Record<string,unknown>){const data=await remote(`https://api.telegram.org/bot${c.token}/${method}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(!data.ok)throw new RemoteError(400,'Telegram refused request');return data.result;}
+const dbPath=(c:Config)=>`${c.db}/rest/v1/academy_bot_state`;
+const dbHeaders=(c:Config,extra:Record<string,string>={})=>({apikey:c.dbKey,authorization:`Bearer ${c.dbKey}`,'content-type':'application/json',...extra});
+async function getState(c:Config,key:string){const data=await remote(dbPath(c)+`?key=eq.${encodeURIComponent(key)}&select=key,status,value,updated_at`,{headers:dbHeaders(c)});return data[0]??null;}
+async function claim(c:Config,key:string){const r=await remote(dbPath(c)+'?on_conflict=key',{method:'POST',headers:dbHeaders(c,{prefer:'resolution=ignore-duplicates,return=representation'}),body:JSON.stringify({key,status:'sending'})});return Array.isArray(r)&&r.length===1;}
+async function save(c:Config,key:string,status:string,value:Record<string,unknown>={}){await remote(dbPath(c)+`?key=eq.${encodeURIComponent(key)}`,{method:'PATCH',headers:dbHeaders(c,{prefer:'return=representation'}),body:JSON.stringify({status,value,updated_at:new Date().toISOString()})});}
+async function once(c:Config,key:string,action:()=>Promise<unknown>){if(!await claim(c,key))return false;try{const result=await action();await save(c,key,'sent',{result});return true;}catch(err){ // Ambiguous delivery: never automatically replay a possibly posted message.
+ await save(c,key,'failed',{manual_review:true,reason:err instanceof RemoteError?`HTTP ${err.status}`:'network_or_timeout'}).catch(()=>{});throw err;}}
+const send=(c:Config,chat:string,text:string,extra:Record<string,unknown>={})=>tg(c,'sendMessage',{chat_id:chat,text,parse_mode:'HTML',link_preview_options:{is_disabled:true},...extra});
+const sendTopic=(c:Config,topic:number,text:string,extra:Record<string,unknown>={})=>send(c,c.group,text,{message_thread_id:topic,disable_notification:true,...extra});
+const site=(c:Config,tab='hw',id='')=>c.origin.replace(/\/$/,'')+'/student?tab='+tab+(id?'&assignment='+encodeURIComponent(id):'');
+const button=(label:string,url:string)=>({reply_markup:{inline_keyboard:[[{text:label,url}]]}});
+async function postQuestion(c:Config,q:any){let options=[...q.options];for(let i=options.length-1;i>0;i--){const b=new Uint32Array(1);crypto.getRandomValues(b);const j=b[0]%(i+1);[options[i],options[j]]=[options[j],options[i]];}
+ const keyboard=options.map(o=>[{text:String(o.text).slice(0,120),callback_data:answerData(q.day,q.slot,q.phase,o.id)}]);
+ return sendTopic(c,c.questions,`🧠 <b>${q.phase==='review'?'Takrorlash':'Kun savoli'} ${q.slot+1}/4</b>\n\n${clean(q.title)}\n\nJavobni pastdan tanlang. Har bir o‘quvchi bir marta javob beradi.`,{reply_markup:{inline_keyboard:keyboard}});}
+async function updateRank(c:Config){const day=localClock().day, key='rank:'+day+':'+localClock().hour;if(await getState(c,key))return;const p=await bridge(c,'ranking');if(!p.items.length)return;const text=groupRanking(p.items);if(text.length>3900)throw new Error('Rank exceeds safe Telegram limits');const groupKey='rank:current';const current=await getState(c,groupKey);await once(c,key,async()=>{
+ if(current?.value?.message_id){try{await tg(c,'editMessageText',{chat_id:c.group,message_id:current.value.message_id,text,parse_mode:'HTML'});return {edited:true};}catch(e){if(e instanceof RemoteError&&e.status!==400)throw e; /* Missing or unchanged message: avoid duplicates, leave existing post. */return {edit_not_applied:true};}}
+ const sent=await sendTopic(c,c.rank,text);await tg(c,'pinChatMessage',{chat_id:c.group,message_id:sent.message_id,disable_notification:true}).catch(()=>{});if(await claim(c,groupKey))await save(c,groupKey,'sent',{message_id:sent.message_id});return {message_id:sent.message_id};});}
+async function tick(c:Config){const time=localClock(),due=dueSlots(Date.now(),c.review),bucket=Math.floor(time.minute/15);const slotKey=`tick:${time.day}:${time.hour}:${bucket}`;if(!await claim(c,slotKey))return {ok:true,duplicate:true};
+ const run=async(name:string,fn:()=>Promise<unknown>)=>{try{await fn();return {name,ok:true};}catch(e){return {name,ok:false,status:e instanceof RemoteError?e.status:500};}};
+ const out=[];
+ // 15-minute batching, not continuous polling. Stable update keys prevent reposting.
+ out.push(await run('assignments',async()=>{
+  const cursorKey='assignment-cursor';const last=await getState(c,cursorKey);const since=Number(last?.value?.since||Math.floor(Date.now()/1000)-86400);const r=await bridge(c,'assignments',{since});
+  for(const a of r.items){if(a.status!=='active')continue;await once(c,`assignment:${a.id}:${a.updated_at}`,()=>sendTopic(c,c.assign,`📝 <b>${clean(a.title)}</b>\n${a.group_name?'Guruh: '+clean(a.group_name)+'\n':''}⏳ Muddat: ${clean(formatDue(a.due_at))}\n\nHar bir o‘quvchi vazifani o‘z BilimUZ kabinetida bajaradi.`,button('Vazifani bajarish',site(c,'hw',a.id))));}
+  const next=Math.max(since,...r.items.map((a:any)=>Number(a.updated_at)));if(!last)await claim(c,cursorKey);if(next>since||!last)await save(c,cursorKey,'sent',{since:next});
+ }));
+ for(const s of due.daily)out.push(await run('daily-'+s,async()=>{
+  const key=`quiz:${time.day}:daily:${s}`;if(await getState(c,key))return;const r=await bridge(c,'questions',{phase:'daily',slot:s});for(const q of r.items)await once(c,key,()=>postQuestion(c,q));}));
+ if(due.review)out.push(await run('review',async()=>{if(await getState(c,`review-done:${time.day}`))return;const r=await bridge(c,'questions',{phase:'review'});for(const q of r.items)await once(c,`quiz:${time.day}:review:${q.slot}`,()=>postQuestion(c,q));const k=`review-done:${time.day}`;if(await claim(c,k))await save(c,k,'sent');}));
+ if(due.ranking)out.push(await run('ranking',()=>updateRank(c)));
+ if(due.payments)out.push(await run('payments',async()=>{const key=`pay:${time.day}`;if(await getState(c,key))return;const p=await bridge(c,'payments');await once(c,key,()=>sendTopic(c,c.payments,`💳 <b>${clean(p.month)} · To‘lovlar</b>\n\n✅ To‘langan: ${p.paid}/${p.total}\n◐ Qisman: ${p.partial}\n⏳ Kutilmoqda: ${p.unpaid}\n— Hisob belgilanmagan: ${p.not_set}\n\nShaxsiy holatingizni botdan yoki kabinetdan tekshiring.`,button('BilimUZ kabineti',site(c))));}));
+ await save(c,slotKey,'sent',{jobs:out});return {ok:true,jobs:out};}
+async function webhook(c:Config,u:any){
+ if(u.callback_query){const q=u.callback_query;const a=parseAnswer(String(q.data||''));if(!a||String(q.message?.chat?.id)!==c.group||Number(q.message?.message_thread_id)!==c.questions||q.from?.is_bot)return {ok:true};
+  let info='Javob qabul qilindi. Natija BilimUZ reytingiga yoziladi.';try{const r=await bridge(c,'answer',{telegram_id:String(q.from.id),...a});if(!r.accepted)info='Siz bu savolga avval javob bergansiz.';}catch(e){info=e instanceof RemoteError&&e.status===401?'Avval BilimUZ kabinetidan botni ulang.':e instanceof RemoteError&&e.status===409?'Savol vaqti tugagan yoki hali ochilmagan.':'Hozircha javob saqlanmadi. Keyin qayta urinib ko‘ring.';}await tg(c,'answerCallbackQuery',{callback_query_id:q.id,text:info,show_alert:true});return {ok:true};}
+ const m=u.message;if(!m||m.chat?.type!=='private'||m.from?.is_bot||String(m.from?.id)!==String(m.chat.id))return {ok:true};
+ const t=String(m.text||'').trim(),id=String(m.from.id);const cmd=t.split(/\s+/)[0];
+ try{
+  if(/^\/start link_[A-Za-z0-9_-]{32}$/.test(t)){
+   const member=await tg(c,'getChatMember',{chat_id:c.group,user_id:m.from.id});if(['left','kicked'].includes(member.status)||member.status==='restricted'&&!member.is_member){await send(c,id,'Avval BilimUZ Academy guruhiga qo‘shiling.');return {ok:true};}
+   await bridge(c,'link',{telegram_id:id,code:t.slice('/start link_'.length)});await send(c,id,'✅ <b>BilimUZ akkauntingiz ulandi!</b>\n\nGuruhdagi viktorinalarda qatnashishingiz mumkin. /menu');
+  }else if(cmd==='/unlink'){await bridge(c,'unlink',{telegram_id:id});await send(c,id,'Telegram ulanishi uzildi.');}
+  else if(cmd==='/admin_payments'&&c.admin&&id===c.admin){const p=await bridge(c,'admin-payments');await send(c,id,`💳 <b>${clean(p.month)} · Administrator hisoboti</b>\n\n`+p.items.map((r:any)=>`${clean(r.name)} · ${payLabel(r.status)}${r.balance!==null?' · '+Number(r.balance).toLocaleString('uz-UZ')+' so‘m qoldiq':''}`).join('\n'));}
+  else if(['/me','/tasks','/payment','/rank'].includes(cmd)){
+   const p=await bridge(c,'me',{telegram_id:id});
+   if(cmd==='/rank'){const r=await bridge(c,'ranking');const me=r.items.find((x:any)=>x.alias===p.alias);await send(c,id,`${clean(p.alias)} — ${me?`${me.rank}-o‘rin, ${me.xp} XP`:'Reyting tayyorlanmoqda'}.`,button('Kabinetni ochish',site(c)));}
+   else if(cmd==='/payment'){await send(c,id,`💳 <b>Shaxsiy to‘lov</b>\n${payLabel(p.payment?.status)}\nMuddat: ${clean(p.payment?.due||'Belgilanmagan')}\nQoldiq: ${p.payment?.balance==null?'—':Number(p.payment.balance).toLocaleString('uz-UZ')+' so‘m'}`,button('Kabinetni ochish',site(c)));}
+   else{await send(c,id,`👤 <b>${clean(p.alias)}</b>\n\n📝 Vazifalar:\n${p.assignments.map((a:any)=>`• ${clean(a.title)} · ${clean(a.status)} · ${clean(formatDue(a.due_at))}`).join('\n')||'Faol vazifa yo‘q'}`,button('Vazifalarni bajarish',site(c)));}
+  }else await send(c,id,'👋 <b>BilimUZ Academy</b>\n\nAkkauntni bog‘lash uchun BilimUZ o‘quvchi kabinetidagi «Telegramni ulash» tugmasini bosing.\n\n/me — profil\n/tasks — vazifalar\n/payment — shaxsiy to‘lov\n/rank — umumiy reytingdagi o‘rningiz\n/unlink — ulanishni uzish',button('BilimUZ kabineti',site(c)));
+ }catch(e){await send(c,id,e instanceof RemoteError&&e.status===401?'Avval BilimUZ kabinetida Telegramni ulang.':e instanceof RemoteError&&e.status===409?'Havola eskirgan yoki akkaunt band. Kabinetdan yangi havola oling.':'Hozircha amal bajarilmadi. Keyin urinib ko‘ring.');}
+ return {ok:true};}
+Deno.serve(async req=>{const c=cfg();const path=new URL(req.url).pathname;try{
+ if(req.method==='GET'&&path.endsWith('/health'))return json({ok:true,configured:!!valid(c)});
+ if(req.method!=='POST'||!valid(c))return json({ok:false},503);
+ if(path.endsWith('/cron')){if(req.headers.get('authorization')!=='Bearer '+c.cronSecret)return json({ok:false},403);return json(await tick(c));}
+ if(path.endsWith('/webhook')){if(req.headers.get('x-telegram-bot-api-secret-token')!==c.telegramSecret)return json({ok:false},403);const raw=await req.text();if(raw.length>500000)return json({ok:false},413);return json(await webhook(c,JSON.parse(raw)));}
+ return json({ok:false},404);
+}catch(e){console.error('academy-bot request failed',e instanceof RemoteError?e.status:'internal');return json({ok:false},500);}});

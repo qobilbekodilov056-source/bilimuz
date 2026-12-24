@@ -10,6 +10,10 @@ export interface Bindings extends Omit<
   CHAT_SESSION_SECRET?: string;
   FIREBASE_DATABASE_URL?: string;
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
+  ACADEMY_TENANT_ID?: string;
+  ACADEMY_BRIDGE_SECRET?: string;
+  ACADEMY_BOT_USERNAME?: string;
+  ACADEMY_REVIEW_HOUR?: string;
   TELEGRAM_CLIENT_ID?: string;
   TELEGRAM_CLIENT_SECRET?: string;
   TURNSTILE_SITE_KEY?: string;

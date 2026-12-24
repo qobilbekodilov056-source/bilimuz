@@ -16,6 +16,7 @@ import { chatReady } from "./chat-firebase";
 import { billingWebhook } from "./billing";
 import { getTeacherPlans } from "./plan-engine";
 import { tgbotPublic } from "./tgbot";
+import { academyBridge, academyStudent } from "./academy-telegram";
 import { assignmentsPublic } from "./assignments";
 import { studentCabinetRoutes } from "./student-cabinet";
 import { parentApp } from "./parent-app";
@@ -70,6 +71,7 @@ app.use("*", async (c, next) => {
     if (
       c.req.path !== "/api/v2/billing/auto-webhook" &&
       c.req.path !== "/api/v2/tgbot/webhook" &&
+      !c.req.path.startsWith("/api/v2/academy-bot/") &&
       !externalGamePath(c.req.path) &&
       !(c.req.method === "POST" && tugExternalPost(c.req.path)) &&
       (c.req.header("origin") !== c.env.APP_ORIGIN ||
@@ -197,6 +199,8 @@ app.route("/api/v2/game-sdk", gameSdk);
 app.route("/api/v2/chat", chatRoutes);
 app.route("/api/v2/billing", billingWebhook);
 app.route("/api/v2/tgbot", tgbotPublic);
+app.route("/api/v2/academy-bot", academyBridge);
+app.route("/api/v2/student-cabinet/academy", academyStudent);
 app.route("/api/v2/public/assignments", assignmentsPublic);
 app.route("/api/v2/student-cabinet", studentCabinetRoutes);
 app.route("/api/v2/parent-app", parentApp);

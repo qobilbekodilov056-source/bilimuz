@@ -1,6 +1,7 @@
 import { GamingRanking, RankEmblem } from "./lesson-ranking";
 import {rankProgress} from "./ranked-presentation";
 import { StudentTextbooks } from "./private-textbooks";
+import { StudentAcademyTelegram } from "./student-academy-telegram";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -279,7 +280,7 @@ export function StudentCabinetPage() {
   }
   const secondsLeft=session?Math.max(0,Math.ceil((session.expires_at*1000-clock)/1000)):0;
   const sessionClock=String(Math.floor(secondsLeft/3600)).padStart(2,"0")+":"+String(Math.floor(secondsLeft%3600/60)).padStart(2,"0")+":"+String(secondsLeft%60).padStart(2,"0");
-  const [tab, setTab] = useState<NavTab>("dashboard");
+  const [tab, setTab] = useState<NavTab>(searchParams.get("tab")==="hw"?"hw":"dashboard");
   const [duelOpponent,setDuelOpponent]=useState("");
   const [duelId,setDuelId]=useState("");
   const [arenaMode,setArenaMode]=useState<"duel"|"team">("duel");
@@ -341,7 +342,7 @@ export function StudentCabinetPage() {
       const result=await api<CabinetSession>("/api/v2/student-cabinet/login",{method:"POST",data:{code:cleaned,...(needsChallenge?{turnstile_token:challenge}:{})}});
       clearStudentSession();storeStudentSession(result);
       // Remount all data hooks when changing identity; no stale prior student data.
-      window.location.replace("/student"+(validBattle?"?battle="+encodeURIComponent(validBattle):""));
+      window.location.replace("/student"+(validBattle?"?battle="+encodeURIComponent(validBattle):searchParams.get("tab")==="hw"?"?tab=hw"+(searchParams.get("assignment")?"&assignment="+encodeURIComponent(searchParams.get("assignment")!):""):""));
     }catch(e){toast(e instanceof Error?e.message:"Kirishda xatolik");setChallenge("");setChallengeVersion(v=>v+1);setLoginBusy(false);}
   }
   async function logout(){
@@ -361,6 +362,8 @@ export function StudentCabinetPage() {
 
   const st = hwData.data?.student || parentData.data?.student;
   const hwItems: any[] = hwData.data?.items || [];
+  const openedAssignment=useRef("");
+  useEffect(()=>{const id=searchParams.get("assignment");if(!session||!id||openedAssignment.current===id||tab!=="hw")return;const found=hwData.data?.items?.find((a:any)=>a.id===id);if(found){openedAssignment.current=id;setActiveHw(found);}},[session,tab,searchParams,hwData.data]);
   const hwSum = hwData.data?.summary;
   const rawParent = parentData.data;
   const pData = rawParent && Array.isArray(rawParent.tests) && Array.isArray(rawParent.attendance) ? {
@@ -702,6 +705,8 @@ export function StudentCabinetPage() {
                       <div className="student-progress-meta"><span>{myXp} XP · {myLevel}-daraja</span><span>{coinBalance} Bilim Coin</span></div>
                       <div className="student-progress-track" role="progressbar" aria-label="Keyingi darajaga progress" aria-valuenow={levelPct} aria-valuemin={0} aria-valuemax={100}><span style={{width:levelPct+"%"}}/></div>
                     </section>
+
+                    <StudentAcademyTelegram />
 
                     {/* Badges Glass Card */}
                     <div className="mg-card">

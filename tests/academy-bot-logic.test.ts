@@ -1,0 +1,5 @@
+import {expect,it} from 'vitest';
+import {localClock,dueSlots,answerData,parseAnswer,groupRanking,clean} from '../supabase/functions/academy-bot/logic';
+it('uses Asia/Tashkent and starts review one hour before class',()=>{expect(localClock(Date.parse('2026-12-24T03:00:00Z')).hour).toBe(8);expect(dueSlots(Date.parse('2026-12-24T03:00:00Z')).daily).toEqual([0]);expect(dueSlots(Date.parse('2026-12-24T13:00:00Z')).review).toBe(true);expect(dueSlots(Date.parse('2026-12-24T14:00:00Z')).ranking).toBe(true);});
+it('round trips bounded callback data and rejects forged syntax',()=>{const x=answerData('2026-12-24',3,'review','a'.repeat(32));expect(x.length).toBeLessThanOrEqual(64);expect(parseAnswer(x)).toEqual({day:'2026-12-24',slot:3,phase:'review',option_id:'a'.repeat(32)});expect(parseAnswer('a|2026-12-24|9|d|abc')).toBeNull();expect(parseAnswer('a|2026-12-24|1|d|<x>')).toBeNull();});
+it('escapes group content',()=>{expect(clean('a<b>&')).toBe('a&lt;b&gt;&amp;');expect(groupRanking([{alias:'<student>',rank:1,xp:10}])).toContain('&lt;student&gt;');});

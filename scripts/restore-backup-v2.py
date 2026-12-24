@@ -35,7 +35,9 @@ try:
         "Unsupported backup format"
     )
 
-    pre_login_codes = [t for t in included if t != "student_login_codes"]
+    pre_academy = [t for t in included if not t.startswith("academy_")]
+    pre_academy_excluded = [t for t in excluded if not t.startswith("academy_")]
+    pre_login_codes = [t for t in pre_academy if t != "student_login_codes"]
     pre_invites = [t for t in pre_login_codes if t != "team_battle_invites"]
     pre_team_battles = [t for t in pre_invites if t not in {"team_battles", "team_battle_members", "team_battle_settings"}]
     pre_duel_rewards = [t for t in pre_team_battles if t not in {"duel_reward_ledger", "lesson_coin_awards", "duel_question_permissions"}]
@@ -43,22 +45,22 @@ try:
     pre_lesson_points = [t for t in pre_game_rewards if not t.startswith("lesson_")]
     pre_smart_tuition = [t for t in pre_lesson_points if not t.startswith("tuition_")]
     pre_notices = [t for t in pre_smart_tuition if t != "parent_notice_events"]
-    pre_notice_excluded = [t for t in excluded if t not in {"parent_push_tokens", "parent_notice_deliveries"}]
+    pre_notice_excluded = [t for t in pre_academy_excluded if t not in {"parent_push_tokens", "parent_notice_deliveries"}]
     pre_tuition = [t for t in pre_notices if t != "parent_tuition"]
     pre_photo = [t for t in pre_tuition if t != "student_profile_photos"]
     pre_parent = [t for t in pre_photo if not t.startswith("parent_")]
-    pre_parent_excluded = [t for t in excluded if not t.startswith("parent_")]
+    pre_parent_excluded = [t for t in pre_academy_excluded if not t.startswith("parent_")]
     pre_duels = [t for t in pre_parent if t != "student_duels"]
     pre_practice = [t for t in pre_duels if t != "student_practice_results"]
     pre_textbooks = [t for t in pre_practice if t not in {"teacher_textbooks", "teacher_textbook_groups"}]
     legacy_included = [t for t in pre_textbooks if t != "teacher_trials"]
     require(
-        backup["included_tables"] in [included, pre_login_codes, pre_invites, pre_team_battles, pre_duel_rewards, pre_game_rewards, pre_lesson_points, pre_smart_tuition, pre_notices, pre_tuition, pre_photo, pre_parent, pre_duels, pre_practice, pre_textbooks, legacy_included],
+        backup["included_tables"] in [included, pre_academy, pre_login_codes, pre_invites, pre_team_battles, pre_duel_rewards, pre_game_rewards, pre_lesson_points, pre_smart_tuition, pre_notices, pre_tuition, pre_photo, pre_parent, pre_duels, pre_practice, pre_textbooks, legacy_included],
         "Included table mismatch"
     )
 
     require(
-        backup["excluded_tables"] in [excluded, pre_notice_excluded, pre_parent_excluded, [t for t in pre_parent_excluded if t not in {"game_sessions", "game_session_questions", "game_players", "game_answers"}]],
+        backup["excluded_tables"] in [excluded, pre_academy_excluded, pre_notice_excluded, pre_parent_excluded, [t for t in pre_parent_excluded if t not in {"game_sessions", "game_session_questions", "game_players", "game_answers"}]],
         "Excluded table mismatch"
     )
 

@@ -20,6 +20,7 @@ export async function harness({
   persist = false,
   chat = false,
   parent = false,
+  academy = false,
 } = {}) {
   const sms = [];
   const mails = [],
@@ -69,6 +70,7 @@ export async function harness({
       r2Persist: persist,
       bindings: {
         ...chatBindings,
+        ...(academy?{ACADEMY_TENANT_ID:"academy-test",ACADEMY_BRIDGE_SECRET:"test-academy-secret-at-least-32-characters",ACADEMY_BOT_USERNAME:"Academy_Test_Bot"}:{}),
         ...(parent ? {PARENT_APP_ENABLED:'true',PARENT_SESSION_HMAC_KEY:Buffer.alloc(32,5).toString('base64')} : {}),
         ENVIRONMENT: "development",
         APP_ORIGIN: origin,
@@ -263,9 +265,9 @@ export async function harness({
     }
     return { status: r.status, data: result, headers: r.headers, text };
   }
-  async function seedTeacher(label = "Teacher", role = "teacher") {
+  async function seedTeacher(label = "Teacher", role = "teacher", explicitTenantId = null) {
     const uid = randomUUID(),
-      tid = randomUUID(),
+      tid = explicitTenantId || randomUUID(),
       raw = randomToken(),
       csrf = randomToken(),
       email = label.toLowerCase().replace(/[^a-z0-9]/g, "") + "@example.test";
