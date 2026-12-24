@@ -1,7 +1,17 @@
 import {answerData,clean,dueSlots,formatDue,groupRanking,localClock,parseAnswer,payLabel} from './logic.ts';
 const env=(k:string)=>Deno.env.get(k)||'';
-const cfg=()=>({token:env('ACADEMY_TELEGRAM_TOKEN'),telegramSecret:env('ACADEMY_TELEGRAM_WEBHOOK_SECRET'),cronSecret:env('ACADEMY_CRON_SECRET'),bridgeSecret:env('ACADEMY_BRIDGE_SECRET'),origin:env('BILIMUZ_ORIGIN'),group:env('ACADEMY_CHAT_ID'),assign:Number(env('ACADEMY_ASSIGNMENTS_TOPIC')),rank:Number(env('ACADEMY_RANKING_TOPIC')),questions:Number(env('ACADEMY_QUESTIONS_TOPIC')),payments:Number(env('ACADEMY_PAYMENTS_TOPIC')),review:Number(env('ACADEMY_REVIEW_HOUR')||18),admin:env('ACADEMY_ADMIN_TELEGRAM_ID'),db:env('SUPABASE_URL'),dbKey:env('SUPABASE_SERVICE_ROLE_KEY')});
-type Config=ReturnType<typeof cfg>;
+const envConfig=()=>({token:env('ACADEMY_TELEGRAM_TOKEN'),telegramSecret:env('ACADEMY_TELEGRAM_WEBHOOK_SECRET'),cronSecret:env('ACADEMY_CRON_SECRET'),bridgeSecret:env('ACADEMY_BRIDGE_SECRET'),origin:env('BILIMUZ_ORIGIN'),group:env('ACADEMY_CHAT_ID'),assign:Number(env('ACADEMY_ASSIGNMENTS_TOPIC')),rank:Number(env('ACADEMY_RANKING_TOPIC')),questions:Number(env('ACADEMY_QUESTIONS_TOPIC')),payments:Number(env('ACADEMY_PAYMENTS_TOPIC')),review:Number(env('ACADEMY_REVIEW_HOUR')||18),admin:env('ACADEMY_ADMIN_TELEGRAM_ID'),db:env('SUPABASE_URL'),dbKey:env('SUPABASE_SERVICE_ROLE_KEY')});
+type Config=ReturnType<typeof envConfig>;
+let memoryConfig:{value:Config;expires:number}|null=null;
+async function cfg():Promise<Config>{
+ const local=envConfig();if(local.token)return local;
+ if(memoryConfig&&memoryConfig.expires>Date.now())return memoryConfig.value;
+ if(!local.db||!local.dbKey)return local;
+ const r=await fetch(local.db+"/rest/v1/rpc/academy_runtime_config",{method:"POST",headers:{apikey:local.dbKey,authorization:"Bearer "+local.dbKey,"content-type":"application/json"},body:"{}",signal:AbortSignal.timeout(5000)});
+ if(!r.ok)return local;const input=await r.json();if(!input||typeof input!=="object"||Array.isArray(input))return local;
+ const value={...local,token:String(input.token||""),telegramSecret:String(input.telegramSecret||""),cronSecret:String(input.cronSecret||""),bridgeSecret:String(input.bridgeSecret||""),origin:String(input.origin||""),group:String(input.group||""),assign:Number(input.assign),rank:Number(input.rank),questions:Number(input.questions),payments:Number(input.payments),review:Number(input.review),admin:String(input.admin||"")};
+ if(valid(value))memoryConfig={value,expires:Date.now()+120000};return value;
+}
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{'cache-control':'no-store'}});
 function valid(c:Config){return c.token&&c.telegramSecret.length>=32&&c.cronSecret.length>=32&&c.bridgeSecret.length>=32&&/^https:\/\/bilimuz\.dpdns\.org\/?$/.test(c.origin)&&/^-[1-9]\d+$/.test(c.group)&&[c.assign,c.rank,c.questions,c.payments].every(x=>Number.isInteger(x)&&x>1)&&new Set([c.assign,c.rank,c.questions,c.payments]).size===4&&Number.isInteger(c.review)&&c.review>=18&&c.review<=22&&c.db&&c.dbKey;}
 class RemoteError extends Error{constructor(public status:number, message:string){super(message);}}
@@ -59,7 +69,8 @@ async function webhook(c:Config,u:any){
   }else await send(c,id,'👋 <b>BilimUZ Academy</b>\n\nAkkauntni bog‘lash uchun BilimUZ o‘quvchi kabinetidagi «Telegramni ulash» tugmasini bosing.\n\n/me — profil\n/tasks — vazifalar\n/payment — shaxsiy to‘lov\n/rank — umumiy reytingdagi o‘rningiz\n/unlink — ulanishni uzish',button('BilimUZ kabineti',site(c)));
  }catch(e){await send(c,id,e instanceof RemoteError&&e.status===401?'Avval BilimUZ kabinetida Telegramni ulang.':e instanceof RemoteError&&e.status===409?'Havola eskirgan yoki akkaunt band. Kabinetdan yangi havola oling.':'Hozircha amal bajarilmadi. Keyin urinib ko‘ring.');}
  return {ok:true};}
-Deno.serve(async req=>{const c=cfg();const path=new URL(req.url).pathname;try{
+Deno.serve(async req=>{const path=new URL(req.url).pathname;try{
+ if(!["/health","/cron","/webhook"].some(x=>path.endsWith(x)))return json({ok:false},404);const c=await cfg();
  if(req.method==='GET'&&path.endsWith('/health'))return json({ok:true,configured:!!valid(c)});
  if(req.method!=='POST'||!valid(c))return json({ok:false},503);
  if(path.endsWith('/cron')){if(req.headers.get('authorization')!=='Bearer '+c.cronSecret)return json({ok:false},403);return json(await tick(c));}

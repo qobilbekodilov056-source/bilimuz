@@ -30,3 +30,7 @@
 - To‘lovlar faqat mavjud D1dan o‘qiladi, individual moliyaviy ma’lumot guruhda berilmaydi. Ulanish uchun rozilik va o‘quvchi kabineti sessiyasi zarur.
 - Xatoga uchragan Telegram send holati `academy_bot_state`da tekshiruv uchun qoladi; noaniq yuborish avtomatik takrorlanmaydi. Tugallanmagan xabarni admin server holatidan tekshiradi. Scheduler server kvotasi chegarasida ishlaydi; har soat 4 trigger (oyiga ~2880). Asosiy savollar banki va reyting DB sarfini monitoring qilish kerak.
 - Mini App, o‘qituvchi uchun to‘liq web bot admin paneli, rasmli savollar va individual xatolar bo‘yicha tavsiya V2; mavjud BilimUZ o‘qituvchi kabineti V1 sozlash va vazifalar uchun ishlatiladi.
+
+### Muqobil maxfiy sozlama (Vault)
+
+Agar Supabase Dashboard brauzeri ishlamasa, yangi projectning Vault xizmatidan foydalanish mumkin. `supabase/academy/vault.sql` faqat `service_role` uchun bitta nomli config JSONni qaytaruvchi RPC yaratadi; `anon`/`authenticated` ijrosi taqiqlangan. Secret qiymatini GitHubga yubormang. `index.ts` avval Edge Function env sozlamalarini, bo'lmasa shu Vault RPCni o'qiydi va 120 soniya keshda saqlaydi. Cron uchun `cron-vault.sql` qo'llanadi. Jonli sayt va webhook sinovi o'tmaguncha Cronni yoqmang.
