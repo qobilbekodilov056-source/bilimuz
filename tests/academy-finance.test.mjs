@@ -31,6 +31,7 @@ describe('Academy finance – synthetic fixture only',()=>{
   expect((await call('students',actor(stranger))).status).toBe(403);
  });
  it('owner creates one private invite, exact recipient only, collector cannot invite',async()=>{
+  expect((await call('access_request',actor(collector))).data.requested).toBe(true);expect((await call('role',{actor_telegram_id:collector})).data.role).toBe('none');
   const p=await preview('invite',collector,{target_member:true});expect(p.status,p.data.error).toBe(200);
   expect((await confirm(p.data.intent_id,{target_member:true,target_telegram_id:stranger})).status).toBe(403);
   const q=await confirm(p.data.intent_id,{target_member:true,target_telegram_id:collector});expect(q.status,q.data.error).toBe(200);
