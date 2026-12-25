@@ -7,7 +7,7 @@ const state=new Map<string,any>(),calls:Array<{path:string,body:any}>=[];
 beforeAll(async()=>{
  vi.stubGlobal('Deno',{env:{get:(k:string)=>env[k]},serve:(h:typeof handler)=>{handler=h;}});
  vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
-  const u=new URL(url),path=u.pathname,body=JSON.parse(String(init?.body||'{}'));calls.push({path,body});let data:any={ok:true,result:true};
+  const u=new URL(url),path=u.pathname,body=JSON.parse(String(init?.body||'{}'));if(path.endsWith('/finance/role'))return new Response(JSON.stringify({role:'none'}),{status:200,headers:{'content-type':'application/json'}});calls.push({path,body});let data:any={ok:true,result:true};
   if(path.endsWith('/academy_bot_state')){
    if(init.method==='POST'){if(state.has(body.key))data=[];else{state.set(body.key,{...body,value:{}});data=[body];}}
    else{const key=(u.searchParams.get('key')||'').slice(3);if(init.method==='PATCH'){state.set(key,{key,...body});data=[body];}else data=state.has(key)?[state.get(key)]:[];}
