@@ -21,7 +21,7 @@ beforeEach(()=>calls.length=0);afterAll(()=>vi.unstubAllGlobals());
 const req=(text:string,id=user,extra:any={})=>handler(new Request('https://example.invalid/webhook',{method:'POST',headers:{'x-telegram-bot-api-secret-token':secret},body:JSON.stringify({update_id:1,message:{chat:{id,type:'private'},from:{id},text,...extra}})}));
 const sent=()=>calls.filter(c=>c.path.endsWith('/sendMessage')).map(c=>c.body);
 describe('Private recovery webhook IO',()=>{
- it('prompts via private ForceReply without retrieving any code',async()=>{expect((await req('/support')).status).toBe(200);expect(sent()[0].reply_markup.force_reply).toBe(true);expect(calls).toHaveLength(1);});
+ it('prompts via private ForceReply from either command or direct start support without retrieving code',async()=>{for(const cmd of ['/support','/start support']){calls.length=0;expect((await req(cmd)).status).toBe(200);expect(sent()[0].reply_markup.force_reply).toBe(true);expect(calls).toHaveLength(1);}});
  it('generic acknowledgment is identical for unknown and pending request; owner alert stays private',async()=>{
   await req('/support Unknown Person');const generic=sent()[0].text;expect(sent()).toHaveLength(1);
   calls.length=0;await req('/support Unbound Person');expect(sent()[0].text).toBe(generic);expect(sent()[0].chat_id).toBe(String(user));expect(sent()[1].chat_id).toBe(String(owner));expect(sent()[1].text).toContain('TASDIQLAYMAN');expect(sent()[1].text).not.toContain('A12345');
