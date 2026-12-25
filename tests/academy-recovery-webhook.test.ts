@@ -6,7 +6,7 @@ const calls:Array<{path:string,body:any}>=[];
 beforeAll(async()=>{
  vi.stubGlobal('Deno',{env:{get:(k:string)=>env[k]},serve:(h:typeof handler)=>{handler=h;}});
  vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
-  const path=new URL(url).pathname,body=JSON.parse(String(init?.body||'{}'));calls.push({path,body});
+  const path=new URL(url).pathname,body=JSON.parse(String(init?.body||'{}'));if(path.endsWith('/finance/role'))return new Response(JSON.stringify({role:'none'}),{status:200,headers:{'content-type':'application/json'}});calls.push({path,body});
   let data:any={ok:true,result:true};
   if(path.endsWith('/getChatMember'))data={ok:true,result:{status:'member'}};
   if(path.endsWith('/recover/request')){
