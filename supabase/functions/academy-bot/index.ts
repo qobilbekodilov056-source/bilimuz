@@ -188,9 +188,10 @@ async function webhook(c:Config,u:any){
  }catch(e){const needsLink=e instanceof RemoteError&&(e.status===401||e.status===409);await send(c,id,e instanceof RemoteError&&e.status===401?'Avval BilimUZ kabinetida Telegramni ulang.':e instanceof RemoteError&&e.status===409?'Havola eskirgan yoki akkaunt band. Kabinetdan yangi havola oling.':'Hozircha amal bajarilmadi. Keyin urinib ko‘ring.',needsLink?button('🔗 Botni ulash',linkSite(c)):{});}
  return {ok:true};}
 Deno.serve(async req=>{const path=new URL(req.url).pathname;try{
- if(!["/health","/cron","/webhook","/duel-clock"].some(x=>path.endsWith(x)))return json({ok:false},404);const c=await cfg();
+ if(!["/health","/cron","/webhook","/duel-clock","/duel-setup"].some(x=>path.endsWith(x)))return json({ok:false},404);const c=await cfg();
  if(req.method==='GET'&&path.endsWith('/health'))return json({ok:true,configured:!!valid(c)});
  if(req.method!=='POST'||!valid(c))return json({ok:false},503);
+ if(path.endsWith('/duel-setup')){if(req.headers.get('authorization')!=='Bearer '+c.cronSecret)return json({ok:false},403);return json({ok:await duelOwner(duelIO(c),c.admin,'/duel_setup')});}
  if(path.endsWith('/duel-clock')){if(req.headers.get('authorization')!=='Bearer '+c.cronSecret)return json({ok:false},403);return json({ok:await duelClock(duelIO(c))});}
  if(path.endsWith('/cron')){if(req.headers.get('authorization')!=='Bearer '+c.cronSecret)return json({ok:false},403);return json(await tick(c));}
  if(path.endsWith('/webhook')){if(req.headers.get('x-telegram-bot-api-secret-token')!==c.telegramSecret)return json({ok:false},403);const raw=await req.text();if(raw.length>500000)return json({ok:false},413);return json(await webhook(c,JSON.parse(raw)));}
