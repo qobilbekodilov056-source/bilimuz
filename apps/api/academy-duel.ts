@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import type { AppEnv,Ctx } from './types';
 import { z } from 'zod';
 import { body,fail,first,rows,stmt,digest } from './core';
-import { questionSchema } from '../../packages/shared/schema';
+import { concepts } from './academy-concepts';
 const tg=z.string().regex(/^[1-9][0-9]{0,18}$/);
 const match=z.string().uuid();
 const day=()=>new Date(Date.now()+5*3600000).toISOString().slice(0,10);
@@ -10,17 +10,13 @@ const playerQuery=`SELECT s.id,s.name,s.group_id FROM academy_telegram_links l J
 async function player(c:Ctx,t:string,id:string){const p=await first(c.env.DB,playerQuery,t,id);if(!p)fail('BilimUZ akkauntini ulang',401);return p;}
 const display=(s:unknown)=>String(s??'').trim().split(/\s+/).slice(0,2).join(' ');
 const publicQ=(q:any)=>({title:q.title,options:q.options,topic:q.topic,correct:q.correct});
-function eligible(raw:string){try{const x=questionSchema.safeParse(JSON.parse(raw));if(!x.success)return null;const q=x.data;return !q.image_url&&!q.code&&['single','truefalse'].includes(q.kind)&&q.correct.length===1&&q.title.length<=750&&q.options.length>=2&&q.options.length<=6&&q.options.every(o=>o.text.length<=100)?q:null;}catch{return null;}}
 async function pool(c:Ctx,t:string){
- // Only previous shared daily reviews, already released to all groups.
- // Never expose future scheduled questions or live examinations.
- const rec=await rows(c.env.DB,`SELECT source_id,content_json FROM academy_daily_questions WHERE tenant_id=? AND day<? ORDER BY day DESC,slot LIMIT 160`,t,day());
- // Explicitly teacher-approved non-exam, version-matched practice questions are also eligible.
- // Avoid scans of the complete private question bank, and never reuse scheduled questions.
- const approved=await rows(c.env.DB,`SELECT q.id source_id,q.content_json FROM duel_question_permissions p JOIN questions q ON q.tenant_id=p.tenant_id AND q.id=p.question_id AND q.content_version=p.version WHERE p.tenant_id=? AND q.archived=0 AND q.kind IN ('single','truefalse') AND NOT EXISTS(SELECT 1 FROM academy_daily_questions a WHERE a.tenant_id=q.tenant_id AND a.source_id=q.id AND a.day>=?) AND NOT EXISTS(SELECT 1 FROM question_versions v JOIN card_questions cq ON cq.tenant_id=v.tenant_id AND cq.question_version_id=v.id WHERE v.tenant_id=q.tenant_id AND v.question_id=q.id) LIMIT 160`,t,day());
- const unique=new Map<string,any>();
- for(const a of [...rec,...approved]){const q=eligible(a.content_json);if(q&&!unique.has(q.title.trim().toLocaleLowerCase()))unique.set(q.title.trim().toLocaleLowerCase(),q);}
- return unique;
+ // One common concept bank; Duel receives only its short variant.
+ // Exclude today's daily concepts so that a duel cannot reveal today's answer directly.
+ const daily=await rows(c.env.DB,"SELECT source_id FROM academy_daily_questions WHERE tenant_id=? AND day=? AND source_id LIKE 'concept:%'",t,day());
+ const reserved=new Set(daily.map(x=>String(x.source_id).slice(8)));
+ const pairs=await concepts(c,t);
+ return new Map(pairs.filter(x=>!reserved.has(x.id)).map(x=>[x.id,x.duel]));
 }
 export function mountAcademyDuel(app:Hono<AppEnv>){
  app.post('/duel/availability',async c=>{const t=c.env.ACADEMY_TENANT_ID!;await body(c,z.object({}).strict());return c.json({available:(await pool(c,t)).size});});
@@ -35,7 +31,7 @@ export function mountAcademyDuel(app:Hono<AppEnv>){
   if(!row){
    const unique=await pool(c,t);
    const candidates=await Promise.all([...unique.values()].map(async q=>({q,key:await digest(v.match_id+':'+q.title)})));candidates.sort((a,b)=>a.key.localeCompare(b.key));
-   const selected=candidates.slice(0,v.count).map(x=>publicQ(x.q));
+   const selected=await Promise.all(candidates.slice(0,v.count).map(async x=>{const q=publicQ(x.q);const a=await Promise.all(q.options.map(async(o:any)=>({o,key:await digest(v.match_id+':'+q.title+':'+o.id)})));return {...q,options:a.sort((a,b)=>a.key.localeCompare(b.key)).map(x=>x.o)};}));
    if(selected.length!==v.count)fail('Oldin o‘tilgan umumiy savollar yetarli emas',409);
    await stmt(c.env.DB,`INSERT OR IGNORE INTO academy_duel_matches(tenant_id,id,left_id,right_id,left_tg,right_tg,questions_json,created_ms) VALUES(?,?,?,?,?,?,?,?)`,t,v.match_id,l.id,r.id,v.left,v.right,JSON.stringify(selected),Date.now()).run();
    row=await existing();

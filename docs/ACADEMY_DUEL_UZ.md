@@ -1,10 +1,11 @@
 # BilimUZ Academy — Telegram Duel
 - Botda bitta arena: 5/10 savol, FIFO navbat, 30 soniya tayyorlik, 15 soniya/savol. Javoblar tugma orqali, tomoshabinlar faqat kuzatadi. Ikki javob kelishi bilan keyingi savol. Teng natija — durang.
-- Savollar faqat platformadagi o‘tgan umumiy kunlik savollar va aniq versiyasiga ruxsat berilgan, imtihon kartalarida ishlatilmagan mashq savollari. Hali e’lon qilinmagan kunlik savollar ishlatilmaydi. 5/10 tegishli rejimga yetarli bo‘lmasa tugma ko‘rsatilmaydi.
+- Bitta umumiy tushuncha banki: har bir javob uchun Duelning qisqa varianti va Kun savolining murakkab amaliy vaziyat varianti. Javob tushunchasi bir xil, matn va variant ID/tartibi turlicha. Bugungi kunlik mavzular Duelda o‘sha kuni berilmaydi. Eski imtihon savollari olinmaydi.
+- Avvaldan rejalangan kundalik savollar yangi siklda almashtirilayotganda arxivlanadi; joriy kun va javob berilgan kun o‘zgarmaydi. 7 kun ichida bir xil konsept qayta kunlik savol bo‘lmaydi.
 - XP va Coin faqat platformadagi mavjud duel_reward_ledger orqali hisoblanadi. G‘olib to‘g‘ri javobiga 2 XP, boshqa ishtirokchi 1 XP. Kunlik 150 XP/100 Coin, bir juftlik uchun kuniga bir marta mukofot, javob bermagan raqib bilan mukofot yo‘q. Yagona umumiy reyting.
 - Egasi: /duel_setup (topic va mahkamlangan boshqaruv xabari), /duel_refresh (savol sonini yangilash), /duel_cup (haftalik ro‘yxat), /duel_cup_start (turnir boshlash). Turnir 10 savoldan, ayni bitta arena; durangda juftlikdan g‘olib chiqmaydi, tayyor bo‘lmagan o‘quvchi o‘tkaziladi. Keyingi hafta egasi yangi turnir ochadi. 
 - Ligalar platforma XP keshidan: <500 bronza, 500–999 kumush, 1000–1499 oltin, 1500+ olmos. Mukofot darajasi yoki alohida reyting emas. 3/5/10 ketma-ket g‘alaba hamda haftalik g‘olib yutuqlari Bilimdonlar doskasiga tarix sifatida yoziladi.
 - Xatolar tahlili faqat o‘quvchining bot bilan shaxsiy suhbatiga yuboriladi. Kodlar, telefonlar, to‘lovlar Duelga chiqmaydi.
-- Ishga tushirish: 0063 D1 migratsiyasi; yangi Worker; supabase/academy/duel.sql; academy-bot Edge funksiyasi (barcha mavjud fayllarni saqlab); egasi /duel_setup. Mavjud bot webhook/15 daqiqalik cron saqlanadi.
+- Ishga tushirish: 0063 va 0064 D1 migratsiyalari, tenantga xususiy juft savollar seed va cutover; yangi Worker; supabase/academy/duel.sql; academy-bot Edge funksiyasi (barcha mavjud fayllarni saqlab); egasi /duel_setup. Mavjud bot webhook/15 daqiqalik cron saqlanadi.
 - 5 soniyalik yordamchi cron faqat arena faol yoki qayta chizish navbatida bo‘lsa yoqiladi; D1ga har savolda murojaat qilinmaydi. Idempotent settlement takroriy so‘rovda ikkinchi XP bermaydi.
 - Real o‘quvchilar bilan o‘ynashdan avval muallim kamida 5/10 ta savol mavjudligini tekshiradi. Lokal testdagi soxta o‘quvchilar real XPga yozilmaydi.

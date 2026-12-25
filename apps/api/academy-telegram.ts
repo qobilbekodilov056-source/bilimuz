@@ -6,6 +6,7 @@ import { cabinetSession } from './student-cabinet';
 import { groupLadder } from './student-ladder';
 import { mountAcademyFinance } from './academy-finance';
 import { mountAcademyRecovery } from './academy-recovery';
+import { pairedDaily } from './academy-concepts';
 import { mountAcademyDuel } from './academy-duel';
 import { questionSchema } from '../../packages/shared/schema';
 
@@ -101,6 +102,7 @@ academyBridge.post('/assignments',async c=>{
 });
 // Only approved, version-matched local practice questions; never protected exam questions.
 async function getDaily(c:Ctx,t:string,day:string){
+  const paired=await pairedDaily(c,t,day);if(paired)return paired;
   let saved=await rows(c.env.DB,'SELECT slot,source_id,content_json FROM academy_daily_questions WHERE tenant_id=? AND day=? ORDER BY slot',t,day);
   if(saved.length)return saved;
   const eligible=await rows(c.env.DB,`SELECT q.id,q.content_json FROM questions q JOIN duel_question_permissions p ON p.tenant_id=q.tenant_id AND p.question_id=q.id AND p.version=q.content_version WHERE q.tenant_id=? AND q.archived=0 AND q.kind IN ('single','truefalse') AND NOT EXISTS(SELECT 1 FROM card_questions cq JOIN question_versions v ON v.tenant_id=cq.tenant_id AND v.id=cq.question_version_id WHERE v.tenant_id=q.tenant_id AND v.question_id=q.id) AND NOT EXISTS(SELECT 1 FROM academy_daily_questions d WHERE d.tenant_id=q.tenant_id AND d.source_id=q.id AND d.day>=date(?,'-7 days')) ORDER BY q.updated_at DESC,q.id LIMIT 80`,t,day);

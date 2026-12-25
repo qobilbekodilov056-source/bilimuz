@@ -80,7 +80,7 @@ export function render(s:Arena){
   else if(g.phase==='question'){const q=g.questions[g.index];text+= '🧠 '+(g.index+1)+'/'+g.questions.length+' · 15 soniya\n\n'+clean(q.title)+'\n\nJavoblar: '+g.answers.filter(a=>a[g.index]!==null).length+'/2';q.options.forEach((o,i)=>rows.push([btn(o.text.slice(0,100),'d:a:'+key(g)+':'+g.index+':'+i)]));}
   else text+='⏳ Natija platformaga yozilmoqda.';
   text+='\n\n';
- }else text+=(Number(s.available??0)>=5?'🟢 Navbat ochiq. Ikki kishi qo‘shilganda duel boshlanadi.':'⏳ O‘tilgan, tasdiqlangan savollar banki to‘ldirilmoqda. Duel avtomatik ochiladi.')+'\n\n';
+ }else text+=(Number(s.available??0)>=5?'🟢 Navbat ochiq. Ikki kishi qo‘shilganda duel boshlanadi.':'⏳ Umumiy mashq bazasi to‘ldirilmoqda. Duel avtomatik ochiladi.')+'\n\n';
  text+='Navbat: '+s.queue.length+'\n'+s.queue.slice(0,8).map((p,i)=>(i+1)+'. '+clean(p.name)).join('\n');
  const modes=[];if(Number(s.available??0)>=5)modes.push(btn('⚡ 5 savol','d:j:5'));if(Number(s.available??0)>=10)modes.push(btn('🎯 10 savol','d:j:10'));if(modes.length)rows.push(modes);if(g||s.queue.length)rows.push([btn('Navbatdan chiqish','d:l')]);
  if(s.cup){text+='\n\n🏆 Haftalik turnir · '+clean(s.cup.week)+'\n'+(s.cup.phase==='register'?'Ro‘yxat: '+s.cup.entrants.length:s.cup.phase==='play'?'Bosqich: '+s.cup.roundNo:s.cup.champion?'G‘olib: '+clean(s.cup.champion.name):'Yakunlandi');if(s.cup.phase==='register'&&Number(s.available??0)>=10)rows.push([btn('🏆 Turnirga qo‘shilish','d:t')]);}
