@@ -30,10 +30,12 @@ const sendTopic=(c:Config,topic:number,text:string,extra:Record<string,unknown>=
 const site=(c:Config,tab='hw',id='')=>c.origin.replace(/\/$/,'')+'/student?tab='+tab+(id?'&assignment='+encodeURIComponent(id):'');
 const button=(label:string,url:string)=>({reply_markup:{inline_keyboard:[[{text:label,url}]]}});
 const linkSite=(c:Config)=>c.origin.replace(/\/$/,'')+'/student?academy=link';
+const recoverySite='https://t.me/BilimUZAcademyBot?start=support';
+const quizSupportButton={text:'🆔 Kodimni olish',url:recoverySite};
 const returnToQuiz=(c:Config)=>{const url=quizTopicUrl(c.group,c.questions);return url?button('🧠 Savollarga qaytish',url):{};};
 async function postQuestion(c:Config,q:any){let options=[...q.options];for(let i=options.length-1;i>0;i--){const b=new Uint32Array(1);crypto.getRandomValues(b);const j=b[0]%(i+1);[options[i],options[j]]=[options[j],options[i]];}
  const keyboard:Array<Array<{text:string;callback_data?:string;url?:string}>>=options.map(o=>[{text:String(o.text).slice(0,120),callback_data:answerData(q.day,q.slot,q.phase,o.id)}]);
- keyboard.push([{text:'🔗 Birinchi marta? Botni ulash',url:linkSite(c)}]);
+ keyboard.push([{text:'🔗 Birinchi marta? Botni ulash',url:linkSite(c)}],[quizSupportButton]);
  return sendTopic(c,c.questions,`🧠 <b>${q.phase==='review'?'Takrorlash':'Kun savoli'} ${q.slot+1}/4</b>\n\n${clean(q.title)}\n\nJavobni pastdan tanlang. To‘g‘ri javob XP beradi.\n\nBotni bir marta ulaysiz, keyingi barcha savollarga shu yerda javob berasiz.`,{reply_markup:{inline_keyboard:keyboard}});}
 async function updateRank(c:Config){const day=localClock().day, key='rank:'+day+':'+localClock().hour;if(await getState(c,key))return;const p=await bridge(c,'ranking');if(!p.items.length)return;const text=groupRanking(p.items);if(text.length>3900)throw new Error('Rank exceeds safe Telegram limits');const groupKey='rank:current';const current=await getState(c,groupKey);await once(c,key,async()=>{
  if(current?.value?.message_id){try{await tg(c,'editMessageText',{chat_id:c.group,message_id:current.value.message_id,text,parse_mode:'HTML'});return {edited:true};}catch(e){if(e instanceof RemoteError&&e.status!==400)throw e; /* Missing or unchanged message: avoid duplicates, leave existing post. */return {edit_not_applied:true};}}
@@ -82,7 +84,7 @@ async function recoveryRequest(c:Config,id:string,updateId:number,name:string){
 }
 async function webhook(c:Config,u:any){
  if(u.callback_query){const q=u.callback_query;const a=parseAnswer(String(q.data||''));if(!a||String(q.message?.chat?.id)!==c.group||Number(q.message?.message_thread_id)!==c.questions||q.from?.is_bot)return {ok:true};
-  let info='✅ Javobingiz qabul qilindi!',alert=false;try{const r=await bridge(c,'answer',{telegram_id:String(q.from.id),...a});if(!r.accepted)info='Siz bu savolga avval javob bergansiz.';}catch(e){alert=true;info=e instanceof RemoteError&&e.status===401?'Pastdagi «Botni ulash» tugmasini bir marta bosing. Keyin shu savolga qaytib javob bering.':e instanceof RemoteError&&e.status===409?'Savol vaqti tugagan yoki hali ochilmagan.':'Hozircha javob saqlanmadi. Keyin qayta urinib ko‘ring.';}await tg(c,'answerCallbackQuery',{callback_query_id:q.id,text:info,show_alert:alert});return {ok:true};}
+  let info='✅ Javobingiz qabul qilindi!',alert=false;try{const r=await bridge(c,'answer',{telegram_id:String(q.from.id),...a});if(!r.accepted)info='Siz bu savolga avval javob bergansiz.';}catch(e){alert=true;info=e instanceof RemoteError&&e.status===401?'Avval «Botni ulash» tugmasini bosing. Kod esdan chiqqan bo‘lsa, «Kodimni olish» orqali xavfsiz tiklang. So‘ng savolga qayting.':e instanceof RemoteError&&e.status===409?'Savol vaqti tugagan yoki hali ochilmagan.':'Hozircha javob saqlanmadi. Keyin qayta urinib ko‘ring.';}await tg(c,'answerCallbackQuery',{callback_query_id:q.id,text:info,show_alert:alert});return {ok:true};}
  // The callback branch above remains unchanged. A normal forum message is
  // moderated only when runtime configuration matches our verified owner/group.
  if(c.group===moderation.group&&c.admin===moderation.owner){
@@ -96,7 +98,7 @@ async function webhook(c:Config,u:any){
  const m=u.message;if(!m||m.chat?.type!=='private'||m.from?.is_bot||String(m.from?.id)!==String(m.chat.id))return {ok:true};
  const t=String(m.text||'').trim(),id=String(m.from.id);const cmd=t.split(/\s+/)[0];
  try{
-  if(cmd==="/support"&&t===cmd){await send(c,id,SUPPORT_PROMPT,{reply_markup:{force_reply:true,input_field_placeholder:"Ism Familiya"}});}
+  if((cmd==="/support"&&t===cmd)||t==="/start support"){await send(c,id,SUPPORT_PROMPT,{reply_markup:{force_reply:true,input_field_placeholder:"Ism Familiya"}});}
   else if(cmd==="/support"||(String(m.reply_to_message?.from?.id)===moderation.bot&&m.reply_to_message?.text===SUPPORT_PROMPT)){
    await recoveryRequest(c,id,Number(u.update_id),cmd==="/support"?t.slice(cmd.length).trim():t);
   }else if(cmd==="/approve_recovery"||cmd==="/deny_recovery"){
@@ -115,7 +117,7 @@ async function webhook(c:Config,u:any){
   }else if(/^\/start link_[A-Za-z0-9_-]{32}$/.test(t)){
    const member=await tg(c,'getChatMember',{chat_id:c.group,user_id:m.from.id});if(['left','kicked'].includes(member.status)||member.status==='restricted'&&!member.is_member){await send(c,id,'Avval BilimUZ Academy guruhiga qo‘shiling.');return {ok:true};}
    await bridge(c,'link',{telegram_id:id,code:t.slice('/start link_'.length)});await send(c,id,'✅ <b>BilimUZ akkauntingiz ulandi!</b>\n\nEndi testlarga guruhning o‘zida javob bering. Qayta ulash shart emas.',returnToQuiz(c));
-  }else if(t==='/start quiz'){const url=quizTopicUrl(c.group,c.questions);const keyboard=[[{text:'🔗 Botni ulash',url:linkSite(c)}]];if(url)keyboard.unshift([{text:'🧠 Savollarga qaytish',url}]);await send(c,id,'BilimUZ savollariga qayting. Birinchi marta bo‘lsa, botni ulang.',{reply_markup:{inline_keyboard:keyboard}});}
+  }else if(t==='/start quiz'){const url=quizTopicUrl(c.group,c.questions);const keyboard=[[{text:'🔗 Botni ulash',url:linkSite(c)}],[quizSupportButton]];if(url)keyboard.unshift([{text:'🧠 Savollarga qaytish',url}]);await send(c,id,'BilimUZ savollariga qayting. Birinchi marta bo‘lsa, botni ulang.',{reply_markup:{inline_keyboard:keyboard}});}
   else if(cmd==='/unlink'){await bridge(c,'unlink',{telegram_id:id});await send(c,id,'Telegram ulanishi uzildi.');}
   else if(cmd==='/admin_payments'&&c.admin&&id===c.admin){const p=await bridge(c,'admin-payments');await send(c,id,`💳 <b>${clean(p.month)} · Administrator hisoboti</b>\n\n`+p.items.map((r:any)=>`${clean(r.name)} · ${payLabel(r.status)}${r.balance!==null?' · '+Number(r.balance).toLocaleString('uz-UZ')+' so‘m qoldiq':''}`).join('\n'));}
   else if(['/me','/tasks','/payment','/rank'].includes(cmd)){
