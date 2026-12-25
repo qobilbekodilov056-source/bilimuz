@@ -4,6 +4,7 @@ import type { AppEnv, Ctx } from './types';
 import { body, digest, equal, fail, first, now, rate, rows, stmt, token } from './core';
 import { cabinetSession } from './student-cabinet';
 import { groupLadder } from './student-ladder';
+import { mountAcademyFinance } from './academy-finance';
 import { mountAcademyRecovery } from './academy-recovery';
 import { questionSchema } from '../../packages/shared/schema';
 
@@ -28,6 +29,7 @@ academyBridge.use('*', async(c,next)=>{
   await next();
 });
 mountAcademyRecovery(academyBridge);
+mountAcademyFinance(academyBridge);
 async function student(c:Ctx){
   const {t}=config(c), s=await cabinetSession(c);
   if (!s || s.student.tenant_id!==t) fail('O‘quvchi sessiyasi tasdiqlanmadi',401);
