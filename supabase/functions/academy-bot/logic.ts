@@ -6,5 +6,12 @@ export const clean=(x:unknown)=>String(x??'').replaceAll('&','&amp;').replaceAll
 export function answerData(day:string,slot:number,phase:'daily'|'review',id:string){return `a|${day}|${slot}|${phase==='daily'?'d':'r'}|${id}`;}
 export function parseAnswer(data:string){const m=/^a\|(\d{4}-\d\d-\d\d)\|([0-3])\|([dr])\|([A-Za-z0-9_-]{1,32})$/.exec(data);if(!m)return null;return {day:m[1],slot:Number(m[2]),phase:m[3]==='d'?'daily':'review',option_id:m[4]};}
 export function formatDue(ts:unknown){return typeof ts==='number'&&ts>0?new Intl.DateTimeFormat('uz-UZ',{timeZone:'Asia/Tashkent',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(ts*1000)):'Muddatsiz';}
-export function groupRanking(items:{alias:string,rank:number,xp:number}[]){return '🏆 <b>BilimUZ · Umumiy reyting</b>\n\n'+items.map(r=>`${r.rank<=3?['','🥇','🥈','🥉'][r.rank]:'▫️'} ${r.rank}. ${clean(r.alias)} — <b>${r.xp} XP</b>`).join('\n')+'\n\nBarcha guruhlar · BilimUZ platformasidagi joriy natijalar.';}
+export function groupRanking(items:{alias:string,name?:string,rank:number,xp:number}[]){
+ const rows=items.map(r=>{
+  const name=String(r.name??'').trim().split(/\s+/).slice(0,2).join(' ')||r.alias;
+  const rank=r.rank<=3?['','🥇','🥈','🥉'][r.rank]:'▫️';
+  return `${rank} ${r.rank}. <b>${clean(name)}</b>\n     ${Number(r.xp).toLocaleString('en-US').replaceAll(',',' ')} XP`;
+ });
+ return '🏆 <b>BilimUZ · Umumiy reyting</b>\n\n'+rows.join('\n\n')+'\n\nBarcha guruhlar · Joriy natijalar.';
+}
 export function payLabel(s:string){return ({paid:'✅ To‘langan',partial:'◐ Qisman',unpaid:'⏳ To‘lanmagan',not_set:'— Hisob belgilanmagan'} as Record<string,string>)[s]||'—';}
