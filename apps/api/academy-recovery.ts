@@ -25,8 +25,8 @@ export function mountAcademyRecovery(router:Hono<AppEnv>){
  router.post("/recover/request",async c=>{
   const t=enabled(c),v=await body(c,z.object({telegram_id:telegram,update_id:update,full_name:z.string().max(256),member:z.boolean()}).strict()),event="request:"+v.update_id;
   if(!await claimAudit(c,t,event,v.telegram_id))return c.json(generic);
-  const ts=now(), recent=await first(c.env.DB,"SELECT COUNT(*) n FROM academy_recovery_audit WHERE tenant_id=? AND caller_telegram_id=? AND event_id LIKE 'request:%' AND created_at>=?",t,v.telegram_id,ts-1800);
-  const total=await first(c.env.DB,"SELECT COUNT(*) n FROM academy_recovery_audit WHERE tenant_id=? AND event_id LIKE 'request:%' AND created_at>=?",t,ts-3600);
+  const ts=now(), recent=await first(c.env.DB,"SELECT COUNT(*) n FROM (SELECT 1 FROM academy_recovery_audit WHERE tenant_id=? AND caller_telegram_id=? AND event_id LIKE 'request:%' AND created_at>=? LIMIT 4)",t,v.telegram_id,ts-1800);
+  const total=await first(c.env.DB,"SELECT COUNT(*) n FROM (SELECT 1 FROM academy_recovery_audit WHERE tenant_id=? AND event_id LIKE 'request:%' AND created_at>=? LIMIT 61)",t,ts-3600);
   if(Number(recent?.n)>3||Number(total?.n)>60){await outcome(c,t,event,"rate_limited");return c.json(generic);}
   const supplied=normal(v.full_name);
   if(!v.member||supplied.length<3||supplied.length>128||supplied.split(" ").length<2||/[\u0000-\u001f\u007f]/.test(supplied)){
@@ -59,7 +59,7 @@ export function mountAcademyRecovery(router:Hono<AppEnv>){
  router.post("/recover/review",async c=>{
   const t=enabled(c),v=await body(c,z.object({actor_telegram_id:telegram,caller_telegram_id:telegram,update_id:update,request_id:requestId,decision:z.enum(["approve","deny"]),member:z.boolean()}).strict()),event="review:"+v.update_id;
   if(!await claimAudit(c,t,event,v.caller_telegram_id,v.actor_telegram_id,v.request_id))return c.json(generic);
-  const reviewCount=await first(c.env.DB,"SELECT COUNT(*) n FROM academy_recovery_audit WHERE tenant_id=? AND actor_telegram_id=? AND event_id LIKE 'review:%' AND created_at>=?",t,v.actor_telegram_id,now()-1800);
+  const reviewCount=await first(c.env.DB,"SELECT COUNT(*) n FROM (SELECT 1 FROM academy_recovery_audit WHERE tenant_id=? AND actor_telegram_id=? AND event_id LIKE 'review:%' AND created_at>=? LIMIT 31)",t,v.actor_telegram_id,now()-1800);
   if(Number(reviewCount?.n)>(v.actor_telegram_id===OWNER?30:3)){await outcome(c,t,event,"rate_limited_reviewer");return c.json(generic);}
   if(v.actor_telegram_id!==OWNER){await outcome(c,t,event,"unauthorized_reviewer");return c.json(generic);}
   const request=await first(c.env.DB,"SELECT * FROM academy_recovery_requests WHERE tenant_id=? AND request_id=? AND caller_telegram_id=?",t,v.request_id,v.caller_telegram_id);
