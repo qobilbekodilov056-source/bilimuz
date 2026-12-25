@@ -34,6 +34,7 @@ import {
 } from "./core";
 import { runDailyMaintenance } from "./backup";
 import {runParentNotifications} from "./parent-notifications";
+import {seedAcademyJanuaryTuition,cleanupAcademyFinanceIntents} from "./academy-january-tuition";
 import {generateMonthlyTuition} from "./tuition-automation";
 import {settleTuitionPrizes,applyTuitionPrizes} from "./tuition-prizes";
 const app = new Hono<AppEnv>();
@@ -566,10 +567,12 @@ export default {
         await finalizeExpiredTeamBattles(env).catch(()=>console.warn("TEAM_BATTLE_SETTLEMENT_FAILED"));
         await settleTuitionPrizes(env).catch(()=>console.warn("TUITION_PRIZE_SETTLEMENT_FAILED"));
         await generateMonthlyTuition(env).catch(()=>console.warn("TUITION_AUTOMATION_CYCLE_FAILED"));
+        await seedAcademyJanuaryTuition(env).catch(()=>console.warn("ACADEMY_JANUARY_TUITION_SEED_FAILED"));
         await applyTuitionPrizes(env).catch(()=>console.warn("TUITION_PRIZE_APPLICATION_FAILED"));
         await runParentNotifications(env).catch(()=>console.warn("PARENT_NOTIFICATION_CYCLE_FAILED"));
         if (event.cron === "17 2 * * *") {
           await runDailyMaintenance(env);
+          await cleanupAcademyFinanceIntents(env).catch(()=>console.warn("ACADEMY_FINANCE_INTENT_CLEANUP_FAILED"));
         }
       })(),
     );
