@@ -1,3 +1,4 @@
+import {describe,it,expect} from 'vitest';
 import {ACADEMY_LINK_PATH,academyLinkMode,cabinetEntryPath,safeBotLink} from '../apps/web/src/academy-link-flow';
 import {quizTopicUrl,answerData,parseAnswer} from '../supabase/functions/academy-bot/logic';
 
