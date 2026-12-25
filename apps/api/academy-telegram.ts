@@ -6,6 +6,7 @@ import { cabinetSession } from './student-cabinet';
 import { groupLadder } from './student-ladder';
 import { mountAcademyFinance } from './academy-finance';
 import { mountAcademyRecovery } from './academy-recovery';
+import { mountAcademyDuel } from './academy-duel';
 import { questionSchema } from '../../packages/shared/schema';
 
 export const academyBridge = new Hono<AppEnv>();
@@ -30,6 +31,7 @@ academyBridge.use('*', async(c,next)=>{
 });
 mountAcademyRecovery(academyBridge);
 mountAcademyFinance(academyBridge);
+mountAcademyDuel(academyBridge);
 async function student(c:Ctx){
   const {t}=config(c), s=await cabinetSession(c);
   if (!s || s.student.tenant_id!==t) fail('O‘quvchi sessiyasi tasdiqlanmadi',401);
