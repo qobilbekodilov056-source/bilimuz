@@ -1,7 +1,7 @@
 export const UZ_OFFSET=5*60*60*1000;
 export const DAILY_HOURS=[8,11,14,17];
 export function localClock(ms=Date.now()) {const date=new Date(ms+UZ_OFFSET);return {day:date.toISOString().slice(0,10),hour:date.getUTCHours(),minute:date.getUTCMinutes()};}
-export function dueSlots(ms:number,reviewHour=18){const {hour}=localClock(ms);return {daily:DAILY_HOURS.flatMap((h,i)=>hour===h?[i]:[]),review:hour===reviewHour,ranking:DAILY_HOURS.includes(hour)||hour===reviewHour+1, payments:hour===10};}
+export function dueSlots(ms:number,reviewHour=18){const {day,hour}=localClock(ms);return {daily:DAILY_HOURS.flatMap((h,i)=>hour===h?[i]:[]),review:hour===reviewHour,ranking:DAILY_HOURS.includes(hour)||hour===reviewHour+1, payments:day>="2027-01-01"&&hour===10};}
 export const clean=(x:unknown)=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 export function answerData(day:string,slot:number,phase:'daily'|'review',id:string){return `a|${day}|${slot}|${phase==='daily'?'d':'r'}|${id}`;}
 export function parseAnswer(data:string){const m=/^a\|(\d{4}-\d\d-\d\d)\|([0-3])\|([dr])\|([A-Za-z0-9_-]{1,32})$/.exec(data);if(!m)return null;return {day:m[1],slot:Number(m[2]),phase:m[3]==='d'?'daily':'review',option_id:m[4]};}
