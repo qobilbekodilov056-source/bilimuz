@@ -75,7 +75,7 @@ academyBridge.post('/me',async c=>{
 });
 academyBridge.post('/ranking',async c=>{
   const {t}=config(c);const result=await groupLadder(c,{id:'',tenant_id:t,group_id:null},true);
-  return c.json({items:await Promise.all(result.map(async r=>({alias:await alias(t,String(r.id)),rank:r.rank,xp:r.xp}))),updated_at:now()});
+  return c.json({items:await Promise.all(result.map(async r=>({alias:await alias(t,String(r.id)),name:String(r.name??'').trim().split(/\s+/).slice(0,2).join(' '),rank:r.rank,xp:r.xp}))),updated_at:now()});
 });
 academyBridge.post('/payments',async c=>{
   const {t}=config(c),list=await rows(c.env.DB,rosterSql,today().slice(0,7),t);
