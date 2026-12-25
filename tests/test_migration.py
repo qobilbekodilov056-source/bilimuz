@@ -126,6 +126,10 @@ def test_parent_identity_additive_migration_and_restore(tmp_path):
     pre_academy=snapshot(old_included,old_excluded)
     db.executescript((ROOT/'migrations/0060_academy_telegram.sql').read_text())
     assert pre_academy==snapshot(old_included,old_excluded)
+    pre_recovery=snapshot([t for t in config['included'] if not t.startswith(('academy_recovery_','academy_finance_'))],[t for t in config['excluded'] if not t.startswith(('academy_recovery_','academy_finance_'))])
+    db.executescript((ROOT/'migrations/0061_academy_recovery.sql').read_text())
+    pre_finance=snapshot([t for t in config['included'] if not t.startswith('academy_finance_')],[t for t in config['excluded'] if not t.startswith('academy_finance_')])
+    db.executescript((ROOT/'migrations/0062_academy_finance.sql').read_text())
     phone='a'*64
     db.execute("INSERT INTO parent_contacts(id,tenant_id,student_id,phone_hash,phone_last4,created_at) VALUES('c','a','as',?,'4567',1)",(phone,))
     db.execute("INSERT INTO parent_accounts(id,tenant_id,display_name,phone_hash,phone_last4,created_at,verified_at) VALUES('p','a','Parent',?,'4567',1,1)",(phone,))
@@ -140,7 +144,7 @@ def test_parent_identity_additive_migration_and_restore(tmp_path):
     db.execute("INSERT INTO parent_devices(id,tenant_id,parent_id,refresh_hash,created_at,last_seen_at,expires_at) VALUES('device','a','p',?,1,1,100)",('d'*64,))
     db.execute("INSERT INTO parent_registration_challenges(id,tenant_id,student_id,contact_id,phone_hash,parent_name,challenge_hash,created_at,expires_at) VALUES('otp','a','as','c',?,'Parent',?,1,100)",(phone,'e'*64))
     assert not db.execute('PRAGMA foreign_key_check').fetchall()
-    for payload,count in [(before,0),(pre_rewards,0),(pre_team,0),(pre_invites,0),(pre_login_codes,0),(pre_academy,0),(snapshot(config['included'],config['excluded']),1)]:
+    for payload,count in [(before,0),(pre_rewards,0),(pre_team,0),(pre_invites,0),(pre_login_codes,0),(pre_academy,0),(pre_recovery,0),(pre_finance,0),(snapshot(config['included'],config['excluded']),1)]:
         result=subprocess.run([sys.executable,str(ROOT/'scripts/restore-backup-v2.py'),str(tmp_path)],input=json.dumps(payload),text=True,capture_output=True)
         assert result.returncode==0,result.stderr
         with sqlite3.connect(json.loads(result.stdout)['database']) as restored:
