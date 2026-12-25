@@ -35,7 +35,8 @@ academyStudent.get('/status',async c=>{
   if (!c.env.ACADEMY_BRIDGE_SECRET || !c.env.ACADEMY_TENANT_ID || !c.env.ACADEMY_BOT_USERNAME) return c.json({enabled:false,linked:false});
   const s=await student(c);
   const link=await first(c.env.DB,'SELECT linked_at FROM academy_telegram_links WHERE tenant_id=? AND student_id=?',s.tenant_id,s.id);
-  return c.json({enabled:true,linked:!!link});
+  const {username}=config(c);
+  return c.json({enabled:true,linked:!!link,bot_url:`https://t.me/${username}?start=quiz`});
 });
 academyStudent.post('/link',async c=>{
   const s=await student(c); const {username}=config(c);

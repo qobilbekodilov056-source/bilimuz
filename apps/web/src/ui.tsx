@@ -192,12 +192,13 @@ export function PageTitle({
     </div>
   );
 }
-export function useData<T = any>(path: string) {
+export function useData<T = any>(path: string, enabled = true) {
   const [data, setData] = useState<T | null>(null),
     [error, setError] = useState<unknown>(null),
     [loading, setLoading] = useState(true),
     [version, setVersion] = useState(0);
   useEffect(() => {
+    if(!enabled){setData(null);setError(null);setLoading(false);return;}
     const controller = new AbortController();
     setLoading(true);
     setError(null);
@@ -215,7 +216,7 @@ export function useData<T = any>(path: string) {
         }
       });
     return () => controller.abort();
-  }, [path, version]);
+  }, [path, version, enabled]);
   return { data, error, loading, reload: () => setVersion((v) => v + 1) };
 }
 export function useDebounce(value: string, delay = 300) {

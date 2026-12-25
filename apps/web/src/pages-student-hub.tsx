@@ -2,6 +2,7 @@ import { GamingRanking, RankEmblem } from "./lesson-ranking";
 import {rankProgress} from "./ranked-presentation";
 import { StudentTextbooks } from "./private-textbooks";
 import { StudentAcademyTelegram } from "./student-academy-telegram";
+import { ACADEMY_LINK_PATH, academyLinkMode, cabinetEntryPath } from "./academy-link-flow";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
@@ -219,6 +220,7 @@ export function StudentCabinetPage() {
   const { code = "" } = useParams();
   const navigate = useNavigate();
   const [searchParams]=useSearchParams();
+  const linkingAcademy=academyLinkMode(searchParams);
   const requestedBattle=searchParams.get("battle")||"";
   const validBattle=/^[A-Za-z0-9_-]{1,120}$/.test(requestedBattle)?requestedBattle:"";
   const toast = useToast();
@@ -246,7 +248,7 @@ export function StudentCabinetPage() {
       if (controller.signal.aborted) return;
       if (value.expires_at*1000<=Date.now()) { clearStudentSession(); return; }
       storeStudentSession(value);setSession(value);setReadIds(readNoticeIds(value.student_id));setInputCode("");
-      if (code) navigate("/student"+(validBattle?"?battle="+encodeURIComponent(validBattle):""),{replace:true});
+      if (code) navigate(linkingAcademy?ACADEMY_LINK_PATH:"/student"+(validBattle?"?battle="+encodeURIComponent(validBattle):""),{replace:true});
     }).catch(e=>{if (!controller.signal.aborted) {clearStudentSession();if (!(e instanceof ApiError && e.status===401)) toast("Sessiyani tekshirib bo‘lmadi. Qayta kiring.");}})
       .finally(()=>{if(!controller.signal.aborted)setCheckingSession(false);});
     return ()=>controller.abort();
@@ -255,10 +257,10 @@ export function StudentCabinetPage() {
     if (!session) return;
     let stopped=false;
     let request: AbortController|null=null;
-    const expire=()=>{clearStudentSession();setSession(null);setNotices([]);setNoticeOpen(false);setInputCode("");setActiveHw(null);setShowCodeModal(false);toast("2 soatlik sessiya tugadi. Qayta kiring.");navigate("/student",{replace:true});};
+    const expire=()=>{clearStudentSession();setSession(null);setNotices([]);setNoticeOpen(false);setInputCode("");setActiveHw(null);setShowCodeModal(false);toast("2 soatlik sessiya tugadi. Qayta kiring.");navigate(linkingAcademy?ACADEMY_LINK_PATH:"/student",{replace:true});};
     const tick=()=>{const time=Date.now();setClock(time);if(time>=session.expires_at*1000){stopped=true;request?.abort();expire();}};
     async function poll(){
-      if(stopped||request)return;
+      if(stopped||request||linkingAcademy)return;
       const controller=new AbortController();request=controller;
       try{
         const d=await api<{items:StudentNotice[];chat_available:boolean}>("/api/v2/student-cabinet/notifications",{signal:controller.signal});
@@ -272,7 +274,7 @@ export function StudentCabinetPage() {
     const visible=()=>{if(document.visibilityState==="visible"){tick();void poll();}};
     document.addEventListener("visibilitychange",visible);
     return ()=>{stopped=true;request?.abort();clearInterval(timer);clearInterval(polling);document.removeEventListener("visibilitychange",visible);};
-  },[session,navigate,toast,sound.onNotices]);
+  },[session,navigate,toast,sound.onNotices,linkingAcademy]);
   function markNotices(ids:string[]){
     const next=Array.from(new Set([...ids,...readIds])).slice(0,200);
     setReadIds(next);
@@ -307,21 +309,25 @@ export function StudentCabinetPage() {
     activeCode
       ? `/api/v2/public/assignments/student/${encodeURIComponent(activeCode)}`
       : "/api/v2/public/assignments/student/__empty__",
+    !linkingAcademy,
   );
   const parentData = useData(
     activeCode
       ? `/api/v2/public/parent/${encodeURIComponent(activeCode)}?from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}`
       : "/api/v2/public/parent/__empty__",
+    !linkingAcademy,
   );
   const lbData = useData(
     activeCode
       ? `/api/v2/public/assignments/leaderboard/${encodeURIComponent(activeCode)}`
       : "/api/v2/public/assignments/leaderboard/__empty__",
+    !linkingAcademy,
   );
   const shopData = useData(
     activeCode
       ? `/api/v2/public/assignments/shop/${encodeURIComponent(activeCode)}`
       : "/api/v2/public/assignments/shop/__empty__",
+    !linkingAcademy,
   );
 
   const noticeSignature=notices.filter(n=>n.kind!=="chat").map(n=>n.id).join("|");
@@ -342,7 +348,7 @@ export function StudentCabinetPage() {
       const result=await api<CabinetSession>("/api/v2/student-cabinet/login",{method:"POST",data:{code:cleaned,...(needsChallenge?{turnstile_token:challenge}:{})}});
       clearStudentSession();storeStudentSession(result);
       // Remount all data hooks when changing identity; no stale prior student data.
-      window.location.replace("/student"+(validBattle?"?battle="+encodeURIComponent(validBattle):searchParams.get("tab")==="hw"?"?tab=hw"+(searchParams.get("assignment")?"&assignment="+encodeURIComponent(searchParams.get("assignment")!):""):""));
+      window.location.replace(cabinetEntryPath(searchParams,validBattle));
     }catch(e){toast(e instanceof Error?e.message:"Kirishda xatolik");setChallenge("");setChallengeVersion(v=>v+1);setLoginBusy(false);}
   }
   async function logout(){
@@ -489,11 +495,11 @@ export function StudentCabinetPage() {
             <span className="mg-logo-orb">B</span>
             <div>
               <small>BILIM UZ · TA’LIM PLATFORMASI</small>
-              <h1>O‘quvchi kabineti</h1>
+              <h1>{linkingAcademy?"Telegramni ulash":"O‘quvchi kabineti"}</h1>
             </div>
           </div>
           <p className="mg-muted">
-            O‘qituvchingiz bergan shaxsiy xavfsiz kod bilan kiring. Kabinetingiz 2 soat davomida faol bo‘ladi.
+            {linkingAcademy?"Telegramdagi savollarda XP olish uchun o‘qituvchingiz bergan shaxsiy kod bilan bir marta kiring.":"O‘qituvchingiz bergan shaxsiy xavfsiz kod bilan kiring. Kabinetingiz 2 soat davomida faol bo‘ladi."}
           </p>
           <form onSubmit={onLookup} className="mg-login-form">
             <input
@@ -505,12 +511,20 @@ export function StudentCabinetPage() {
             />
             {needsChallenge && <><p className="muted">Mavjud kodingiz saqlanadi. Kirish uchun xavfsizlik tekshiruvidan o‘ting.</p>{cfg.data?.turnstile_site_key ? <Challenge siteKey={cfg.data.turnstile_site_key} action="student-cabinet" version={challengeVersion} onToken={setChallenge}/> : <p className="muted" role="status">Xavfsizlik tekshiruvi yuklanmoqda. Agar ochilmasa, sahifani yangilang.</p>}</>}
             <button className="mg-glow-btn" disabled={loginBusy || (needsChallenge&&!challenge)}>
-              {loginBusy ? "Kirilmoqda…" : "Kabinetga kirish"} <ArrowRight size={16} />
+              {loginBusy ? "Kirilmoqda…" : linkingAcademy?"Davom etish":"Kabinetga kirish"} <ArrowRight size={16} />
             </button>
           </form>
         </div>
       </div>
     );
+  }
+
+  // Direct mobile pairing screen: do not render or fetch the full cabinet.
+  if(linkingAcademy){
+    return <div className="student-workspace mg-backdrop"><main className="mg-login-card">
+      <Link to="/student" className="mg-back-pill">Kabinetga qaytish</Link>
+      <StudentAcademyTelegram dedicated />
+    </main></div>;
   }
 
   const navItems: Array<{ id: NavTab; label: string; Icon: any; badge?: number }> = [

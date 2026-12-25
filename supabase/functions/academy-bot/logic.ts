@@ -15,3 +15,5 @@ export function groupRanking(items:{alias:string,name?:string,rank:number,xp:num
  return '🏆 <b>BilimUZ · Umumiy reyting</b>\n\n'+rows.join('\n\n')+'\n\nBarcha guruhlar · Joriy natijalar.';
 }
 export function payLabel(s:string){return ({paid:'✅ To‘langan',partial:'◐ Qisman',unpaid:'⏳ To‘lanmagan',not_set:'— Hisob belgilanmagan'} as Record<string,string>)[s]||'—';}
+
+export function quizTopicUrl(group:string,topic:number){const m=/^-100([1-9]\d*)$/.exec(group);if(!m||!Number.isSafeInteger(topic)||topic<=1)return null;return `https://t.me/c/${m[1]}/${topic}`;}
