@@ -25,6 +25,7 @@ export function mountAcademyRecovery(router:Hono<AppEnv>){
  router.post("/recover/request",async c=>{
   const t=enabled(c),v=await body(c,z.object({telegram_id:telegram,update_id:update,full_name:z.string().max(256),member:z.boolean()}).strict()),event="request:"+v.update_id;
   if(!await claimAudit(c,t,event,v.telegram_id))return c.json(generic);
+  if(await first(c.env.DB,"SELECT 1 ok FROM academy_finance_staff WHERE tenant_id=? AND telegram_id=? AND status='active'",t,v.telegram_id)){await outcome(c,t,event,"finance_only");return c.json(generic);}
   const ts=now(), recent=await first(c.env.DB,"SELECT COUNT(*) n FROM (SELECT 1 FROM academy_recovery_audit WHERE tenant_id=? AND caller_telegram_id=? AND event_id LIKE 'request:%' AND created_at>=? LIMIT 4)",t,v.telegram_id,ts-1800);
   const total=await first(c.env.DB,"SELECT COUNT(*) n FROM (SELECT 1 FROM academy_recovery_audit WHERE tenant_id=? AND event_id LIKE 'request:%' AND created_at>=? LIMIT 61)",t,ts-3600);
   if(Number(recent?.n)>3||Number(total?.n)>60){await outcome(c,t,event,"rate_limited");return c.json(generic);}
