@@ -97,7 +97,8 @@ export async function financeDispatch(io:IO,u:any):Promise<boolean>{
  const financeCommand=action.startsWith('f:')||cmd==='/finance'||cmd.startsWith('/finance_')||/^\/start finance_/.test(text)||String(m?.reply_to_message?.text||'').startsWith('📝 Finance: ');
  if(q&&!financeCommand)return false;
  let rs:any;try{rs=await io.bridge('finance/role',{actor_telegram_id:io.id});}catch{if(!financeCommand)return false;await privateSend(io,'Moliya xizmati vaqtincha ishlamayapti.');return true;}const role=String(rs.role||'none');
- if(!financeCommand&&role!=='collector')return false;
+ const ownerMenu=role==='owner'&&(text==='/start'||text==='/menu');
+ if(!financeCommand&&role!=='collector'&&!ownerMenu)return false;
  if(q)await io.tg('answerCallbackQuery',{callback_query_id:q.id,text:'Finance'});
  try{
   if(/^\/start finance_[A-Za-z0-9_-]{22}$/.test(text)){
@@ -115,6 +116,7 @@ export async function financeDispatch(io:IO,u:any):Promise<boolean>{
    await privateSend(io,'Finance ruxsati yo‘q. Agar maktab xodimi bo‘lsangiz, egasidan ruxsat so‘rang.',keyboard([[button('Ruxsat so‘rash','access')]]));return true;
   }
   if(!await member(io)){await privateSend(io,'Academy guruhidagi a’zolik tasdiqlanmadi.');return true;}
+  if(ownerMenu){await privateSend(io,'👑 <b>BilimUZ Academy · Egasi</b>\n\nSiz administrator sifatida tasdiqlandingiz.\n/finance — moliya boshqaruvi\n/admin_payments — to‘lov hisoboti\n/recovery_audit — kod tiklash auditi',keyboard([[button('💳 Finance boshqaruvi','menu')]]));return true;}
   if(cmd==='/finance_invite'&&role==='owner'){const target=text.slice(cmd.length).trim();if(!validId(target))throw Error('Telegram ID ni aniq yozing.');const info=await member(io,target);if(!info)throw Error('Xodim topilmadi yoki guruh a’zosi emas.');await preview(io,'invite',target,undefined,'',undefined,info);return true;}
   if(m?.reply_to_message&&String(m.reply_to_message.from?.id)==='9186250748'&&String(m.reply_to_message.text||'').startsWith('📝 Finance: ')){
    const p=await io.getPrompt();if(!p||p.expires_at<Date.now()||Number(p.message_id)!==Number(m.reply_to_message.message_id))throw Error('So‘rov eskirgan. Menyudan qayta tanlang.');
