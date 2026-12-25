@@ -35,6 +35,10 @@ try:
         "Unsupported backup format"
     )
 
+    pre_finance = [t for t in included if not t.startswith("academy_finance_")]
+    pre_finance_excluded = [t for t in excluded if not t.startswith("academy_finance_")]
+    pre_recovery = [t for t in pre_finance if not t.startswith("academy_recovery_")]
+    pre_recovery_excluded = [t for t in pre_finance_excluded if not t.startswith("academy_recovery_")]
     pre_academy = [t for t in included if not t.startswith("academy_")]
     pre_academy_excluded = [t for t in excluded if not t.startswith("academy_")]
     pre_login_codes = [t for t in pre_academy if t != "student_login_codes"]
@@ -55,12 +59,12 @@ try:
     pre_textbooks = [t for t in pre_practice if t not in {"teacher_textbooks", "teacher_textbook_groups"}]
     legacy_included = [t for t in pre_textbooks if t != "teacher_trials"]
     require(
-        backup["included_tables"] in [included, pre_academy, pre_login_codes, pre_invites, pre_team_battles, pre_duel_rewards, pre_game_rewards, pre_lesson_points, pre_smart_tuition, pre_notices, pre_tuition, pre_photo, pre_parent, pre_duels, pre_practice, pre_textbooks, legacy_included],
+        backup["included_tables"] in [included, pre_finance, pre_recovery, pre_academy, pre_login_codes, pre_invites, pre_team_battles, pre_duel_rewards, pre_game_rewards, pre_lesson_points, pre_smart_tuition, pre_notices, pre_tuition, pre_photo, pre_parent, pre_duels, pre_practice, pre_textbooks, legacy_included],
         "Included table mismatch"
     )
 
     require(
-        backup["excluded_tables"] in [excluded, pre_academy_excluded, pre_notice_excluded, pre_parent_excluded, [t for t in pre_parent_excluded if t not in {"game_sessions", "game_session_questions", "game_players", "game_answers"}]],
+        backup["excluded_tables"] in [excluded, pre_finance_excluded, pre_recovery_excluded, pre_academy_excluded, pre_notice_excluded, pre_parent_excluded, [t for t in pre_parent_excluded if t not in {"game_sessions", "game_session_questions", "game_players", "game_answers"}]],
         "Excluded table mismatch"
     )
 
@@ -130,6 +134,8 @@ try:
         "tuition_payment_audit_insert",
         "tuition_payment_audit_update",
         "tuition_prize_apply",
+        "academy_finance_receipt_apply",
+        "academy_finance_bonus_apply",
     ]
 
     require(
