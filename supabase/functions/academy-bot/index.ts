@@ -1,4 +1,5 @@
 import {answerData,clean,dueSlots,formatDue,groupRanking,localClock,parseAnswer,payLabel,quizTopicUrl,protectedForumMessage} from './logic.ts';
+import {financeDispatch} from './finance.ts';
 const env=(k:string)=>Deno.env.get(k)||'';
 const envConfig=()=>({token:env('ACADEMY_TELEGRAM_TOKEN'),telegramSecret:env('ACADEMY_TELEGRAM_WEBHOOK_SECRET'),cronSecret:env('ACADEMY_CRON_SECRET'),bridgeSecret:env('ACADEMY_BRIDGE_SECRET'),origin:env('BILIMUZ_ORIGIN'),group:env('ACADEMY_CHAT_ID'),assign:Number(env('ACADEMY_ASSIGNMENTS_TOPIC')),rank:Number(env('ACADEMY_RANKING_TOPIC')),questions:Number(env('ACADEMY_QUESTIONS_TOPIC')),payments:Number(env('ACADEMY_PAYMENTS_TOPIC')),review:Number(env('ACADEMY_REVIEW_HOUR')||18),admin:env('ACADEMY_ADMIN_TELEGRAM_ID'),db:env('SUPABASE_URL'),dbKey:env('SUPABASE_SERVICE_ROLE_KEY')});
 type Config=ReturnType<typeof envConfig>;
@@ -82,8 +83,13 @@ async function recoveryRequest(c:Config,id:string,updateId:number,name:string){
   await send(c,c.admin,"🔐 <b>Kod tiklash so‘rovi (15 daqiqa)</b>\nAriza beruvchining yozgan ismi: "+clean(name)+"\nTelegram ID: <code>"+clean(id)+"</code>\n\nAvval o‘quvchining shaxsini mustaqil usulda tasdiqlang (darsda shaxsan yoki oldindan tasdiqlangan ota-ona aloqasi orqali). Ismning o‘zi tasdiq emas. Faqat shundan keyin ushbu buyruqni yuboring:\n<code>"+clean(approve)+"</code>\n\nRad etish: <code>"+clean(deny)+"</code>",{protect_content:true});
  }
 }
+async function handleFinance(c:Config,u:any,id:string){
+ if(c.group!==moderation.group||c.admin!==moderation.owner)return false;
+ const key='finance-prompt:'+id;
+ return financeDispatch({id,owner:c.admin,group:c.group,bridge:(p,d)=>bridge(c,p,d),tg:(p,d)=>tg(c,p,d),send:(chat,text,extra)=>send(c,chat,text,extra),getPrompt:async()=>{const s=await getState(c,key);return s?.value??null;},putPrompt:async value=>{await claim(c,key);await save(c,key,'sent',value);}},u);
+}
 async function webhook(c:Config,u:any){
- if(u.callback_query){const q=u.callback_query;const a=parseAnswer(String(q.data||''));if(!a||String(q.message?.chat?.id)!==c.group||Number(q.message?.message_thread_id)!==c.questions||q.from?.is_bot)return {ok:true};
+ if(u.callback_query){const q=u.callback_query;if(String(q.data||'').startsWith('f:')){if(q.message?.chat?.type==='private'&&!q.from?.is_bot&&String(q.message.chat.id)===String(q.from?.id))await handleFinance(c,u,String(q.from.id));return {ok:true};}const a=parseAnswer(String(q.data||''));if(!a||String(q.message?.chat?.id)!==c.group||Number(q.message?.message_thread_id)!==c.questions||q.from?.is_bot)return {ok:true};
   let info='✅ Javobingiz qabul qilindi!',alert=false;try{const r=await bridge(c,'answer',{telegram_id:String(q.from.id),...a});if(!r.accepted)info='Siz bu savolga avval javob bergansiz.';}catch(e){alert=true;info=e instanceof RemoteError&&e.status===401?'Avval «Botni ulash» tugmasini bosing. Kod esdan chiqqan bo‘lsa, «Kodimni olish» orqali xavfsiz tiklang. So‘ng savolga qayting.':e instanceof RemoteError&&e.status===409?'Savol vaqti tugagan yoki hali ochilmagan.':'Hozircha javob saqlanmadi. Keyin qayta urinib ko‘ring.';}await tg(c,'answerCallbackQuery',{callback_query_id:q.id,text:info,show_alert:alert});return {ok:true};}
  // The callback branch above remains unchanged. A normal forum message is
  // moderated only when runtime configuration matches our verified owner/group.
@@ -98,6 +104,7 @@ async function webhook(c:Config,u:any){
  const m=u.message;if(!m||m.chat?.type!=='private'||m.from?.is_bot||String(m.from?.id)!==String(m.chat.id))return {ok:true};
  const t=String(m.text||'').trim(),id=String(m.from.id);const cmd=t.split(/\s+/)[0];
  try{
+  if(await handleFinance(c,u,id))return {ok:true};
   if((cmd==="/support"&&t===cmd)||t==="/start support"){await send(c,id,SUPPORT_PROMPT,{reply_markup:{force_reply:true,input_field_placeholder:"Ism Familiya"}});}
   else if(cmd==="/support"||(String(m.reply_to_message?.from?.id)===moderation.bot&&m.reply_to_message?.text===SUPPORT_PROMPT)){
    await recoveryRequest(c,id,Number(u.update_id),cmd==="/support"?t.slice(cmd.length).trim():t);
