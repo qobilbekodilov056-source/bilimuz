@@ -5,16 +5,17 @@ let h,a;
 const bridge=(path,data={},secret=SECRET)=>h.request('/api/v2/academy-bot/'+path,{method:'POST',data,headers:{Authorization:'Bearer '+secret}});
 const student=(path,data,cookie)=>h.request('/api/v2/student-cabinet/academy/'+path,{method:data?'POST':'GET',data,cookie});
 async function link(){const login=await h.request('/api/v2/student-cabinet/login',{method:'POST',data:{code}});expect(login.status,login.text).toBe(200);const cookie=/bilimuz_student_cabinet=[^;]+/.exec(login.headers.get('set-cookie'))[0];const pair=await student('link',{},cookie);expect(pair.status,pair.text).toBe(200);const one=new URL(pair.data.url).searchParams.get('start').slice(5);const result=await bridge('link',{code:one,telegram_id:'123456'});expect(result.status,result.text).toBe(200);return {cookie,one};}
-beforeAll(async()=>{h=await harness({academy:true});a=await h.seedTeacher('Academy','teacher',tenant);const b=await h.seedTeacher('Other');for(const [id,tid,name] of [['g1',tenant,'First'],['g2',tenant,'Second'],['g3',b.tid,'Other']])await h.db.prepare('INSERT INTO groups(id,tenant_id,name,normalized_name,created_at) VALUES(?,?,?,?,?)').bind(id,tid,name,name.toLowerCase(),tick()).run();for(const [id,tid,g,studentCode,name] of [['s1',tenant,'g1',code,'Private Name 1'],['s2',tenant,'g2','11111111111111111111111111111111','Private Name 2'],['s3',b.tid,'g3','22222222222222222222222222222222','Other Tenant Name']])await h.db.prepare('INSERT INTO students(id,tenant_id,group_id,student_code,name,created_at) VALUES(?,?,?,?,?,?)').bind(id,tid,g,studentCode,name,tick()).run();},180000);
+beforeAll(async()=>{h=await harness({academy:true});a=await h.seedTeacher('Academy','teacher',tenant);const b=await h.seedTeacher('Other');for(const [id,tid,name] of [['g1',tenant,'First'],['g2',tenant,'Second'],['g3',b.tid,'Other']])await h.db.prepare('INSERT INTO groups(id,tenant_id,name,normalized_name,created_at) VALUES(?,?,?,?,?)').bind(id,tid,name,name.toLowerCase(),tick()).run();for(const [id,tid,g,studentCode,name] of [['s1',tenant,'g1',code,'Demo Student Alpha'],['s2',tenant,'g2','11111111111111111111111111111111','Example Student Beta'],['s3',b.tid,'g3','22222222222222222222222222222222','Other Tenant Name']])await h.db.prepare('INSERT INTO students(id,tenant_id,group_id,student_code,name,created_at) VALUES(?,?,?,?,?,?)').bind(id,tid,g,studentCode,name,tick()).run();},180000);
 afterAll(async()=>{if(h)await h.close();},120000);
 describe('student academy Telegram bridge',()=>{
- it('requires bridge secret, consumes pairing token, scopes students and hides real names in combined ranking',async()=>{
+ it('requires bridge secret, consumes pairing token, scopes students and includes only approved display names in combined ranking',async()=>{
   expect((await bridge('ranking',{},'wrong')).status).toBe(403);
   expect((await student('link',{},'')).status).toBe(401);
+  expect((await student('status',undefined,'')).status).toBe(401);
   const {cookie,one}=await link();
   expect((await bridge('link',{code:one,telegram_id:'987654'})).status).toBe(409);
-  expect((await student('status',undefined,cookie)).data.linked).toBe(true);
-  const r=await bridge('ranking');expect(r.status,r.text).toBe(200);expect(r.data.items).toHaveLength(2);expect(r.text).not.toContain('Private Name');expect(r.text).not.toContain('Other Tenant Name');
+  const status=await student('status',undefined,cookie);expect(status.data.linked).toBe(true);expect(status.data.bot_url).toBe('https://t.me/Academy_Test_Bot?start=quiz');
+  const r=await bridge('ranking');expect(r.status,r.text).toBe(200);expect(r.data.items).toHaveLength(2);expect(r.data.items.map(x=>x.name).sort()).toEqual(['Demo Student','Example Student']);expect(r.data.items.map(x=>Object.keys(x).sort())).toEqual([['alias','name','rank','xp'],['alias','name','rank','xp']]);expect(r.text).not.toContain('Alpha');expect(r.text).not.toContain('Beta');expect(r.text).not.toContain('Other Tenant Name');expect(r.text).not.toContain(code);
   expect((await bridge('me',{telegram_id:'987654'})).status).toBe(401);
   expect((await bridge('me',{telegram_id:'123456'})).status).toBe(200);
   expect((await student('unlink',{},cookie)).status).toBe(200);
