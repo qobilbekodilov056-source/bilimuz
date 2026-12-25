@@ -1,4 +1,4 @@
-import {answerData,clean,dueSlots,formatDue,groupRanking,localClock,parseAnswer,payLabel,quizTopicUrl} from './logic.ts';
+import {answerData,clean,dueSlots,formatDue,groupRanking,localClock,parseAnswer,payLabel,quizTopicUrl,protectedForumMessage} from './logic.ts';
 const env=(k:string)=>Deno.env.get(k)||'';
 const envConfig=()=>({token:env('ACADEMY_TELEGRAM_TOKEN'),telegramSecret:env('ACADEMY_TELEGRAM_WEBHOOK_SECRET'),cronSecret:env('ACADEMY_CRON_SECRET'),bridgeSecret:env('ACADEMY_BRIDGE_SECRET'),origin:env('BILIMUZ_ORIGIN'),group:env('ACADEMY_CHAT_ID'),assign:Number(env('ACADEMY_ASSIGNMENTS_TOPIC')),rank:Number(env('ACADEMY_RANKING_TOPIC')),questions:Number(env('ACADEMY_QUESTIONS_TOPIC')),payments:Number(env('ACADEMY_PAYMENTS_TOPIC')),review:Number(env('ACADEMY_REVIEW_HOUR')||18),admin:env('ACADEMY_ADMIN_TELEGRAM_ID'),db:env('SUPABASE_URL'),dbKey:env('SUPABASE_SERVICE_ROLE_KEY')});
 type Config=ReturnType<typeof envConfig>;
@@ -53,9 +53,22 @@ async function tick(c:Config){const time=localClock(),due=dueSlots(Date.now(),c.
  if(due.ranking)out.push(await run('ranking',()=>updateRank(c)));
  if(due.payments)out.push(await run('payments',async()=>{const key=`pay:${time.day}`;if(await getState(c,key))return;const p=await bridge(c,'payments');await once(c,key,()=>sendTopic(c,c.payments,`💳 <b>${clean(p.month)} · To‘lovlar</b>\n\n✅ To‘langan: ${p.paid}/${p.total}\n◐ Qisman: ${p.partial}\n⏳ Kutilmoqda: ${p.unpaid}\n— Hisob belgilanmagan: ${p.not_set}\n\nShaxsiy holatingizni botdan yoki kabinetdan tekshiring.`,button('BilimUZ kabineti',site(c))));}));
  await save(c,slotKey,'sent',{jobs:out});return {ok:true,jobs:out};}
+// This is the only forum approved for topic moderation. The explicit open topic
+// ID 26 was independently verified in Telegram. Fresh-message guard excludes past posts.
+const moderation={group:"-1005845083504",openTopic:26,owner:"8762959789",bot:"9186250748",activateAt:1798177697};
 async function webhook(c:Config,u:any){
  if(u.callback_query){const q=u.callback_query;const a=parseAnswer(String(q.data||''));if(!a||String(q.message?.chat?.id)!==c.group||Number(q.message?.message_thread_id)!==c.questions||q.from?.is_bot)return {ok:true};
   let info='✅ Javobingiz qabul qilindi!',alert=false;try{const r=await bridge(c,'answer',{telegram_id:String(q.from.id),...a});if(!r.accepted)info='Siz bu savolga avval javob bergansiz.';}catch(e){alert=true;info=e instanceof RemoteError&&e.status===401?'Pastdagi «Botni ulash» tugmasini bir marta bosing. Keyin shu savolga qaytib javob bering.':e instanceof RemoteError&&e.status===409?'Savol vaqti tugagan yoki hali ochilmagan.':'Hozircha javob saqlanmadi. Keyin qayta urinib ko‘ring.';}await tg(c,'answerCallbackQuery',{callback_query_id:q.id,text:info,show_alert:alert});return {ok:true};}
+ // The callback branch above remains unchanged. A normal forum message is
+ // moderated only when runtime configuration matches our verified owner/group.
+ if(c.group===moderation.group&&c.admin===moderation.owner){
+  const messageId=protectedForumMessage(u,moderation);
+  if(messageId!==null){
+   try{await tg(c,"deleteMessage",{chat_id:moderation.group,message_id:messageId});}
+   catch(e){if(e instanceof RemoteError&&e.status===400){console.warn("academy moderation: Telegram deletion unavailable or message already removed");return {ok:true};}throw e;}
+   return {ok:true,moderated:true};
+  }
+ }
  const m=u.message;if(!m||m.chat?.type!=='private'||m.from?.is_bot||String(m.from?.id)!==String(m.chat.id))return {ok:true};
  const t=String(m.text||'').trim(),id=String(m.from.id);const cmd=t.split(/\s+/)[0];
  try{
