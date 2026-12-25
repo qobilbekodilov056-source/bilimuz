@@ -70,7 +70,7 @@ export async function harness({
       r2Persist: persist,
       bindings: {
         ...chatBindings,
-        ...(academy?{ACADEMY_TENANT_ID:"academy-test",ACADEMY_BRIDGE_SECRET:"test-academy-secret-at-least-32-characters",ACADEMY_BOT_USERNAME:"Academy_Test_Bot"}:{}),
+        ...(academy?{ACADEMY_TENANT_ID:typeof academy==="string"?academy:"academy-test",ACADEMY_BRIDGE_SECRET:"test-academy-secret-at-least-32-characters",ACADEMY_BOT_USERNAME:"Academy_Test_Bot"}:{}),
         ...(parent ? {PARENT_APP_ENABLED:'true',PARENT_SESSION_HMAC_KEY:Buffer.alloc(32,5).toString('base64')} : {}),
         ENVIRONMENT: "development",
         APP_ORIGIN: origin,

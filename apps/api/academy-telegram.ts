@@ -4,6 +4,7 @@ import type { AppEnv, Ctx } from './types';
 import { body, digest, equal, fail, first, now, rate, rows, stmt, token } from './core';
 import { cabinetSession } from './student-cabinet';
 import { groupLadder } from './student-ladder';
+import { mountAcademyRecovery } from './academy-recovery';
 import { questionSchema } from '../../packages/shared/schema';
 
 export const academyBridge = new Hono<AppEnv>();
@@ -26,6 +27,7 @@ academyBridge.use('*', async(c,next)=>{
   if (!h.startsWith('Bearer ') || !(await equal(h.slice(7),secret))) fail('Bot ruxsati tasdiqlanmadi',403);
   await next();
 });
+mountAcademyRecovery(academyBridge);
 async function student(c:Ctx){
   const {t}=config(c), s=await cabinetSession(c);
   if (!s || s.student.tenant_id!==t) fail('O‘quvchi sessiyasi tasdiqlanmadi',401);
