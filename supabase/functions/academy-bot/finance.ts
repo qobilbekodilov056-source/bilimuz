@@ -104,7 +104,16 @@ export async function financeDispatch(io:IO,u:any):Promise<boolean>{
    await api(io,'accept',{invite:text.slice('/start finance_'.length)});await io.tg('setMyCommands',{scope:{type:'chat',chat_id:Number(io.id)},commands:[{command:'finance',description:'To‘lov qabul qiluvchi'}]}).catch(()=>{});
    await showMenu(io,'collector',rs.active);return true;
   }
-  if(role!=='owner'&&role!=='collector'){await privateSend(io,'Finance ruxsati yo‘q.');return true;}
+  if(role!=='owner'&&role!=='collector'){
+   if(action==='f:access'){
+    const info=await member(io);if(!info)throw Error('Academy guruhiga a’zolik tasdiqlanmadi.');
+    const r=await api(io,'access_request',{},true);if(r.requested){
+     await io.send(io.owner,'👤 <b>Moliya xodimi bo‘lish so‘rovi</b>\nTelegram ID: <code>'+clean(io.id)+'</code>\nIsm: '+clean([info.user?.first_name,info.user?.last_name].filter(Boolean).join(' '))+'\nRuxsat berishdan avval xodimning shaxsini mustaqil tasdiqlang.',keyboard([[button('Taklifni ko‘rib chiqish','reqinvite:'+io.id)]]));
+     await privateSend(io,'So‘rov egasiga yuborildi. Faqat egasi tasdiqlab taklif yuborishi mumkin.');
+    }return true;
+   }
+   await privateSend(io,'Finance ruxsati yo‘q. Agar maktab xodimi bo‘lsangiz, egasidan ruxsat so‘rang.',keyboard([[button('Ruxsat so‘rash','access')]]));return true;
+  }
   if(!await member(io)){await privateSend(io,'Academy guruhidagi a’zolik tasdiqlanmadi.');return true;}
   if(cmd==='/finance_invite'&&role==='owner'){const target=text.slice(cmd.length).trim();if(!validId(target))throw Error('Telegram ID ni aniq yozing.');const info=await member(io,target);if(!info)throw Error('Xodim topilmadi yoki guruh a’zosi emas.');await preview(io,'invite',target,undefined,'',undefined,info);return true;}
   if(m?.reply_to_message&&String(m.reply_to_message.from?.id)==='9186250748'&&String(m.reply_to_message.text||'').startsWith('📝 Finance: ')){
@@ -134,6 +143,7 @@ export async function financeDispatch(io:IO,u:any):Promise<boolean>{
   else if(a==='cancel'&&token(b)){await api(io,'cancel',{intent_id:b});await showMenu(io,role,rs.active);}
   else if(a==='report')await report(io);
   else if(a==='staff'&&role==='owner')await staff(io);
+  else if(a==='reqinvite'&&role==='owner'&&validId(b)){const info=await member(io,b);if(!info)throw Error('Xodim guruh a’zosi emas.');await preview(io,'invite',b,undefined,'',undefined,info);}
   else if(a==='invite'&&role==='owner')await prompt(io,'invite','','Xodimning aniq Telegram raqamli ID sini yozing.');
   else if(a==='revoke'&&role==='owner'&&validId(b))await preview(io,'revoke',b);
   else if(a==='bank')await bank(io,role);
