@@ -8,7 +8,7 @@ beforeAll(async()=>{
  vi.stubGlobal('Deno',{env:{get:(k:string)=>env[k]},serve:(h:typeof handler)=>{handler=h;}});
  vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
    const path=new URL(url).pathname;
-   calls.push({path,body:JSON.parse(String(init?.body||'{}'))});
+   if(path.endsWith('/finance/role'))return new Response(JSON.stringify({role:'none'}),{status:200,headers:{'content-type':'application/json'}});calls.push({path,body:JSON.parse(String(init?.body||'{}'))});
    return new Response(JSON.stringify(path.endsWith('/answer')?{accepted:true}:{ok:true,result:true}),{status:200,headers:{'content-type':'application/json'}});
  }));
  await import('../supabase/functions/academy-bot/index');
