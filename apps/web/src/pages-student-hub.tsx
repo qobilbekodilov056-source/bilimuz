@@ -1,7 +1,7 @@
 import { GamingRanking, RankEmblem } from "./lesson-ranking";
 import {rankProgress} from "./ranked-presentation";
 import { StudentTextbooks } from "./private-textbooks";
-import { StudentAcademyTelegram } from "./student-academy-telegram";
+import { StudentAcademyTelegram, StudentPrivateLoginCode } from "./student-academy-telegram";
 import { ACADEMY_LINK_PATH, academyLinkMode, cabinetEntryPath } from "./academy-link-flow";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -514,6 +514,7 @@ export function StudentCabinetPage() {
               {loginBusy ? "Kirilmoqda…" : linkingAcademy?"Davom etish":"Kabinetga kirish"} <ArrowRight size={16} />
             </button>
           </form>
+          <p className="muted">Kod esdan chiqdimi? O‘qituvchingizdan uni shaxsiy tartibda so‘rang. Guruhdan so‘ramang.</p>
         </div>
       </div>
     );
@@ -524,6 +525,7 @@ export function StudentCabinetPage() {
     return <div className="student-workspace mg-backdrop"><main className="mg-login-card">
       <Link to="/student" className="mg-back-pill">Kabinetga qaytish</Link>
       <StudentAcademyTelegram dedicated />
+      <StudentPrivateLoginCode />
     </main></div>;
   }
 
@@ -721,6 +723,7 @@ export function StudentCabinetPage() {
                     </section>
 
                     <StudentAcademyTelegram />
+                    <StudentPrivateLoginCode />
 
                     {/* Badges Glass Card */}
                     <div className="mg-card">

@@ -21,6 +21,20 @@ describe('student academy Telegram bridge',()=>{
   expect((await student('unlink',{},cookie)).status).toBe(200);
   expect((await bridge('me',{telegram_id:'123456'})).status).toBe(401);
  });
+ it('reveals only an authenticated student’s short alias and never includes it in public ranking',async()=>{
+  const ownAlias='A12345',otherAlias='B23456';
+  await h.db.prepare('INSERT INTO student_login_codes(tenant_id,student_id,code) VALUES(?,?,?)').bind(tenant,'s1',ownAlias).run();
+  await h.db.prepare('INSERT INTO student_login_codes(tenant_id,student_id,code) VALUES(?,?,?)').bind(tenant,'s2',otherAlias).run();
+  const path='/api/v2/student-cabinet/my-login-code';
+  expect((await h.request(path)).status).toBe(401);
+  const login=await h.request('/api/v2/student-cabinet/login',{method:'POST',data:{code}});
+  expect(login.status,login.text).toBe(200);
+  const cookie=/bilimuz_student_cabinet=[^;]+/.exec(login.headers.get('set-cookie'))[0];
+  const r=await h.request(path+'?student_id=s2',{cookie});expect(r.status,r.text).toBe(200);
+  expect(r.data).toEqual({login_code:ownAlias});expect(r.headers.get('cache-control')).toContain('no-store');
+  expect(r.text).not.toContain(otherAlias);expect(r.text).not.toContain(code);
+  const rank=await bridge('ranking');expect(rank.text).not.toContain(ownAlias);expect(rank.text).not.toContain(otherAlias);
+ });
  it('does not expose targeted private assignments or other tenants in group feed',async()=>{
   const now=tick();for(const [id,tid,target] of [['public1',tenant,null],['private1',tenant,'s1'],['other','invalid',null]]){
    if(id==='other')continue;await h.db.prepare('INSERT INTO assignments(id,tenant_id,title,target_student_id,created_at,updated_at) VALUES(?,?,?,?,?,?)').bind(id,tid,id,target,now,now).run();}

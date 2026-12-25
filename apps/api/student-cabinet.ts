@@ -69,6 +69,16 @@ studentCabinetRoutes.get("/session",async c=>{
   if (!s) fail("O‘quvchi sessiyasi tugagan",401);
   return c.json({student_id:s.student.id,code:normalize(s.student.student_code),expires_at:s.expires_at,photo_version:await photoVersion(c,{id:String(s.student.id),tenant_id:String(s.student.tenant_id)}),photo_shared:!!(await first(c.env.DB,"SELECT share_group FROM student_profile_photos WHERE tenant_id=? AND student_id=? AND share_group=1",s.student.tenant_id,s.student.id))});
 });
+// A login code is a credential, not a leaderboard identifier. Only the verified
+// current student can reveal their own short login alias on explicit request.
+studentCabinetRoutes.get("/my-login-code",async c=>{
+  c.header("Cache-Control","private, no-store");
+  const s=await cabinetSession(c);
+  if(!s) fail("O‘quvchi sessiyasi tugagan",401);
+  const r=await first(c.env.DB,"SELECT code FROM student_login_codes WHERE tenant_id=? AND student_id=?",s.student.tenant_id,s.student.id);
+  const alias=String(r?.code||"");
+  return c.json({login_code:/^[A-Z0-9]{6}$/.test(alias)?alias:null});
+});
 studentCabinetRoutes.post("/logout",c=>{
   deleteCookie(c,COOKIE,cookieOptions(c));
   return c.json({ok:true});

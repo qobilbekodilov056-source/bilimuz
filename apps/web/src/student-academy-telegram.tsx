@@ -49,3 +49,25 @@ export function StudentAcademyTelegram({dedicated=false}:{dedicated?:boolean}={}
  {error&&<p role="alert">{error}</p>}
  </section>;
 }
+
+
+// Explicitly revealed in a verified student's own page, never in a group feed.
+export function StudentPrivateLoginCode(){
+ const [code,setCode]=useState<string|null>(null),[revealed,setRevealed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ async function reveal(){
+   if(busy)return;
+   if(revealed){setCode(null);setRevealed(false);return;}
+   setBusy(true);setError("");
+   try{const r=await api<{login_code:string|null}>('/api/v2/student-cabinet/my-login-code');setCode(r.login_code);setRevealed(true);}
+   catch{setError("Kodni ko‘rib bo‘lmadi. Qayta kiring yoki o‘qituvchingizga murojaat qiling.");}
+   finally{setBusy(false);}
+ }
+ useEffect(()=>{if(!revealed)return;const hide=()=>{setCode(null);setRevealed(false);};const timer=setTimeout(hide,30_000);const visibility=()=>{if(document.hidden)hide();};document.addEventListener("visibilitychange",visibility);return ()=>{clearTimeout(timer);document.removeEventListener("visibilitychange",visibility);};},[revealed]);
+ return <section className="mg-card" aria-label="Shaxsiy kirish kodi">
+  <h3>Shaxsiy kodim</h3>
+  <p className="muted">Bu kod parol kabi ishlaydi. Uni guruhga yozmang va hech kimga yubormang.</p>
+  <button type="button" className="btn secondary" style={{minHeight:44}} disabled={busy} onClick={()=>void reveal()}>{busy?"Tekshirilmoqda…":revealed?"Kodni yashirish":"Kodimni ko‘rsatish"}</button>
+  {revealed&&(code?<p role="status"><strong style={{fontSize:"1.5rem",letterSpacing:".15em"}}>{code}</strong><br/><small>30 soniyadan keyin avtomatik yashiriladi.</small></p>:<p role="status">Qisqa kod mavjud emas. O‘qituvchingizdan shaxsiy tartibda so‘rang.</p>)}
+  {error&&<p role="alert">{error}</p>}
+ </section>
+}
