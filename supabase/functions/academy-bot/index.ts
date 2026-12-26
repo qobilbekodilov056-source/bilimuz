@@ -103,7 +103,7 @@ async function tick(c:Config){const at=Date.now(),time=localClock(at),due=dueSlo
  for(const s of due.daily)out.push(await run('daily-'+s,async()=>{
   const key=`quiz:${time.day}:daily:${s}`;if(await getState(c,key))return;const r=await bridge(c,'questions',{phase:'daily',slot:s});for(const q of r.items)await once(c,key,()=>postQuestion(c,q));}));
  if(due.review)out.push(await run('review',async()=>{if(await getState(c,`review-done:${time.day}`))return;const r=await bridge(c,'questions',{phase:'review'});for(const q of r.items)await once(c,`quiz:${time.day}:review:${q.slot}`,()=>postQuestion(c,q));const k=`review-done:${time.day}`;if(await claim(c,k))await save(c,k,'sent');}));
- if(due.ranking){out.push(await run('ranking',()=>updateRank(c)));out.push(await run('duel-refresh',()=>duelDailyRefresh(duelIO(c))));}
+ if(due.ranking){out.push(await run('ranking',()=>updateRank(c)));out.push(await run('duel-refresh',()=>duelDailyRefresh(duelIO(c))));}else if(time.hour>=8&&time.hour<=22){out.push(await run('ranking',()=>updateRank(c)));}
  if(due.payments)out.push(await run('payments',async()=>{const key=`pay:${time.day}`;if(await getState(c,key))return;const p=await bridge(c,'payments');if(p.month!==time.day.slice(0,7)||p.month<'2027-01')throw new Error('Payment report month mismatch');await once(c,key,()=>sendTopic(c,c.payments,`💳 <b>${clean(p.month)} · To‘lovlar</b>\n\n✅ To‘langan: ${p.paid}/${p.total}\n◐ Qisman: ${p.partial}\n⏳ Kutilmoqda: ${p.unpaid}\n— Hisob belgilanmagan: ${p.not_set}\n\nShaxsiy holatingizni botdan yoki kabinetdan tekshiring.`,button('BilimUZ kabineti',site(c))));}));
  await save(c,slotKey,'sent',{jobs:out});return {ok:true,jobs:out};}
 // This is the only forum approved for topic moderation. The explicit open topic
@@ -117,7 +117,7 @@ async function recoveryMember(c:Config,id:string){
 async function recoveredCode(c:Config,id:string,r:any){
  if(!/^[A-Z][0-9]{5}$/.test(String(r?.login_code||""))||! /^(request|review):[0-9]{1,18}$/.test(String(r?.delivery_event||"")))return false;
  let delivered=false;
- try{await send(c,id,"🔐 <b>Shaxsiy kirish kodingiz:</b> <code>"+clean(r.login_code)+"</code>\n\nBu kod parol kabi ishlaydi. Hech kimga yubormang. O‘qib bo‘lgach, ushbu xabarni o‘chirishingiz mumkin.",{protect_content:true});delivered=true;}
+ try{await send(c,id,"🔐 <b>Shaxsiy kirish kodingiz:</b> <code>"+clean(r.login_code)+"</code>\n\nBu kod parol kabi ishlaydi. Hech kimga yubormang. O‘qib bo‘lgach, ushbu xabarni o‘chirishingiz mumkin.",{protect_content:true,...returnToQuiz(c)});delivered=true;}
  finally{await bridge(c,"recover/delivery",{delivery_event:r.delivery_event,telegram_id:id,delivered}).catch(()=>{});}
  return delivered;
 }
@@ -140,7 +140,7 @@ async function handleFinance(c:Config,u:any,id:string){
 }
 async function webhook(c:Config,u:any){
  if(u.callback_query){const q=u.callback_query;if(String(q.data||'').startsWith('d:')){await duelCallback(duelIO(c),q);return {ok:true};}if(String(q.data||'').startsWith('f:')){if(q.message?.chat?.type==='private'&&!q.from?.is_bot&&String(q.message.chat.id)===String(q.from?.id))await handleFinance(c,u,String(q.from.id));return {ok:true};}const a=parseAnswer(String(q.data||''));if(!a||String(q.message?.chat?.id)!==c.group||Number(q.message?.message_thread_id)!==c.questions||q.from?.is_bot)return {ok:true};
-  let info='✅ Javobingiz qabul qilindi!',alert=false;try{const r=await bridge(c,'answer',{telegram_id:String(q.from.id),...a});if(!r.accepted)info='Siz bu savolga avval javob bergansiz.';}catch(e){alert=true;info=e instanceof RemoteError&&e.status===401?'Avval «Botni ulash» tugmasini bosing. Kod esdan chiqqan bo‘lsa, «Kodimni olish» orqali xavfsiz tiklang. So‘ng savolga qayting.':e instanceof RemoteError&&e.status===409?'Savol vaqti tugagan yoki hali ochilmagan.':'Hozircha javob saqlanmadi. Keyin qayta urinib ko‘ring.';}await tg(c,'answerCallbackQuery',{callback_query_id:q.id,text:info,show_alert:alert});return {ok:true};}
+  let info='✅ Javob saqlandi. To‘g‘ri bo‘lsa XP avtomatik yoziladi.',alert=false;try{const r=await bridge(c,'answer',{telegram_id:String(q.from.id),...a});if(!r.accepted)info='Siz bu savolga avval javob bergansiz.';}catch(e){alert=true;info=e instanceof RemoteError&&e.status===401?'Avval «Botni ulash» tugmasini bosing. Kod esdan chiqqan bo‘lsa, «Kodimni olish» orqali xavfsiz tiklang. So‘ng savolga qayting.':e instanceof RemoteError&&e.status===409?'Savol vaqti tugagan yoki hali ochilmagan.':'Hozircha javob saqlanmadi. Keyin qayta urinib ko‘ring.';}await tg(c,'answerCallbackQuery',{callback_query_id:q.id,text:info,show_alert:alert});return {ok:true};}
  // The callback branch above remains unchanged. A normal forum message is
  // moderated only when runtime configuration matches our verified owner/group.
  if(c.group===moderation.group&&c.admin===moderation.owner){
@@ -157,9 +157,14 @@ async function webhook(c:Config,u:any){
   if(await duelOwner(duelIO(c),id,cmd))return {ok:true};
   if(await handleFinance(c,u,id))return {ok:true};
   if(cmd==="/honors"&&id===c.admin&&id===HONORS_OWNER&&c.group===HONORS_GROUP){const p=await bridge(c,"ranking");const ok=await publishHonors(c,p.items,false);await send(c,id,ok?"✅ Bilimdonlar doskasi yangilash amali bajarildi.":"Bilimdonlar doskasi hozir yangilanmayapti yoki shu 15 daqiqalik amal avval bajarilgan.");}
-  else if((cmd==="/support"&&t===cmd)||t==="/start support"){await send(c,id,SUPPORT_PROMPT,{reply_markup:{force_reply:true,input_field_placeholder:"Ism Familiya"}});}
-  else if(cmd==="/support"||(String(m.reply_to_message?.from?.id)===moderation.bot&&m.reply_to_message?.text===SUPPORT_PROMPT)){
-   await recoveryRequest(c,id,Number(u.update_id),cmd==="/support"?t.slice(cmd.length).trim():t);
+  else if((["/support","/code"].includes(cmd)&&t===cmd)||t==="/start support"){
+   // A previously verified linked member can retrieve only their own code with one tap.
+   let bound=false;try{await bridge(c,"me",{telegram_id:id});bound=true;}catch(e){if(!(e instanceof RemoteError&&e.status===401))throw e;}
+   if(bound){if(await recoveryMember(c,id)){const r=await bridge(c,"recover/request",{telegram_id:id,update_id:Number(u.update_id),full_name:"",member:true});if(r.status==="released"){await recoveredCode(c,id,r);return {ok:true};}}await send(c,id,"Kodni hozir yuborib bo‘lmadi. Guruh a’zoligingizni tekshirib, keyinroq urinib ko‘ring yoki BilimUZ kabinetidan foydalaning.",button("Kabinetni ochish",linkSite(c)));return {ok:true};}
+   await send(c,id,SUPPORT_PROMPT,{reply_markup:{force_reply:true,input_field_placeholder:"Ism Familiya"}});
+  }
+  else if(["/support","/code"].includes(cmd)||(String(m.reply_to_message?.from?.id)===moderation.bot&&m.reply_to_message?.text===SUPPORT_PROMPT)){
+   await recoveryRequest(c,id,Number(u.update_id),["/support","/code"].includes(cmd)?t.slice(cmd.length).trim():t);
   }else if(cmd==="/approve_recovery"||cmd==="/deny_recovery"){
    if(c.group!==moderation.group||c.admin!==moderation.owner)return {ok:true};
    const parts=t.split(/\s+/),approve=cmd==="/approve_recovery";
@@ -184,7 +189,7 @@ async function webhook(c:Config,u:any){
    if(cmd==='/rank'){const r=await bridge(c,'ranking');const me=r.items.find((x:any)=>x.alias===p.alias);await send(c,id,`${clean(p.alias)} — ${me?`${me.rank}-o‘rin, ${me.xp} XP`:'Reyting tayyorlanmoqda'}.`,button('Kabinetni ochish',site(c)));}
    else if(cmd==='/payment'){await send(c,id,`💳 <b>Shaxsiy to‘lov</b>\n${payLabel(p.payment?.status)}\nMuddat: ${clean(p.payment?.due||'Belgilanmagan')}\nQoldiq: ${p.payment?.balance==null?'—':Number(p.payment.balance).toLocaleString('uz-UZ')+' so‘m'}`,button('Kabinetni ochish',site(c)));}
    else{await send(c,id,`👤 <b>${clean(p.alias)}</b>\n\n📝 Vazifalar:\n${p.assignments.map((a:any)=>`• ${clean(a.title)} · ${clean(a.status)} · ${clean(formatDue(a.due_at))}`).join('\n')||'Faol vazifa yo‘q'}`,button('Vazifalarni bajarish',site(c)));}
-  }else await send(c,id,'👋 <b>BilimUZ Academy</b>\n\nAkkauntni bog‘lash uchun BilimUZ o‘quvchi kabinetidagi «Telegramni ulash» tugmasini bosing.\n\n/me — profil\n/tasks — vazifalar\n/payment — shaxsiy to‘lov\n/rank — umumiy reytingdagi o‘rningiz\n/unlink — ulanishni uzish\n/support — shaxsiy kodni tiklash',button('🔗 Botni ulash',linkSite(c)));
+  }else await send(c,id,'👋 <b>BilimUZ Academy</b>\n\nAkkauntni bog‘lash uchun BilimUZ o‘quvchi kabinetidagi «Telegramni ulash» tugmasini bosing.\n\n/me — profil\n/tasks — vazifalar\n/payment — shaxsiy to‘lov\n/rank — umumiy reytingdagi o‘rningiz\n/unlink — ulanishni uzish\n/code — shaxsiy kodni olish',button('🔗 Botni ulash',linkSite(c)));
  }catch(e){const needsLink=e instanceof RemoteError&&(e.status===401||e.status===409);await send(c,id,e instanceof RemoteError&&e.status===401?'Avval BilimUZ kabinetida Telegramni ulang.':e instanceof RemoteError&&e.status===409?'Havola eskirgan yoki akkaunt band. Kabinetdan yangi havola oling.':'Hozircha amal bajarilmadi. Keyin urinib ko‘ring.',needsLink?button('🔗 Botni ulash',linkSite(c)):{});}
  return {ok:true};}
 Deno.serve(async req=>{const path=new URL(req.url).pathname;try{
