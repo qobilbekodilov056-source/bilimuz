@@ -397,9 +397,28 @@ app.get("/sitemap.xml", async (c) => {
 });
 
 app.get("*", async (c) => {
-  const res = await c.env.ASSETS.fetch(c.req.raw);
-  const ct = res.headers.get("content-type") || "";
+  let res = await c.env.ASSETS.fetch(c.req.raw);
+  let ct = res.headers.get("content-type") || "";
   const pathname = new URL(c.req.url).pathname;
+  // Keep nosniff enabled: repair mislabeled static assets only.
+  if (res.status === 200 && (!ct || ct.toLowerCase().startsWith("application/octet-stream"))) {
+    let mime = "";
+    if (/^\/assets\/[^/]+\.(?:js|mjs)$/i.test(pathname)) {
+      mime = "application/javascript; charset=utf-8";
+    } else if (!pathname.startsWith("/api/") && !/\.[^/]+$/.test(pathname)) {
+      const text = await res.clone().text();
+      if (/^\s*<!doctype html\b/i.test(text)) mime = "text/html; charset=utf-8";
+    } else if (pathname === "/index.html") {
+      const text = await res.clone().text();
+      if (/^\s*<!doctype html\b/i.test(text)) mime = "text/html; charset=utf-8";
+    }
+    if (mime) {
+      const headers = new Headers(res.headers);
+      headers.set("Content-Type", mime);
+      res = new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+      ct = mime;
+    }
+  }
 
   if (ct.includes("text/html")) {
     let seoTitle = "";
