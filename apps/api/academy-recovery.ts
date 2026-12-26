@@ -30,17 +30,19 @@ export function mountAcademyRecovery(router:Hono<AppEnv>){
   const total=await first(c.env.DB,"SELECT COUNT(*) n FROM (SELECT 1 FROM academy_recovery_audit WHERE tenant_id=? AND event_id LIKE 'request:%' AND created_at>=? LIMIT 61)",t,ts-3600);
   if(Number(recent?.n)>3||Number(total?.n)>60){await outcome(c,t,event,"rate_limited");return c.json(generic);}
   const supplied=normal(v.full_name);
-  if(!v.member||supplied.length<3||supplied.length>128||supplied.split(" ").length<2||/[\u0000-\u001f\u007f]/.test(supplied)){
+  if(!v.member||supplied.length>128||/[\u0000-\u001f\u007f]/.test(supplied)){
    await outcome(c,t,event,v.member?"invalid_name":"not_member");return c.json(generic);
   }
   const bound=await first(c.env.DB,"SELECT s.id,s.name FROM academy_telegram_links l JOIN students s ON s.tenant_id=l.tenant_id AND s.id=l.student_id JOIN tenants t ON t.id=s.tenant_id WHERE l.tenant_id=? AND l.telegram_id=? AND s.status='active' AND t.status='active'",t,v.telegram_id);
   if(bound){
-   if(normal(String(bound.name))!==supplied){await outcome(c,t,event,"linked_name_mismatch",String(bound.id));return c.json(generic);}
+   if(supplied&&normal(String(bound.name))!==supplied){await outcome(c,t,event,"linked_name_mismatch",String(bound.id));return c.json(generic);}
    const code=await shortCode(c,t,String(bound.id),v.telegram_id);
    if(!code){await outcome(c,t,event,"no_alias",String(bound.id));return c.json(generic);}
    await outcome(c,t,event,"released_linked",String(bound.id));
    return c.json({status:"released",login_code:code,delivery_event:event});
   }
+  // Empty name is allowed only for a previously verified linked Telegram member.
+  if(supplied.length<3||supplied.split(" ").length<2){await outcome(c,t,event,"invalid_name");return c.json(generic);}
   const roster=await activeRoster(c,t),matches=roster.filter(s=>normal(String(s.name))===supplied);
   if(roster.length>200||matches.length!==1){await outcome(c,t,event,roster.length>200?"roster_limit":matches.length?"ambiguous":"unmatched");return c.json(generic);}
   const candidate=String(matches[0].id);
