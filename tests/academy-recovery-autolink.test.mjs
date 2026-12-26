@@ -1,0 +1,27 @@
+import {afterAll,beforeAll,expect,it} from 'vitest';
+import {harness,tick,sample} from './harness.mjs';
+const t='ef2e64d5-735f-4953-815e-f54c41c1c137',owner='8762959789',secret='test-academy-secret-at-least-32-characters';
+let h;
+const bridge=(path,data={})=>h.request('/api/v2/academy-bot/'+path,{method:'POST',data,headers:{Authorization:'Bearer '+secret}});
+beforeAll(async()=>{h=await harness({academy:t});await h.seedTeacher('Recovery XP','teacher',t);await h.db.prepare('INSERT INTO groups(id,tenant_id,name,normalized_name,created_at) VALUES(?,?,?,?,?)').bind('g1',t,'Group','group',tick()).run();await h.db.prepare('INSERT INTO students(id,tenant_id,group_id,student_code,name,created_at) VALUES(?,?,?,?,?,?)').bind('s1',t,'g1','12345678901234567890123456789012','Example Student',tick()).run();await h.db.prepare('INSERT INTO student_login_codes(tenant_id,student_id,code) VALUES(?,?,?)').bind(t,'s1','A12345').run();},180000);
+afterAll(async()=>{if(h)await h.close();},120000);
+it('approved, successfully delivered private code binds student and correct answer awards XP exactly once',async()=>{
+ const who='400012',pending=await bridge('recover/request',{telegram_id:who,full_name:'Example Student',member:true,update_id:1});
+ expect(pending.status,pending.text).toBe(200); const r=pending.data.review_request;
+ expect((await bridge('me',{telegram_id:who})).status).toBe(401);
+ const unknown=await bridge('recover/request',{telegram_id:'400014',full_name:'',member:true,update_id:5});expect(unknown.data).toEqual({status:'received'});
+ const approved=await bridge('recover/review',{actor_telegram_id:owner,caller_telegram_id:who,request_id:r.request_id,decision:'approve',member:true,update_id:2});
+ expect(approved.data.status).toBe('released'); expect((await bridge('me',{telegram_id:who})).status).toBe(401);
+ expect((await bridge('recover/delivery',{delivery_event:approved.data.delivery_event,telegram_id:who,delivered:true})).data.ok).toBe(true);
+ expect((await bridge('me',{telegram_id:who})).status).toBe(200);
+ const own=await bridge('recover/request',{telegram_id:who,full_name:'',member:true,update_id:6});expect(own.data.login_code).toBe('A12345');
+ const noMember=await bridge('recover/request',{telegram_id:who,full_name:'',member:false,update_id:7});expect(noMember.data).toEqual({status:'received'});
+ const clock=new Date(Date.now()+5*3600000),hour=clock.getUTCHours(),day=clock.toISOString().slice(0,10),phase=hour===18?'review':'daily';
+ if(hour<8||hour>=19)throw Error('Run within daily or review window to verify XP');
+ const q=sample(1);await h.db.prepare('INSERT INTO academy_daily_questions(tenant_id,day,slot,source_id,content_json) VALUES(?,?,?,?,?)').bind(t,day,0,'test',JSON.stringify(q)).run();
+ const input={telegram_id:who,day,slot:0,phase,option_id:q.correct[0]};
+ const answer=await bridge('answer',input);expect(answer.status,answer.text).toBe(200);expect(answer.data.accepted).toBe(true);
+ expect((await bridge('answer',input)).data.accepted).toBe(false);
+ expect(await h.db.prepare('SELECT COUNT(*) n,SUM(points) xp FROM lesson_points WHERE tenant_id=? AND actor_id=?').bind(t,'academy-telegram').first()).toEqual({n:1,xp:phase==='review'?5:10});
+ const rank=await bridge('ranking');expect(rank.status).toBe(200);expect(rank.data.items[0].xp).toBeGreaterThanOrEqual(phase==='review'?5:10);
+},180000);
