@@ -59,27 +59,33 @@ async function publishHonors(c:Config,items:unknown,archive=false){
    const historyKey="honors:history:"+t.day, needsArchive=archive&&!await getState(c,historyKey);
    if(unchanged&&!needsArchive)return {unchanged:true};
    if(!messageId&&state)throw new Error("Honor board initial send needs owner review");
-   // Keep the forum closed to members; reopen only for a bounded bot update, then close in finally.
-   // The existing forum moderation still protects the topic during this brief interval.
-   await tg(c,"reopenForumTopic",{chat_id:c.group,message_thread_id:HONORS_TOPIC});
-   try{
-     if(!messageId){
-       if(!await claim(c,key))throw new Error("Honor board initial send is already claimed");
-       const sent=await sendTopic(c,HONORS_TOPIC,text);
-       messageId=Number(sent.message_id);
-       if(!Number.isSafeInteger(messageId)||messageId<=0)throw new Error("Missing honor message id");
-       await save(c,key,"sent",{message_id:messageId,rows,day:t.day,milestones});
-       await tg(c,"pinChatMessage",{chat_id:c.group,message_id:messageId,disable_notification:true}).catch(()=>{});
-     }else if(!unchanged){
-       await tg(c,"editMessageText",{chat_id:c.group,message_id:messageId,text,parse_mode:"HTML"});
-       await save(c,key,"sent",{message_id:messageId,rows,day:t.day,milestones});
+   // Existing messages can be edited without changing forum state. Only a
+   // new post may require reopening, and only on explicit TOPIC_CLOSED.
+   const postClosedSafe=async(body:string)=>{
+     try{return await sendTopic(c,HONORS_TOPIC,body);}
+     catch(e){
+       if(!(e instanceof RemoteError)||e.status!==400||!/(?:TOPIC_CLOSED|topic is closed)/i.test(e.message))throw e;
+       await tg(c,"reopenForumTopic",{chat_id:c.group,message_thread_id:HONORS_TOPIC});
+       try{return await sendTopic(c,HONORS_TOPIC,body);}
+       finally{
+         try{await tg(c,"closeForumTopic",{chat_id:c.group,message_thread_id:HONORS_TOPIC});}
+         catch(err){await send(c,c.admin,"⚠️ Bilimdonlar doskasini yopish amalga oshmadi. Topicni tekshiring.").catch(()=>{});throw err;}
+       }
      }
-     if(needsArchive){let history=renderHonors(items,t.day,clock,true);if(history&&milestones.length)history+='\n\n🎖️ Yutuqlar\n'+milestones.join('\n');if(history)await once(c,historyKey,()=>sendTopic(c,HONORS_TOPIC,history));}
-     return {message_id:messageId,archive:needsArchive};
-   }finally{
-     try{await tg(c,"closeForumTopic",{chat_id:c.group,message_thread_id:HONORS_TOPIC});}
-     catch(e){await send(c,c.admin,"⚠️ Bilimdonlar doskasini yopish amalga oshmadi. Topicni tekshiring.").catch(()=>{});throw e;}
+   };
+   if(!messageId){
+     if(!await claim(c,key))throw new Error("Honor board initial send is already claimed");
+     const sent=await postClosedSafe(text);
+     messageId=Number(sent.message_id);
+     if(!Number.isSafeInteger(messageId)||messageId<=0)throw new Error("Missing honor message id");
+     await save(c,key,"sent",{message_id:messageId,rows,day:t.day,milestones});
+     await tg(c,"pinChatMessage",{chat_id:c.group,message_id:messageId,disable_notification:true}).catch(()=>{});
+   }else if(!unchanged){
+     await tg(c,"editMessageText",{chat_id:c.group,message_id:messageId,text,parse_mode:"HTML"});
+     await save(c,key,"sent",{message_id:messageId,rows,day:t.day,milestones});
    }
+   if(needsArchive){let history=renderHonors(items,t.day,clock,true);if(history&&milestones.length)history+='\n\n🎖️ Yutuqlar\n'+milestones.join('\n');if(history)await once(c,historyKey,()=>postClosedSafe(history));}
+   return {message_id:messageId,archive:needsArchive};
  });
  return true;
 }
