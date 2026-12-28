@@ -144,6 +144,27 @@ async function handleFinance(c:Config,u:any,id:string){
  const key='finance-prompt:'+id;
  return financeDispatch({id,owner:c.admin,group:c.group,bridge:(p,d)=>bridge(c,p,d),tg:(p,d)=>tg(c,p,d),send:(chat,text,extra)=>send(c,chat,text,extra),getPrompt:async()=>{const s=await getState(c,key);return s?.value??null;},putPrompt:async value=>{await claim(c,key);await save(c,key,'sent',value);}},u);
 }
+
+// Owner-directed teaching materials: a fixed destination, PDF only, bounded size.
+const LESSON_TOPIC=30;
+async function publishLesson(c:Config,filename:string,caption:string,key:string,document:string|Blob){
+ if(c.group!==moderation.group||c.admin!==moderation.owner)throw new Error('Unexpected academy destination');
+ if(!/^.{1,120}\.pdf$/iu.test(filename)||/[\\/\x00-\x1f]/.test(filename)||!/^lesson:[a-zA-Z0-9_-]{1,90}$/.test(key)||caption.length>900)throw new Error('Invalid lesson details');
+ const sendDocument=async()=>{const data=new FormData();data.append('chat_id',c.group);data.append('message_thread_id',String(LESSON_TOPIC));data.append('caption',caption);data.append('disable_notification','true');if(typeof document==='string')data.append('document',document);else data.append('document',document,filename);
+ const response=await remote('https://api.telegram.org/bot'+c.token+'/sendDocument',{method:'POST',body:data});if(!response.ok||!Number.isSafeInteger(response.result?.message_id))throw new Error('Document send not confirmed');return response.result;};
+ if(!await claim(c,key))return {ok:true,duplicate:true,status:(await getState(c,key))?.status};
+ try{let result;try{result=await sendDocument();}catch(e){if(!(e instanceof RemoteError)||e.status!==400||!/(?:TOPIC_CLOSED|topic is closed)/i.test(e.message))throw e;await tg(c,'reopenForumTopic',{chat_id:c.group,message_thread_id:LESSON_TOPIC});try{result=await sendDocument();}finally{await tg(c,'closeForumTopic',{chat_id:c.group,message_thread_id:LESSON_TOPIC});}}await save(c,key,'sent',{message_id:result.message_id,topic:LESSON_TOPIC});return {ok:true,message_id:result.message_id};}
+ catch(e){await save(c,key,'failed',{manual_review:true,reason:e instanceof RemoteError?'HTTP '+e.status:'network_or_timeout'}).catch(()=>{});throw e;}
+}
+async function lessonUpload(c:Config,req:Request){
+ if(req.headers.get('authorization')!=='Bearer '+c.cronSecret)return json({ok:false},403);
+ const raw=await req.text();if(raw.length>1400000)return json({ok:false},413);
+ const input=JSON.parse(raw);if(typeof input.base64!=='string'||typeof input.filename!=='string'||typeof input.caption!=='string'||typeof input.id!=='string')return json({ok:false},400);
+ const bytes=Uint8Array.from(atob(input.base64),x=>x.charCodeAt(0));
+ if(bytes.length>1000000||new TextDecoder().decode(bytes.slice(0,5))!=='%PDF-')return json({ok:false},400);
+ return json(await publishLesson(c,input.filename,input.caption,'lesson:'+input.id,new Blob([bytes],{type:'application/pdf'})));
+}
+
 async function webhook(c:Config,u:any){
  if(u.callback_query){const q=u.callback_query;if(String(q.data||'').startsWith('d:')){await duelCallback(duelIO(c),q);return {ok:true};}if(String(q.data||'').startsWith('f:')){if(q.message?.chat?.type==='private'&&!q.from?.is_bot&&String(q.message.chat.id)===String(q.from?.id))await handleFinance(c,u,String(q.from.id));return {ok:true};}const a=parseAnswer(String(q.data||''));if(!a||String(q.message?.chat?.id)!==c.group||Number(q.message?.message_thread_id)!==c.questions||q.from?.is_bot)return {ok:true};
   let info='✅ Javob saqlandi. To‘g‘ri bo‘lsa XP avtomatik yoziladi.',alert=false;try{const r=await bridge(c,'answer',{telegram_id:String(q.from.id),...a});if(!r.accepted)info='Siz bu savolga avval javob bergansiz.';}catch(e){alert=true;info=e instanceof RemoteError&&e.status===401?'Avval «Botni ulash» tugmasini bosing. Kod esdan chiqqan bo‘lsa, «Kodimni olish» orqali xavfsiz tiklang. So‘ng savolga qayting.':e instanceof RemoteError&&e.status===409?'Savol vaqti tugagan yoki hali ochilmagan.':'Hozircha javob saqlanmadi. Keyin qayta urinib ko‘ring.';}await tg(c,'answerCallbackQuery',{callback_query_id:q.id,text:info,show_alert:alert});return {ok:true};}
@@ -159,6 +180,11 @@ async function webhook(c:Config,u:any){
  }
  const m=u.message;if(!m||m.chat?.type!=='private'||m.from?.is_bot||String(m.from?.id)!==String(m.chat.id))return {ok:true};
  const t=String(m.text||'').trim(),id=String(m.from.id);const cmd=t.split(/\s+/)[0];
+ if(m.document&&id===c.admin&&c.admin===moderation.owner&&c.group===moderation.group&&String(m.caption||'').startsWith('/lesson ')){
+   const doc=m.document;const filename=String(doc.file_name||'');const caption=String(m.caption).slice(8).trim();
+   if(typeof doc.file_id!=='string'||doc.mime_type!=='application/pdf'||!filename.toLowerCase().endsWith('.pdf')||Number(doc.file_size)>20000000){await send(c,id,'Faqat 20 MB gacha PDF darslik yuboring.');return {ok:true};}
+   try{const r=await publishLesson(c,filename,caption,'lesson:owner_'+String(u.update_id),String(doc.file_id));await send(c,id,r.duplicate?'Bu darslik so‘rovi avval qayd qilingan.':'✅ Darslik Darsliklar mavzusiga yuborildi.');}catch{await send(c,id,'Darslik yuborilishi tasdiqlanmadi. Takror yuborishdan oldin mavzuni tekshiring.');}return {ok:true};
+ }
  try{
   if(await duelOwner(duelIO(c),id,cmd))return {ok:true};
   if(await handleFinance(c,u,id))return {ok:true};
@@ -199,9 +225,10 @@ async function webhook(c:Config,u:any){
  }catch(e){const needsLink=e instanceof RemoteError&&(e.status===401||e.status===409);await send(c,id,e instanceof RemoteError&&e.status===401?'Avval BilimUZ kabinetida Telegramni ulang.':e instanceof RemoteError&&e.status===409?'Havola eskirgan yoki akkaunt band. Kabinetdan yangi havola oling.':'Hozircha amal bajarilmadi. Keyin urinib ko‘ring.',needsLink?button('🔗 Botni ulash',linkSite(c)):{});}
  return {ok:true};}
 Deno.serve(async req=>{const path=new URL(req.url).pathname;try{
- if(!["/health","/cron","/webhook","/duel-clock","/duel-setup"].some(x=>path.endsWith(x)))return json({ok:false},404);const c=await cfg();
+ if(!["/health","/cron","/webhook","/duel-clock","/duel-setup","/lesson-upload"].some(x=>path.endsWith(x)))return json({ok:false},404);const c=await cfg();
  if(req.method==='GET'&&path.endsWith('/health'))return json({ok:true,configured:!!valid(c)});
  if(req.method!=='POST'||!valid(c))return json({ok:false},503);
+ if(path.endsWith('/lesson-upload'))return await lessonUpload(c,req);
  if(path.endsWith('/duel-setup')){if(req.headers.get('authorization')!=='Bearer '+c.cronSecret)return json({ok:false},403);return json({ok:await duelOwner(duelIO(c),c.admin,'/duel_setup')});}
  if(path.endsWith('/duel-clock')){if(req.headers.get('authorization')!=='Bearer '+c.cronSecret)return json({ok:false},403);return json({ok:await duelClock(duelIO(c))});}
  if(path.endsWith('/cron')){if(req.headers.get('authorization')!=='Bearer '+c.cronSecret)return json({ok:false},403);return json(await tick(c));}
