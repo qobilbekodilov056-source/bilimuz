@@ -13,7 +13,7 @@ beforeAll(async()=>{
    else{const key=(u.searchParams.get('key')||'').slice(3);if(init.method==='PATCH'){state.set(key,{key,...body});data=[body];}else data=state.has(key)?[state.get(key)]:[];}
   }else if(path.endsWith('/assignments')||path.endsWith('/ranking'))data={items:[]};
   else if(path.endsWith('/questions'))data={items:[{day:'2026-12-25',phase:body.phase,slot:0,title:'Synthetic question',options:[{id:'a',text:'Option A'},{id:'b',text:'Option B'}]}]};
-  else if(path.endsWith('/answer'))return new Response(JSON.stringify({error:'not linked'}),{status:401,headers:{'content-type':'application/json'}});
+  else if(path.endsWith('/me')||path.endsWith('/answer'))return new Response(JSON.stringify({error:'not linked'}),{status:401,headers:{'content-type':'application/json'}});
   return new Response(JSON.stringify(data),{status:200,headers:{'content-type':'application/json'}});
  }));
  await import('../supabase/functions/academy-bot/index');
@@ -29,14 +29,14 @@ describe('Quiz support button and secure deep link',()=>{
   const p=posts().find(x=>x.body.message_thread_id===75)!;const keyboard=p.body.reply_markup.inline_keyboard;
   expect(keyboard).toHaveLength(4);expect(keyboard.slice(0,2).map((row:any)=>parseAnswer(row[0].callback_data)?.option_id).sort()).toEqual(['a','b']);
   expect(keyboard.slice(0,2).every((row:any)=>parseAnswer(row[0].callback_data)?.phase===phase)).toBe(true);
-  expect(keyboard[2][0].url).toBe('https://bilimuz.dpdns.org/student?academy=link');expect(keyboard[3][0]).toEqual({text:'🆔 Kodimni olish',url:'https://t.me/BilimUZAcademyBot?start=support'});
+  expect(keyboard[2][0].url).toBe('https://t.me/BilimUZAcademyBot?start=quiz');expect(keyboard[3][0]).toEqual({text:'🆔 Kodimni olish',url:'https://t.me/BilimUZAcademyBot?start=support'});
  });
  it('unlinked quiz callback offers both safe routes and does not disclose credentials',async()=>{
   expect((await webhook({callback_query:{id:'mock',from:{id:12345},data:'a|2026-12-25|0|d|a',message:{chat:{id:group},message_thread_id:75}}})).status).toBe(200);
-  const a=calls.find(x=>x.path.endsWith('/answerCallbackQuery'))!.body;expect(a.text).toContain('Botni ulash');expect(a.text).toContain('Kodimni olish');expect(a.show_alert).toBe(true);expect(posts()).toHaveLength(0);
+  const a=calls.find(x=>x.path.endsWith('/answerCallbackQuery'))!.body;expect(a.text).toContain('Saytga kirish shart emas');expect(a.text).toContain('Kodimni olish');expect(a.show_alert).toBe(true);expect(posts()).toHaveLength(0);
  });
- it('private start quiz returns both account-link and support buttons',async()=>{
+ it('private start quiz starts verification in bot instead of sending students to the website',async()=>{
   expect((await webhook({message:{chat:{id:12345,type:'private'},from:{id:12345},text:'/start quiz'}})).status).toBe(200);
-  const keyboard=posts()[0].body.reply_markup.inline_keyboard.flat();expect(keyboard.some((x:any)=>x.url==='https://bilimuz.dpdns.org/student?academy=link')).toBe(true);expect(keyboard.some((x:any)=>x.url==='https://t.me/BilimUZAcademyBot?start=support')).toBe(true);
+  expect(posts()[0].body.reply_markup.force_reply).toBe(true);expect(posts()[0].body.text).toContain('ism-familiyangizni');
  });
 });

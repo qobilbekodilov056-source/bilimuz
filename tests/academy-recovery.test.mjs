@@ -52,6 +52,25 @@ describe('Academy private code recovery',()=>{
   await h.db.prepare('INSERT INTO academy_telegram_links(tenant_id,student_id,telegram_id,linked_at) VALUES(?,?,?,?)').bind(t,'bbbb8','400051',tick()).run();
   expect((await review(link)).data).toEqual({status:'received'});
  });
+ it('recovers unique legacy-only code without creating a duplicate alias; rejects global collisions',async()=>{
+  await seed('legacy1','Legacy Student',null);
+  await h.db.prepare("UPDATE students SET student_code='L12345' WHERE id='legacy1'").run();
+  const pending=await request('400070','Legacy Student');expect(pending.data.review_request).toBeTruthy();expect(pending.data.login_code).toBeUndefined();
+  const r=pending.data.review_request;expect((await review(r,'400099')).data).toEqual({status:'received'});
+  const ok=await review(r);expect(ok.data.login_code).toBe('L12345');
+  expect((await call('delivery',{delivery_event:ok.data.delivery_event,telegram_id:'400070',delivered:true})).data.linked).toBe(true);
+  expect((await request('400070','')).data.login_code).toBe('L12345');
+  expect((await h.db.prepare("SELECT COUNT(*) n FROM student_login_codes WHERE student_id='legacy1'").first()).n).toBe(0);
+  await seed('legacy2','Legacy Collision',null);
+  await h.db.prepare("UPDATE students SET student_code='C34567' WHERE id='legacy2'").run();
+  expect((await request('400071','Legacy Collision')).data).toEqual({status:'received'});
+  await seed('legacy3','Legacy Inactive',null);
+  await h.db.prepare("UPDATE students SET student_code='L12346', status='inactive' WHERE id='legacy3'").run();
+  expect((await request('400072','Legacy Inactive')).data).toEqual({status:'received'});
+  await seed('legacy4','Legacy Other',null,otherTenant);
+  await h.db.prepare("UPDATE students SET student_code='L12347' WHERE id='legacy4'").run();
+  expect((await request('400073','Legacy Other')).data).toEqual({status:'received'});
+ });
  it('rate limits, rejects event replay and records audit without names/codes',async()=>{
   const update=seq++,data={telegram_id:'400060',full_name:'Invalid Name',member:true,update_id:update};
   expect((await call('request',data)).data).toEqual({status:'received'});

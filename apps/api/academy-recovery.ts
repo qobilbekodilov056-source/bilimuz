@@ -20,7 +20,27 @@ async function claimAudit(c:Ctx,t:string,event:string,caller:string,actor?:strin
  const r=await stmt(c.env.DB,"INSERT OR IGNORE INTO academy_recovery_audit(tenant_id,event_id,caller_telegram_id,actor_telegram_id,request_id,created_at,outcome) VALUES(?,?,?,?,?,?,'received')",t,event,caller,actor??null,request??null,now()).run();return !!r.meta.changes;
 }
 const outcome=(c:Ctx,t:string,event:string,result:string,student:string|null=null,request:string|null=null)=>stmt(c.env.DB,"UPDATE academy_recovery_audit SET outcome=?,matched_student_id=?,request_id=COALESCE(?,request_id),completed_at=? WHERE tenant_id=? AND event_id=?",result,student,request,now(),t,event).run();
-async function shortCode(c:Ctx,t:string,student:string,tg:string){const s=await first(c.env.DB,"SELECT l.code FROM student_login_codes l JOIN students s ON s.tenant_id=l.tenant_id AND s.id=l.student_id JOIN tenants t ON t.id=s.tenant_id JOIN academy_telegram_links a ON a.tenant_id=s.tenant_id AND a.student_id=s.id WHERE l.tenant_id=? AND l.student_id=? AND a.telegram_id=? AND s.status='active' AND t.status='active'",t,student,tg);return /^[A-Z][0-9]{5}$/.test(String(s?.code||""))?String(s!.code):null;}
+// Match the cabinet's global legacy-code lookup: a usable code must resolve
+// to exactly one active row across BOTH canonical and alias tables. Prefer an
+// existing alias; do not create or rewrite credentials during recovery.
+const normalizedCode=(a:string)=>`UPPER(REPLACE(REPLACE(${a}.student_code,'-',''),' ',''))`;
+const recoveryCodes=`SELECT candidate.tenant_id,candidate.id,candidate.code FROM (
+ SELECT s.tenant_id,s.id,COALESCE(l.code,s.student_code) AS code
+ FROM students s JOIN tenants t ON t.id=s.tenant_id
+ LEFT JOIN student_login_codes l ON l.tenant_id=s.tenant_id AND l.student_id=s.id
+ WHERE s.status='active' AND t.status='active'
+ AND (SELECT COUNT(*) FROM students x JOIN tenants xt ON xt.id=x.tenant_id
+ WHERE x.status='active' AND xt.status='active' AND ${normalizedCode("x")}=${normalizedCode("s")})=1
+) candidate WHERE candidate.code GLOB '[A-Z][0-9][0-9][0-9][0-9][0-9]'
+ AND ((SELECT COUNT(*) FROM students x JOIN tenants xt ON xt.id=x.tenant_id
+ WHERE x.status='active' AND xt.status='active' AND ${normalizedCode("x")}=candidate.code)
+ + (SELECT COUNT(*) FROM student_login_codes l JOIN students x ON x.tenant_id=l.tenant_id AND x.id=l.student_id
+ JOIN tenants xt ON xt.id=x.tenant_id WHERE x.status='active' AND xt.status='active' AND l.code=candidate.code))=1`;
+const eligibleCode=`SELECT code FROM (${recoveryCodes}) rc WHERE rc.tenant_id=? AND rc.id=?`;
+async function shortCode(c:Ctx,t:string,student:string,tg:string){
+ const s=await first(c.env.DB,`${eligibleCode} AND EXISTS(SELECT 1 FROM academy_telegram_links a WHERE a.tenant_id=rc.tenant_id AND a.student_id=rc.id AND a.telegram_id=?)`,t,student,tg);
+ return /^[A-Z][0-9]{5}$/.test(String(s?.code||""))?String(s!.code):null;
+}
 export function mountAcademyRecovery(router:Hono<AppEnv>){
  router.post("/recover/request",async c=>{
   const t=enabled(c),v=await body(c,z.object({telegram_id:telegram,update_id:update,full_name:z.string().max(256),member:z.boolean()}).strict()),event="request:"+v.update_id;
@@ -51,7 +71,7 @@ export function mountAcademyRecovery(router:Hono<AppEnv>){
   const rid=token(16);
   const [_,insert]=await c.env.DB.batch([
    stmt(c.env.DB,"UPDATE academy_recovery_requests SET status='expired' WHERE tenant_id=? AND (candidate_student_id=? OR caller_telegram_id=?) AND status='pending' AND expires_at<?",t,candidate,v.telegram_id,ts),
-   stmt(c.env.DB,"INSERT OR IGNORE INTO academy_recovery_requests(tenant_id,request_id,caller_telegram_id,candidate_student_id,name_hash,created_at,expires_at,status) SELECT ?,?,?,?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM student_login_codes WHERE tenant_id=? AND student_id=?) AND NOT EXISTS(SELECT 1 FROM academy_telegram_links WHERE tenant_id=? AND (student_id=? OR telegram_id=?)) AND NOT EXISTS(SELECT 1 FROM academy_recovery_requests WHERE tenant_id=? AND caller_telegram_id=? AND candidate_student_id<>? AND status='approved')",t,rid,v.telegram_id,candidate,await nameHash(c,supplied),ts,ts+ttl,t,candidate,t,candidate,v.telegram_id,t,v.telegram_id,candidate)
+   stmt(c.env.DB,`INSERT OR IGNORE INTO academy_recovery_requests(tenant_id,request_id,caller_telegram_id,candidate_student_id,name_hash,created_at,expires_at,status) SELECT ?,?,?,?,?,?,?,'pending' WHERE EXISTS(${eligibleCode}) AND NOT EXISTS(SELECT 1 FROM academy_telegram_links WHERE tenant_id=? AND (student_id=? OR telegram_id=?)) AND NOT EXISTS(SELECT 1 FROM academy_recovery_requests WHERE tenant_id=? AND caller_telegram_id=? AND candidate_student_id<>? AND status='approved')`,t,rid,v.telegram_id,candidate,await nameHash(c,supplied),ts,ts+ttl,t,candidate,t,candidate,v.telegram_id,t,v.telegram_id,candidate)
   ]);
   if(!insert.meta.changes){await outcome(c,t,event,"pending_or_unavailable");return c.json(generic);}
   await outcome(c,t,event,"pending_review",null,rid);
@@ -79,8 +99,8 @@ export function mountAcademyRecovery(router:Hono<AppEnv>){
   if(roster.length>200||matched.length!==1||String(matched[0].id)!==sid){await outcome(c,t,event,"identity_changed_or_ambiguous");return c.json(generic);}
   // Atomic approval + secret lookup with current link/alias/state rechecks.
   const [approved,lookup]=await c.env.DB.batch([
-   stmt(c.env.DB,`UPDATE academy_recovery_requests SET status='approved',reviewed_by=?,reviewed_at=? WHERE tenant_id=? AND request_id=? AND caller_telegram_id=? AND candidate_student_id=? AND status='pending' AND expires_at>=? AND EXISTS(SELECT 1 FROM students s JOIN tenants t ON t.id=s.tenant_id WHERE s.tenant_id=? AND s.id=? AND s.name=? AND s.status='active' AND t.status='active') AND EXISTS(SELECT 1 FROM student_login_codes WHERE tenant_id=? AND student_id=?) AND NOT EXISTS(SELECT 1 FROM academy_telegram_links WHERE tenant_id=? AND (student_id=? OR telegram_id=?)) AND NOT EXISTS(SELECT 1 FROM academy_recovery_requests WHERE tenant_id=? AND caller_telegram_id=? AND candidate_student_id<>? AND status='approved')`,OWNER,ts,t,v.request_id,v.caller_telegram_id,sid,ts,t,sid,String(matched[0].name),t,sid,t,sid,v.caller_telegram_id,t,v.caller_telegram_id,sid),
-   stmt(c.env.DB,"SELECT l.code FROM student_login_codes l JOIN students s ON s.tenant_id=l.tenant_id AND s.id=l.student_id JOIN tenants t ON t.id=s.tenant_id WHERE l.tenant_id=? AND l.student_id=? AND s.status='active' AND t.status='active' AND NOT EXISTS(SELECT 1 FROM academy_telegram_links WHERE tenant_id=? AND (student_id=? OR telegram_id=?))",t,sid,t,sid,v.caller_telegram_id)
+   stmt(c.env.DB,`UPDATE academy_recovery_requests SET status='approved',reviewed_by=?,reviewed_at=? WHERE tenant_id=? AND request_id=? AND caller_telegram_id=? AND candidate_student_id=? AND status='pending' AND expires_at>=? AND EXISTS(SELECT 1 FROM students s JOIN tenants t ON t.id=s.tenant_id WHERE s.tenant_id=? AND s.id=? AND s.name=? AND s.status='active' AND t.status='active') AND EXISTS(${eligibleCode}) AND NOT EXISTS(SELECT 1 FROM academy_telegram_links WHERE tenant_id=? AND (student_id=? OR telegram_id=?)) AND NOT EXISTS(SELECT 1 FROM academy_recovery_requests WHERE tenant_id=? AND caller_telegram_id=? AND candidate_student_id<>? AND status='approved')`,OWNER,ts,t,v.request_id,v.caller_telegram_id,sid,ts,t,sid,String(matched[0].name),t,sid,t,sid,v.caller_telegram_id,t,v.caller_telegram_id,sid),
+   stmt(c.env.DB,`${eligibleCode} AND NOT EXISTS(SELECT 1 FROM academy_telegram_links WHERE tenant_id=? AND (student_id=? OR telegram_id=?))`,t,sid,t,sid,v.caller_telegram_id)
   ]);
   const code=String((lookup.results[0] as {code?:string}|undefined)?.code||"");
   if(!approved.meta.changes||!(/^[A-Z][0-9]{5}$/.test(code))){await outcome(c,t,event,"unavailable_or_replayed");return c.json(generic);}
@@ -103,7 +123,7 @@ export function mountAcademyRecovery(router:Hono<AppEnv>){
       AND a.outcome='released_approved' AND a.actor_telegram_id=? AND r.reviewed_by=? AND r.status='approved'
       AND r.reviewed_at IS NOT NULL AND r.reviewed_at<=r.expires_at AND r.expires_at>=?
       AND s.status='active' AND t.status='active'
-      AND EXISTS(SELECT 1 FROM student_login_codes l WHERE l.tenant_id=r.tenant_id AND l.student_id=r.candidate_student_id)
+      AND EXISTS(SELECT 1 FROM (${recoveryCodes}) rc WHERE rc.tenant_id=r.tenant_id AND rc.id=r.candidate_student_id)
       AND NOT EXISTS(SELECT 1 FROM academy_telegram_links x WHERE x.tenant_id=r.tenant_id AND (x.student_id=r.candidate_student_id OR x.telegram_id=r.caller_telegram_id))`,ts,v.delivered?1:0,t,v.delivery_event,v.telegram_id,OWNER,OWNER,ts),
    stmt(c.env.DB,"UPDATE academy_recovery_audit SET outcome=outcome||?,completed_at=? WHERE tenant_id=? AND event_id=? AND caller_telegram_id=? AND outcome IN ('released_linked','released_approved')",v.delivered?"_delivered":"_delivery_failed",ts,t,v.delivery_event,v.telegram_id)
   ]);

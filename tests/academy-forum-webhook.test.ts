@@ -39,6 +39,6 @@ describe('Academy webhook moderation – all IO mocked',()=>{
  it('does not change private quiz return link handling',async()=>{
   expect((await req({message:{chat:{id:333,type:'private'},from:{id:333},text:'/start quiz'}})).status).toBe(200);
   expect(deleted()).toHaveLength(0);
-  expect(calls.map(x=>x.path.split('/').at(-1))).toEqual(['sendMessage']);
+  expect(calls.map(x=>x.path.split('/').at(-1))).toEqual(['me','sendMessage']);
  });
 });
