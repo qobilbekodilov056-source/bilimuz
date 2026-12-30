@@ -9,12 +9,12 @@ export function honorRows(items:unknown){
 }
 export function renderHonors(items:unknown,day:string,time:string,history=false){
  const rows=honorRows(items);
- if(!rows.length)return null;
+ 
  const medals=["🥇","🥈","🥉"];
  return (history?"📜 <b>Bilimdonlar tarixi</b>":"🏆 <b>Bilimdonlar doskasi</b>")+
  "\n\n📅 "+clean(day)+" · "+clean(time)+" (Toshkent)\n\n"+
- rows.map((r,i)=>medals[i]+" "+r.rank+". <b>"+clean(r.name)+"</b>\n     "+r.xp.toLocaleString("en-US").replaceAll(","," ")+" XP").join("\n\n")+
- "\n\n"+(history?"Kun yakunidagi tasdiqlangan umumiy reyting natijasi.":"BilimUZ yagona umumiy reytingidagi joriy yetakchilar. Kun yakunlari shu topicda tarixga yoziladi.")+
+ (rows.length?rows.map((r,i)=>medals[i]+" "+r.rank+". <b>"+clean(r.name)+"</b>\n     "+r.xp.toLocaleString("en-US").replaceAll(","," ")+" XP").join("\n\n"):"Bugun shu vaqtgacha XP to‘plagan o‘quvchilar yo‘q.")+
+ "\n\n"+(history?"Bugungi tasdiqlangan faoliyat XP natijasi (00:00–19:00).":"Bugun faoliyat orqali XP to‘plagan yetakchilar (00:00–19:00). Umumiy reyting alohida hisoblanadi.")+
  "\n\nBilimUZ Academy";
 }
 

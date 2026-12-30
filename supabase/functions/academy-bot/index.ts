@@ -43,6 +43,9 @@ async function postQuestion(c:Config,q:any){let options=[...q.options];for(let i
 async function publishHonors(c:Config,items:unknown,archive=false){
  if(c.group!==HONORS_GROUP||c.admin!==HONORS_OWNER)return false;
  const t=localClock(), clock=String(t.hour).padStart(2,"0")+":"+String(t.minute).padStart(2,"0");
+ const daily=await bridge(c,"daily-honors",{day:t.day});
+ if(daily.day!==t.day||!Array.isArray(daily.items))throw new Error("Daily honors data unavailable");
+ items=daily.items;
  let text=renderHonors(items,t.day,clock,false);
  let milestones:string[]=[];try{const d=await remote(c.db+'/rest/v1/academy_duel_runtime?id=eq.1&select=state',{headers:dbHeaders(c)});milestones=(d[0]?.state?.achievements??[]).filter((a:any)=>a.day===t.day).map((a:any)=>clean(a.text)).slice(-6);}catch{}
  if(text&&milestones.length)text+='\n\n🎖️ <b>Bugungi yutuqlar</b>\n'+milestones.join('\n');
@@ -50,7 +53,7 @@ async function publishHonors(c:Config,items:unknown,archive=false){
  const key="honors:current", state=await getState(c,key);
  // Only an authenticated owner command or the existing authenticated rank job reaches this code.
  // One active operation per time slot, and the permanent current key is claimed before the first send.
- const slot="honors:update:"+t.day+":"+t.hour+":"+Math.floor(t.minute/15);
+ const slot="honors:update:"+t.day+":"+t.hour+":"+Math.floor(t.minute/15)+(archive?":archive":"");
  if(await getState(c,slot))return false;
  await once(c,slot,async()=>{
    let messageId=Number(state?.value?.message_id||0);
@@ -94,7 +97,7 @@ function duelIO(c:Config){
  return {group:c.group,owner:c.admin,rpc:(name:string,data:Record<string,unknown>)=>remote(c.db+"/rest/v1/rpc/"+name,{method:"POST",headers:dbHeaders(c),body:JSON.stringify(data)}),bridge:(name:string,data:Record<string,unknown>)=>bridge(c,name,data),tg:(name:string,data:Record<string,unknown>)=>tg(c,name,data),send:(id:string,text:string,extra?:Record<string,unknown>)=>send(c,id,text,extra),rankCache:async()=>{const r=await getState(c,'duel:rank-cache');return Array.isArray(r?.value?.items)?r.value.items:[];}};
 }
 async function saveDuelRank(c:Config,items:any[]){const key='duel:rank-cache';await claim(c,key);await save(c,key,'sent',{items:items.map(x=>({alias:x.alias,xp:x.xp}))});}
-async function updateRank(c:Config){const day=localClock().day, key='rank:'+day+':'+localClock().hour;if(await getState(c,key))return;const p=await bridge(c,'ranking');if(!p.items.length)return;await saveDuelRank(c,p.items).catch(()=>{});const text=groupRanking(p.items);if(text.length>3900)throw new Error('Rank exceeds safe Telegram limits');const groupKey='rank:current';const current=await getState(c,groupKey);await once(c,key,async()=>{
+async function updateRank(c:Config){const day=localClock().day, key='rank:'+day+':'+localClock().hour;if(await getState(c,key)){if(localClock().hour===c.review+1&&!await getState(c,'honors:history:'+day))await publishHonors(c,[],true).catch(()=>{});return;}const p=await bridge(c,'ranking');if(!p.items.length){await publishHonors(c,[],localClock().hour===c.review+1);return;}await saveDuelRank(c,p.items).catch(()=>{});const text=groupRanking(p.items);if(text.length>3900)throw new Error('Rank exceeds safe Telegram limits');const groupKey='rank:current';const current=await getState(c,groupKey);await once(c,key,async()=>{
  if(current?.value?.message_id){try{await tg(c,'editMessageText',{chat_id:c.group,message_id:current.value.message_id,text,parse_mode:'HTML'});return {edited:true};}catch(e){if(e instanceof RemoteError&&e.status!==400)throw e; /* Missing or unchanged message: avoid duplicates, leave existing post. */return {edit_not_applied:true};}}
  const sent=await sendTopic(c,c.rank,text);await tg(c,'pinChatMessage',{chat_id:c.group,message_id:sent.message_id,disable_notification:true}).catch(()=>{});if(await claim(c,groupKey))await save(c,groupKey,'sent',{message_id:sent.message_id});return {message_id:sent.message_id};});await publishHonors(c,p.items,localClock().hour===c.review+1).catch(()=>{console.warn('academy honor board update failed');});}
 async function tick(c:Config){const at=Date.now(),time=localClock(at),due=dueSlots(at,c.review),bucket=Math.floor(time.minute/15);const slotKey=`tick:${time.day}:${time.hour}:${bucket}`;if(!await claim(c,slotKey))return {ok:true,duplicate:true};
