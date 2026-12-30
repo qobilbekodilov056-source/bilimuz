@@ -91,16 +91,17 @@ academyBridge.post('/daily-honors',async c=>{
   const start=Date.parse(v.day+'T00:00:00+05:00')/1000;
   if(!Number.isFinite(start)||new Date((start+18000)*1000).toISOString().slice(0,10)!==v.day||v.day>today())fail('Sana noto‘g‘ri',400);
   const end=Math.min(now()+1,start+(reviewHour(c)+1)*3600);
-  const q=await rows(c.env.DB,`WITH earned AS (
+  const q=await rows(c.env.DB,`WITH ledger_earned AS (
     SELECT student_id,points xp FROM lesson_points WHERE tenant_id=?1 AND revoked_at IS NULL AND created_at>=?2 AND created_at<?3
     UNION ALL SELECT student_id,xp FROM game_reward_ledger WHERE tenant_id=?1 AND created_at>=?2 AND created_at<?3
     UNION ALL SELECT student_id,xp FROM duel_reward_ledger WHERE tenant_id=?1 AND created_at>=?2 AND created_at<?3
     UNION ALL SELECT m.student_id,m.reward_xp FROM team_battle_members m JOIN team_battles b ON b.tenant_id=m.tenant_id AND b.id=m.battle_id WHERE m.tenant_id=?1 AND b.status='completed' AND b.completed_ms>=?2*1000 AND b.completed_ms<?3*1000
-    UNION ALL SELECT student_id,10+ROUND(percentage*0.5) FROM student_practice_results WHERE tenant_id=?1 AND submitted_at>=?2 AND submitted_at<?3
+  ), education_earned AS (
+    SELECT student_id,10+ROUND(percentage*0.5) xp FROM student_practice_results WHERE tenant_id=?1 AND submitted_at>=?2 AND submitted_at<?3
     UNION ALL SELECT student_id,10 FROM attempts WHERE tenant_id=?1 AND status='submitted' AND submitted_at>=?2 AND submitted_at<?3
     UNION ALL SELECT student_id,30 FROM assignment_submissions WHERE tenant_id=?1 AND submitted_at>=?2 AND submitted_at<?3
     UNION ALL SELECT s.student_id,ROUND(30.0*MIN(1.0,MAX(0.0,s.score*1.0/a.max_score))) FROM assignment_submissions s JOIN assignments a ON a.id=s.assignment_id AND a.tenant_id=s.tenant_id WHERE s.tenant_id=?1 AND s.status='graded' AND s.score IS NOT NULL AND a.max_score>0 AND s.graded_at>=?2 AND s.graded_at<?3
-  ), sums AS (SELECT student_id,SUM(xp) xp FROM earned GROUP BY student_id HAVING SUM(xp)>0)
+  ), earned AS (SELECT student_id,xp FROM ledger_earned UNION ALL SELECT student_id,xp FROM education_earned), sums AS (SELECT student_id,SUM(xp) xp FROM earned GROUP BY student_id HAVING SUM(xp)>0)
   SELECT s.id,s.name,sums.xp FROM sums JOIN students s ON s.id=sums.student_id AND s.tenant_id=?1 AND s.status='active' ORDER BY sums.xp DESC,s.id ASC`,t,start,end);
   return c.json({day:v.day,cutoff:end,items:await Promise.all(q.map(async(r,i)=>({alias:await alias(t,String(r.id)),name:String(r.name??'').trim().split(/\s+/).slice(0,2).join(' '),rank:i+1,xp:Number(r.xp)})))});
 });
