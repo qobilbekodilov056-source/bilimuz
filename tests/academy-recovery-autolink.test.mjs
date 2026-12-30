@@ -24,4 +24,8 @@ it('approved, successfully delivered private code binds student and correct answ
  expect((await bridge('answer',input)).data.accepted).toBe(false);
  expect(await h.db.prepare('SELECT COUNT(*) n,SUM(points) xp FROM lesson_points WHERE tenant_id=? AND actor_id=?').bind(t,'academy-telegram').first()).toEqual({n:1,xp:phase==='review'?5:10});
  const rank=await bridge('ranking');expect(rank.status).toBe(200);expect(rank.data.items[0].xp).toBeGreaterThanOrEqual(phase==='review'?5:10);
+ expect((await bridge('unlink',{telegram_id:who})).status).toBe(200);
+ expect((await bridge('me',{telegram_id:who})).status).toBe(401);
+ expect((await bridge('recover/delivery',{delivery_event:approved.data.delivery_event,telegram_id:who,delivered:true})).data.linked).toBe(false);
+ expect((await bridge('me',{telegram_id:who})).status).toBe(401);
 },180000);

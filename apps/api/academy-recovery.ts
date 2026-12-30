@@ -89,8 +89,25 @@ export function mountAcademyRecovery(router:Hono<AppEnv>){
  });
  router.post("/recover/delivery",async c=>{
   const t=enabled(c),v=await body(c,z.object({delivery_event:z.string().regex(/^(request|review):[0-9]{1,18}$/),telegram_id:telegram,delivered:z.boolean()}).strict());
-  const r=await stmt(c.env.DB,"UPDATE academy_recovery_audit SET outcome=outcome||?,completed_at=? WHERE tenant_id=? AND event_id=? AND caller_telegram_id=? AND outcome IN ('released_linked','released_approved')",v.delivered?"_delivered":"_delivery_failed",now(),t,v.delivery_event,v.telegram_id).run();
-  return c.json({ok:!!r.meta.changes});
+  const ts=now();
+  // Bind only on an authenticated, one-time successful delivery for this
+  // exact approved request/caller; never resurrect a replay or replace a link.
+  const [linked, recorded]=await c.env.DB.batch([
+   stmt(c.env.DB,`INSERT OR IGNORE INTO academy_telegram_links(tenant_id,student_id,telegram_id,linked_at)
+    SELECT r.tenant_id,r.candidate_student_id,r.caller_telegram_id,?
+    FROM academy_recovery_audit a JOIN academy_recovery_requests r
+      ON r.tenant_id=a.tenant_id AND r.request_id=a.request_id AND r.candidate_student_id=a.matched_student_id AND r.caller_telegram_id=a.caller_telegram_id
+    JOIN students s ON s.tenant_id=r.tenant_id AND s.id=r.candidate_student_id
+    JOIN tenants t ON t.id=s.tenant_id
+    WHERE ?=1 AND a.tenant_id=? AND a.event_id=? AND a.caller_telegram_id=?
+      AND a.outcome='released_approved' AND a.actor_telegram_id=? AND r.reviewed_by=? AND r.status='approved'
+      AND r.reviewed_at IS NOT NULL AND r.reviewed_at<=r.expires_at AND r.expires_at>=?
+      AND s.status='active' AND t.status='active'
+      AND EXISTS(SELECT 1 FROM student_login_codes l WHERE l.tenant_id=r.tenant_id AND l.student_id=r.candidate_student_id)
+      AND NOT EXISTS(SELECT 1 FROM academy_telegram_links x WHERE x.tenant_id=r.tenant_id AND (x.student_id=r.candidate_student_id OR x.telegram_id=r.caller_telegram_id))`,ts,v.delivered?1:0,t,v.delivery_event,v.telegram_id,OWNER,OWNER,ts),
+   stmt(c.env.DB,"UPDATE academy_recovery_audit SET outcome=outcome||?,completed_at=? WHERE tenant_id=? AND event_id=? AND caller_telegram_id=? AND outcome IN ('released_linked','released_approved')",v.delivered?"_delivered":"_delivery_failed",ts,t,v.delivery_event,v.telegram_id)
+  ]);
+  return c.json({ok:!!recorded.meta.changes,linked:!!linked.meta.changes});
  });
  router.post("/recover/audit",async c=>{
   const t=enabled(c),v=await body(c,z.object({actor_telegram_id:telegram}).strict());if(v.actor_telegram_id!==OWNER)fail("Ruxsat yo‘q",403);

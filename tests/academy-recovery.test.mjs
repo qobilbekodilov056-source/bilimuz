@@ -35,6 +35,10 @@ describe('Academy private code recovery',()=>{
   expect((await review(r,owner,'400021')).data).toEqual({status:'received'});
   const ok=await review(r);expect(ok.status,ok.text).toBe(200);expect(ok.data.login_code).toBe('B23456');expect(ok.data.caller_telegram_id).toBe('400020');
   expect((await review(r)).data).toEqual({status:'received'});
+  expect((await request('400020','')).data).toEqual({status:'received'});
+  expect((await call('delivery',{delivery_event:ok.data.delivery_event,telegram_id:'400020',delivered:true})).data).toEqual({ok:true,linked:true});
+  expect((await request('400020','')).data.login_code).toBe('B23456');
+  expect((await request('400021','Unique Student')).data).toEqual({status:'received'});
   expect((await request('400020','Expire Student')).data).toEqual({status:'received'});
  });
  it('denies expired requests or reidentified/linked candidates',async()=>{
@@ -60,7 +64,7 @@ describe('Academy private code recovery',()=>{
   for(const s of ['A12345','B23456','Linked Student','Unique Student','Other Tenant'])expect(report.text).not.toContain(s);
   const audit=await h.db.prepare('SELECT * FROM academy_recovery_audit WHERE tenant_id=?').bind(t).all();
   expect(audit.results.some(r=>r.outcome==='released_linked_delivered'&&r.matched_student_id==='aaaa1')).toBe(true);
-  expect(audit.results.some(r=>r.outcome==='released_approved'&&r.matched_student_id==='bbbb2')).toBe(true);
+  expect(audit.results.some(r=>r.outcome==='released_approved_delivered'&&r.matched_student_id==='bbbb2')).toBe(true);
   expect(audit.results.some(r=>r.outcome==='ambiguous'&&r.matched_student_id===null)).toBe(true);
  });
 });

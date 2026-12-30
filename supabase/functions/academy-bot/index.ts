@@ -100,6 +100,7 @@ async function updateRank(c:Config){const day=localClock().day, key='rank:'+day+
 async function tick(c:Config){const at=Date.now(),time=localClock(at),due=dueSlots(at,c.review),bucket=Math.floor(time.minute/15);const slotKey=`tick:${time.day}:${time.hour}:${bucket}`;if(!await claim(c,slotKey))return {ok:true,duplicate:true};
  const run=async(name:string,fn:()=>Promise<unknown>)=>{try{await fn();return {name,ok:true};}catch(e){return {name,ok:false,status:e instanceof RemoteError?e.status:500};}};
  const out=[];
+ out.push(await run('recovery-photo-cleanup',()=>cleanupRecoveryPhotos(c)));
  // 15-minute batching, not continuous polling. Stable update keys prevent reposting.
  out.push(await run('assignments',async()=>{
   const cursorKey='assignment-cursor';const last=await getState(c,cursorKey);const since=Number(last?.value?.since||Math.floor(Date.now()/1000)-86400);const r=await bridge(c,'assignments',{since});
@@ -115,7 +116,7 @@ async function tick(c:Config){const at=Date.now(),time=localClock(at),due=dueSlo
 // This is the only forum approved for topic moderation. The explicit open topic
 // ID 26 was independently verified in Telegram. Fresh-message guard excludes past posts.
 const moderation={group:"-1005845083504",openTopic:26,owner:"8762959789",bot:"9186250748",activateAt:1798177697};
-const SUPPORT_PROMPT="Ism va familiyangizni to‘liq yozib, ushbu xabarga javob yuboring. Kod faqat tasdiqlangan shaxsga beriladi.";
+const SUPPORT_PROMPT="Birinchi tasdiq uchun shu xabarga javob tarzida yuzingiz aniq ko‘rinadigan bitta surat yuboring va surat izohiga ism-familiyangizni to‘liq yozing. Surat faqat o‘qituvchiga shaxsni qo‘lda tasdiqlash uchun yuboriladi; tasdiq yoki muddat tugagach bot suratni chatlardan o‘chirishga harakat qiladi. Keyingi safar surat kerak bo‘lmaydi. Surat yuborishni istamasangiz, o‘qituvchi bilan shaxsan bog‘laning.";
 const RECOVERY_ACK="So‘rovingiz qabul qilindi. Kod faqat shaxsingiz tasdiqlangandan keyin shaxsiy chatda beriladi. Zarur bo‘lsa, o‘qituvchingiz bilan shaxsan bog‘laning.";
 async function recoveryMember(c:Config,id:string){
  try{const m=await tg(c,"getChatMember",{chat_id:c.group,user_id:Number(id)});return ["creator","administrator","member"].includes(String(m.status))||(m.status==="restricted"&&m.is_member===true);}catch{return false;}
@@ -124,11 +125,39 @@ async function recoveredCode(c:Config,id:string,r:any){
  if(!/^[A-Z][0-9]{5}$/.test(String(r?.login_code||""))||! /^(request|review):[0-9]{1,18}$/.test(String(r?.delivery_event||"")))return false;
  let delivered=false;
  try{await send(c,id,"🔐 <b>Shaxsiy kirish kodingiz:</b> <code>"+clean(r.login_code)+"</code>\n\nBu kod parol kabi ishlaydi. Hech kimga yubormang. O‘qib bo‘lgach, ushbu xabarni o‘chirishingiz mumkin.",{protect_content:true,...returnToQuiz(c)});delivered=true;}
- finally{await bridge(c,"recover/delivery",{delivery_event:r.delivery_event,telegram_id:id,delivered}).catch(()=>{});}
+ finally{
+  const receipt=await bridge(c,"recover/delivery",{delivery_event:r.delivery_event,telegram_id:id,delivered}).catch(()=>null);
+  if(r.delivery_event.startsWith("review:")&&delivered&&receipt?.linked!==true)delivered=false;
+ }
  return delivered;
 }
-async function recoveryRequest(c:Config,id:string,updateId:number,name:string){
+// Keep only the owner message id and expiry, not photos/file identifiers.
+const recoveryPhotoKey=(rid:string)=>"recovery-photo:"+rid;
+async function deleteRecoveryPhoto(c:Config,key:string,msg:unknown){
+ if(!/^recovery-photo:[A-Za-z0-9_-]{22}$/.test(key)||!Number.isSafeInteger(msg)||Number(msg)<=0)return;
+ try{await tg(c,"deleteMessage",{chat_id:c.admin,message_id:msg});}
+ catch(e){if(!(e instanceof RemoteError)||e.status!==400||!/message to delete not found/i.test(e.message))throw e;}
+ await remote(dbPath(c)+"?key=eq."+encodeURIComponent(key),{method:"DELETE",headers:dbHeaders(c)}).catch(()=>{});
+}
+async function cleanupRecoveryPhotos(c:Config){
  if(c.group!==moderation.group||c.admin!==moderation.owner)return;
+ const data=await remote(dbPath(c)+"?key=like.recovery-photo:*&status=eq.sent&select=key,value&order=updated_at.asc&limit=100",{headers:dbHeaders(c)});
+ if(!Array.isArray(data))return;
+ for(const x of data)if(Number(x.value?.expires_at)<=Math.floor(Date.now()/1000))await deleteRecoveryPhoto(c,String(x.key),x.value?.message_id).catch(()=>{});
+}
+async function cleanupReviewedPhoto(c:Config,rid:string,fallback?:number){
+ const key=recoveryPhotoKey(rid);
+ let state;
+ try{state=await getState(c,key);}catch{/* Fallback to the authenticated owner's callback message. */}
+ const msg=state?.value?.message_id??fallback;
+ if(Number.isSafeInteger(msg)&&Number(msg)>0)await deleteRecoveryPhoto(c,key,msg).catch(()=>{});
+}
+async function recoveryRequest(c:Config,id:string,updateId:number,name:string,photoId?:string){
+ if(c.group!==moderation.group||c.admin!==moderation.owner)return;
+ if(!photoId){
+  let bound=false;try{await bridge(c,"me",{telegram_id:id});bound=true;}catch(e){if(!(e instanceof RemoteError&&e.status===401))throw e;}
+  if(!bound){await send(c,id,SUPPORT_PROMPT,{protect_content:true,reply_markup:{force_reply:true,input_field_placeholder:"Surat + ism-familiya"}});return;}
+ }
  const r=await bridge(c,"recover/request",{telegram_id:id,update_id:updateId,full_name:name.length>256?"":name,member:await recoveryMember(c,id)});
  if(r.status==="released"){await recoveredCode(c,id,r);return;}
  await send(c,id,RECOVERY_ACK);
@@ -136,7 +165,17 @@ async function recoveryRequest(c:Config,id:string,updateId:number,name:string){
  if(q&&c.group===moderation.group&&c.admin===moderation.owner&&/^[A-Za-z0-9_-]{22}$/.test(String(q.request_id))&&String(q.caller_telegram_id)===id){
   const approve="/approve_recovery "+q.request_id+" "+id+" TASDIQLAYMAN";
   const deny="/deny_recovery "+q.request_id+" "+id;
-  await send(c,c.admin,"🔐 <b>Kod tiklash so‘rovi (15 daqiqa)</b>\nAriza beruvchining yozgan ismi: "+clean(name)+"\nTelegram ID: <code>"+clean(id)+"</code>\n\nAvval o‘quvchining shaxsini mustaqil usulda tasdiqlang (darsda shaxsan yoki oldindan tasdiqlangan ota-ona aloqasi orqali). Ismning o‘zi tasdiq emas. Faqat shundan keyin ushbu buyruqni yuboring:\n<code>"+clean(approve)+"</code>\n\nRad etish: <code>"+clean(deny)+"</code>",{protect_content:true});
+  if(!photoId)return;
+  const key=recoveryPhotoKey(q.request_id);
+  if(!await claim(c,key))return;
+  const photoMessage=await tg(c,"sendPhoto",{chat_id:c.admin,photo:photoId,parse_mode:"HTML",protect_content:true,
+   caption:"🔐 <b>Kod tiklash so‘rovi (15 daqiqa)</b>\nIsm: "+clean(name.slice(0,128))+"\nTelegram ID: <code>"+clean(id)+"</code>\n\nSuratdagi shaxsni mustaqil ravishda (shaxsan tanish yoki oldindan tasdiqlangan aloqa orqali) tekshiring. Tasdiqlasangiz ushbu Telegram hisobi o‘quvchiga doimiy bog‘lanadi.\nTasdiqlash: <code>"+clean(approve)+"</code>\nRad etish: <code>"+clean(deny)+"</code>",
+   reply_markup:{inline_keyboard:[[{text:"✅ Shaxsni tasdiqlash",callback_data:"r:a:"+q.request_id+":"+id}],[{text:"❌ Rad etish",callback_data:"r:d:"+q.request_id+":"+id}]]}
+  });
+  const msg=Number(photoMessage?.message_id);
+  if(!Number.isSafeInteger(msg)||msg<=0)throw new Error("Unconfirmed recovery photo");
+  try{await save(c,key,"sent",{message_id:msg,expires_at:Number(q.expires_at)||Math.floor(Date.now()/1000)+900});}
+  catch(e){await deleteRecoveryPhoto(c,key,msg).catch(()=>{});throw e;}
  }
 }
 async function handleFinance(c:Config,u:any,id:string){
@@ -165,8 +204,22 @@ async function lessonUpload(c:Config,req:Request){
  return json(await publishLesson(c,input.filename,input.caption,'lesson:'+input.id,new Blob([bytes],{type:'application/pdf'})));
 }
 
+async function reviewRecovery(c:Config,actor:string,caller:string,rid:string,updateId:number,approve:boolean){
+ if(c.group!==moderation.group||c.admin!==moderation.owner)return;
+ const r=await bridge(c,"recover/review",{actor_telegram_id:actor,caller_telegram_id:caller,request_id:rid,update_id:updateId,decision:approve?"approve":"deny",member:approve&&actor===c.admin?await recoveryMember(c,caller):false});
+ if(actor!==c.admin)return;
+ if(r.status==="released"&&r.caller_telegram_id===caller){const sent=await recoveredCode(c,caller,r);await send(c,actor,sent?"✅ Shaxs tasdiqlandi, Telegram bog‘landi va kod shaxsiy yuborildi.":"Kod yoki hisob bog‘lanishi tasdiqlanmadi. Shaxsiy tartibda hal qiling.");}
+ else await send(c,actor,"So‘rov yakunlandi yoki muddati tugagan. Kod yuborilmadi. Auditni tekshiring.");
+}
 async function webhook(c:Config,u:any){
- if(u.callback_query){const q=u.callback_query;if(String(q.data||'').startsWith('d:')){await duelCallback(duelIO(c),q);return {ok:true};}if(String(q.data||'').startsWith('f:')){if(q.message?.chat?.type==='private'&&!q.from?.is_bot&&String(q.message.chat.id)===String(q.from?.id))await handleFinance(c,u,String(q.from.id));return {ok:true};}const a=parseAnswer(String(q.data||''));if(!a||String(q.message?.chat?.id)!==c.group||Number(q.message?.message_thread_id)!==c.questions||q.from?.is_bot)return {ok:true};
+ if(u.callback_query){const q=u.callback_query;
+  const rec=/^r:([ad]):([A-Za-z0-9_-]{22}):([1-9][0-9]{0,18})$/.exec(String(q.data||""));
+  if(rec){if(q.message?.chat?.type==="private"&&!q.from?.is_bot&&String(q.message.chat.id)===String(q.from.id)&&String(q.from.id)===c.admin&&c.admin===moderation.owner&&c.group===moderation.group){
+   await tg(c,"answerCallbackQuery",{callback_query_id:q.id,text:"So‘rov tekshirilmoqda."});
+   await reviewRecovery(c,c.admin,rec[3],rec[2],Number(u.update_id),rec[1]==="a");
+   await cleanupReviewedPhoto(c,rec[2],Number(q.message.message_id));
+  }return {ok:true};}
+ if(String(q.data||'').startsWith('d:')){await duelCallback(duelIO(c),q);return {ok:true};}if(String(q.data||'').startsWith('f:')){if(q.message?.chat?.type==='private'&&!q.from?.is_bot&&String(q.message.chat.id)===String(q.from?.id))await handleFinance(c,u,String(q.from.id));return {ok:true};}const a=parseAnswer(String(q.data||''));if(!a||String(q.message?.chat?.id)!==c.group||Number(q.message?.message_thread_id)!==c.questions||q.from?.is_bot)return {ok:true};
   let info='✅ Javob saqlandi. To‘g‘ri bo‘lsa XP avtomatik yoziladi.',alert=false;try{const r=await bridge(c,'answer',{telegram_id:String(q.from.id),...a});if(!r.accepted)info='Siz bu savolga avval javob bergansiz.';}catch(e){alert=true;info=e instanceof RemoteError&&e.status===401?'Avval «Botni ulash» tugmasini bosing. Kod esdan chiqqan bo‘lsa, «Kodimni olish» orqali xavfsiz tiklang. So‘ng savolga qayting.':e instanceof RemoteError&&e.status===409?'Savol vaqti tugagan yoki hali ochilmagan.':'Hozircha javob saqlanmadi. Keyin qayta urinib ko‘ring.';}await tg(c,'answerCallbackQuery',{callback_query_id:q.id,text:info,show_alert:alert});return {ok:true};}
  // The callback branch above remains unchanged. A normal forum message is
  // moderated only when runtime configuration matches our verified owner/group.
@@ -193,7 +246,14 @@ async function webhook(c:Config,u:any){
    // A previously verified linked member can retrieve only their own code with one tap.
    let bound=false;try{await bridge(c,"me",{telegram_id:id});bound=true;}catch(e){if(!(e instanceof RemoteError&&e.status===401))throw e;}
    if(bound){if(await recoveryMember(c,id)){const r=await bridge(c,"recover/request",{telegram_id:id,update_id:Number(u.update_id),full_name:"",member:true});if(r.status==="released"){await recoveredCode(c,id,r);return {ok:true};}}await send(c,id,"Kodni hozir yuborib bo‘lmadi. Guruh a’zoligingizni tekshirib, keyinroq urinib ko‘ring yoki BilimUZ kabinetidan foydalaning.",button("Kabinetni ochish",linkSite(c)));return {ok:true};}
-   await send(c,id,SUPPORT_PROMPT,{reply_markup:{force_reply:true,input_field_placeholder:"Ism Familiya"}});
+   await send(c,id,SUPPORT_PROMPT,{protect_content:true,reply_markup:{force_reply:true,input_field_placeholder:"Surat + ism-familiya"}});
+  }
+  else if(Array.isArray(m.photo)&&m.photo.length>0&&String(m.reply_to_message?.from?.id)===moderation.bot&&m.reply_to_message?.text===SUPPORT_PROMPT){
+   const name=String(m.caption||"").trim();const photo=m.photo[m.photo.length-1];
+   try{
+    if(id!==c.admin&&typeof photo?.file_id==="string"&&photo.file_id.length<=256&&name.length>=3&&name.length<=128&&name.split(/\s+/).length>=2&&await recoveryMember(c,id))await recoveryRequest(c,id,Number(u.update_id),name,photo.file_id);
+    else if(id!==c.admin)await send(c,id,SUPPORT_PROMPT,{protect_content:true,reply_markup:{force_reply:true,input_field_placeholder:"Surat + ism-familiya"}});
+   }finally{if(Number.isSafeInteger(m.message_id)&&m.message_id>0)await tg(c,"deleteMessage",{chat_id:id,message_id:m.message_id}).catch(()=>{});}
   }
   else if(["/support","/code"].includes(cmd)||(String(m.reply_to_message?.from?.id)===moderation.bot&&m.reply_to_message?.text===SUPPORT_PROMPT)){
    await recoveryRequest(c,id,Number(u.update_id),["/support","/code"].includes(cmd)?t.slice(cmd.length).trim():t);
@@ -203,10 +263,8 @@ async function webhook(c:Config,u:any){
    if(!/^[A-Za-z0-9_-]{22}$/.test(parts[1]||"")||! /^[1-9][0-9]{0,18}$/.test(parts[2]||"")||(approve?(parts.length!==4||parts[3]!=="TASDIQLAYMAN"):parts.length!==3)){
     if(id===c.admin)await send(c,id,"Buyruqni faqat maxsus shaxsiy tiklash so‘rovi xabaridan nusxalang.");return {ok:true};
    }
-   const r=await bridge(c,"recover/review",{actor_telegram_id:id,caller_telegram_id:parts[2],request_id:parts[1],update_id:Number(u.update_id),decision:approve?"approve":"deny",member:approve&&id===c.admin?await recoveryMember(c,parts[2]):false});
-   if(id!==c.admin)return {ok:true};
-   if(r.status==="released"&&r.caller_telegram_id===parts[2]){const sent=await recoveredCode(c,parts[2],r);await send(c,id,sent?"✅ Kod tasdiqlangan so‘rovchiga shaxsiy yuborildi.":"Kod yuborilmadi. Shaxsiy tartibda hal qiling.");}
-   else await send(c,id,"So‘rov yakunlandi yoki muddati tugagan. Kod yuborilmadi. Auditni tekshiring.");
+   await reviewRecovery(c,id,parts[2],parts[1],Number(u.update_id),approve);
+   if(id===c.admin)await cleanupReviewedPhoto(c,parts[1]);
   }else if(cmd==="/recovery_audit"&&c.admin===moderation.owner&&id===c.admin){
    const r=await bridge(c,"recover/audit",{actor_telegram_id:id});const lines=r.items.map((x:any)=>[new Date(Number(x.created_at)*1000).toISOString().slice(0,19),clean(x.caller_telegram_id),clean(x.outcome),x.actor_telegram_id?"actor: "+clean(x.actor_telegram_id):"",x.matched_student_id?clean(x.matched_student_id):""].filter(Boolean).join(" · "));
    await send(c,id,"🔎 <b>So‘nggi kod tiklash auditi (UTC)</b>\n\n"+(lines.join("\n")||"So‘rovlar yo‘q"),{protect_content:true});
